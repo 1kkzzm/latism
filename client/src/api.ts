@@ -7,6 +7,27 @@ export interface ProjectMeta {
   engine: Engine;
   createdAt: string;
   updatedAt: string;
+  /** Present when sign-in is enabled. */
+  owner?: string;
+  members?: string[];
+  /** How the current user relates to the project. */
+  role?: Role;
+}
+
+export type Role = 'owner' | 'editor' | 'viewer' | 'admin';
+export type ShareRole = 'editor' | 'viewer';
+export const canManage = (role: Role | undefined) => role === undefined || role === 'owner' || role === 'admin';
+export const canEdit = (role: Role | undefined) => role !== 'viewer';
+
+export interface Session {
+  email: string | null;
+  admin: boolean;
+  auth: 'access' | 'none';
+}
+
+export interface Members {
+  owner: string | null;
+  members: { email: string; role: ShareRole }[];
 }
 
 export interface FileEntry {
@@ -71,6 +92,7 @@ const json = (method: string, body: unknown): RequestInit => ({
 const p = (id: string) => `/api/projects/${id}`;
 
 export const api = {
+  me: () => request<Session>('/api/me'),
   info: () => request<{ addresses: string[]; port: number; tex: string | null }>('/api/info'),
   templates: () => request<TemplateInfo[]>('/api/templates'),
   projects: () => request<ProjectMeta[]>('/api/projects'),
@@ -85,6 +107,13 @@ export const api = {
     request<ProjectMeta>(p(id), json('PATCH', patch)),
   deleteProject: (id: string) => request<void>(p(id), { method: 'DELETE' }),
   duplicateProject: (id: string) => request<ProjectMeta>(`${p(id)}/duplicate`, { method: 'POST' }),
+  claimProject: (id: string) => request<ProjectMeta>(`${p(id)}/claim`, { method: 'POST' }),
+
+  members: (id: string) => request<Members>(`${p(id)}/members`),
+  /** Adds someone, or changes the role of someone already shared. */
+  addMember: (id: string, email: string, role: ShareRole) => request<Members>(`${p(id)}/members`, json('POST', { email, role })),
+  removeMember: (id: string, email: string) =>
+    request<Members>(`${p(id)}/members?email=${encodeURIComponent(email)}`, { method: 'DELETE' }),
 
   files: (id: string) => request<FileEntry[]>(`${p(id)}/files`),
   createFile: (id: string, path: string, type: 'file' | 'folder' = 'file') =>

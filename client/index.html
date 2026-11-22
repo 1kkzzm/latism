@@ -4,7 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <title>LaTeX Studio</title>
+    <title>Latism</title>
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      // Apply the chosen appearance before the first paint (see src/appearance.ts).
+      try {
+        var a = localStorage.getItem('latex-studio:appearance');
+        if (a === 'light' || a === 'dark') document.documentElement.dataset.theme = a;
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

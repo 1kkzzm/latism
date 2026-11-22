@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, zipUrl, type ProjectMeta, type TemplateInfo } from '../api';
+import { api, canEdit, canManage, zipUrl, type ProjectMeta, type TemplateInfo } from '../api';
 import { Modal, useDialog } from '../components/Dialog';
+import { Icon } from '../components/Icon';
+import { AppearanceToggle, Wordmark } from '../components/Marks';
+import { SIGN_OUT_URL, useSession } from '../session';
 
 const ENGINE_LABEL = { pdflatex: 'pdfLaTeX', xelatex: 'XeLaTeX', lualatex: 'LuaLaTeX' } as const;
 
@@ -15,6 +18,7 @@ function relativeTime(iso: string): string {
 
 export function ProjectList() {
   const dialog = useDialog();
+  const session = useSession();
   const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
   const [templates, setTemplates] = useState<TemplateInfo[]>([]);
   const [texInfo, setTexInfo] = useState<string | null | undefined>(undefined);
@@ -66,20 +70,46 @@ export function ProjectList() {
     load();
   };
 
+  const leave = async (p: ProjectMeta) => {
+    const ok = await dialog.confirm({
+      title: 'Leave project',
+      message: `Remove yourself from "${p.name}"? You will need ${p.owner ?? 'the owner'} to share it again to get back in.`,
+      confirmLabel: 'Leave',
+      danger: true,
+    });
+    if (!ok || !session.email) return;
+    await api.removeMember(p.id, session.email).catch((e) => setError(e.message));
+    load();
+  };
+
+  const claim = async (p: ProjectMeta) => {
+    await api.claimProject(p.id).catch((e) => setError(e.message));
+    load();
+  };
+
   const filtered = (projects ?? []).filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()));
 
   return (
     <div className="list-page">
       <header className="list-header">
         <div className="brand-row">
-          <span className="brand-mark large">TeX</span>
           <div>
-            <h1>LaTeX Studio</h1>
+            <Wordmark as="h1" />
             <p className="muted">Write and compile LaTeX, collaborate in real time.</p>
           </div>
         </div>
+        {session.email && (
+          <div className="account">
+            <span className="account-email" title="Signed in">{session.email}</span>
+            <a className="account-signout" href={SIGN_OUT_URL}>Sign out</a>
+          </div>
+        )}
         <div className="list-actions">
-          <button className="btn" onClick={() => zipInput.current?.click()} title="For example a .zip downloaded from Overleaf">Import .zip</button>
+          <AppearanceToggle className="btn btn-icon" />
+          <button className="btn" onClick={() => zipInput.current?.click()} title="For example a .zip downloaded from Overleaf">
+            <Icon name="upload" />
+            Import .zip
+          </button>
           <input
             ref={zipInput}
             type="file"
@@ -91,57 +121,117 @@ export function ProjectList() {
               e.target.value = '';
             }}
           />
-          <button className="btn btn-primary" onClick={() => setCreating(true)}>＋ New project</button>
+          <button className="btn btn-primary" onClick={() => setCreating(true)}>
+            <Icon name="plus" />
+            New project
+          </button>
         </div>
       </header>
 
       {texInfo === null && (
-        <div className="banner banner-error">
+        <div className="banner banner-error" role="alert">
           <code>latexmk</code> was not found on the server. Install MiKTeX or TeX Live to compile documents.
         </div>
       )}
       {error && (
-        <div className="banner banner-error" onClick={() => setError(null)}>{error}</div>
+        <div className="banner banner-error" role="alert">
+          <span>{error}</span>
+          <button className="icon-btn" onClick={() => setError(null)} aria-label="Dismiss">
+            <Icon name="close" />
+          </button>
+        </div>
       )}
 
       <main className="list-main">
         {projects && projects.length > 0 && (
-          <input className="text-input search" placeholder="Search projects…" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <label className="search">
+            <Icon name="search" className="search-icon" />
+            <input
+              className="text-input"
+              type="search"
+              aria-label="Search projects"
+              placeholder="Search projects…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
         )}
         {projects === null && <p className="muted">Loading…</p>}
         {projects?.length === 0 && (
           <div className="empty-state">
             <h2>No projects yet</h2>
             <p className="muted">Create your first project from a template, or import a .zip (for example from Overleaf).</p>
-            <button className="btn btn-primary" onClick={() => setCreating(true)}>＋ Create project</button>
+            <button className="btn btn-primary" onClick={() => setCreating(true)}>
+              <Icon name="plus" />
+              Create project
+            </button>
           </div>
         )}
+        {projects && projects.length > 0 && filtered.length === 0 && (
+          <p className="muted no-results">No project matches “{query.trim()}”.</p>
+        )}
         {filtered.length > 0 && (
-          <table className="project-table">
-            <thead>
-              <tr>
-                <th>Project</th>
-                <th>Compiler</th>
-                <th>Last modified</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((p) => (
-                <tr key={p.id} onClick={() => open(p.id)}>
-                  <td className="project-title">{p.name}</td>
-                  <td className="muted">{ENGINE_LABEL[p.engine]}</td>
-                  <td className="muted">{relativeTime(p.updatedAt)}</td>
-                  <td className="row-actions" onClick={(e) => e.stopPropagation()}>
-                    <button className="btn-small" onClick={() => rename(p)}>Rename</button>
-                    <button className="btn-small" onClick={() => duplicate(p)}>Duplicate</button>
-                    <a className="btn-small" href={zipUrl(p.id)}>Download .zip</a>
-                    <button className="btn-small danger" onClick={() => remove(p)}>Delete</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="project-table" role="table" aria-label="Projects">
+            <div className="project-row project-head" role="row">
+              <span role="columnheader">Project</span>
+              <span role="columnheader">Compiler</span>
+              <span role="columnheader">Last modified</span>
+              <span role="columnheader" className="sr-only">Actions</span>
+            </div>
+            {filtered.map((p) => (
+              <div key={p.id} className="project-row" role="row">
+                <span role="cell" className="project-title">
+                  <a className="project-link" href={`#/project/${p.id}`}>{p.name}</a>
+                  {(p.role === 'editor' || p.role === 'viewer') && p.owner && (
+                    <span className="project-sub">
+                      Shared by {p.owner}
+                      {p.role === 'viewer' && ' · View only'}
+                    </span>
+                  )}
+                  {p.role === 'admin' && p.owner && <span className="project-sub">Owned by {p.owner}</span>}
+                  {session.auth === 'access' && !p.owner && (
+                    <span className="project-sub">
+                      No owner yet
+                      {session.admin && (
+                        <>
+                          {' · '}
+                          <button className="link-btn" onClick={() => claim(p)} title="Make this project yours so you can share it">
+                            Claim it
+                          </button>
+                        </>
+                      )}
+                    </span>
+                  )}
+                </span>
+                <span role="cell" className="muted project-engine">{ENGINE_LABEL[p.engine]}</span>
+                <span role="cell" className="muted project-time tabular" title={new Date(p.updatedAt).toLocaleString()}>
+                  {relativeTime(p.updatedAt)}
+                </span>
+                <span role="cell" className="row-actions">
+                  {canEdit(p.role) && (
+                    <button className="row-action" onClick={() => rename(p)} aria-label={`Rename ${p.name}`} title="Rename">
+                      <Icon name="pencil" />
+                    </button>
+                  )}
+                  <button className="row-action" onClick={() => duplicate(p)} aria-label={`Duplicate ${p.name}`} title="Duplicate">
+                    <Icon name="copy" />
+                  </button>
+                  <a className="row-action" href={zipUrl(p.id)} aria-label={`Download ${p.name} as .zip`} title="Download .zip">
+                    <Icon name="download" />
+                  </a>
+                  {canManage(p.role) ? (
+                    <button className="row-action danger" onClick={() => remove(p)} aria-label={`Delete ${p.name}`} title="Delete">
+                      <Icon name="trash" />
+                    </button>
+                  ) : (
+                    <button className="row-action danger" onClick={() => leave(p)} aria-label={`Leave ${p.name}`} title="Leave project">
+                      <Icon name="leave" />
+                    </button>
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
         )}
       </main>
 
@@ -200,11 +290,12 @@ function NewProjectDialog({
           <button
             key={t.id}
             className={`template-card ${template === t.id ? 'selected' : ''}`}
+            aria-pressed={template === t.id}
             onClick={() => setTemplate(t.id)}
             onDoubleClick={submit}
           >
-            <div className="template-name">{t.name}</div>
-            <div className="template-desc">{t.description}</div>
+            <span className="template-name">{t.name}</span>
+            <span className="template-desc">{t.description}</span>
           </button>
         ))}
       </div>

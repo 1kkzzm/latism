@@ -14,6 +14,12 @@ export interface ProjectMeta {
   engine: Engine;
   createdAt: string;
   updatedAt: string;
+  /** Email of the creator when sign-in is enabled. Projects without an owner are visible to admins only. */
+  owner?: string;
+  /** Emails the project is shared with that can edit it. */
+  members?: string[];
+  /** Emails the project is shared with read-only. */
+  viewers?: string[];
 }
 
 export interface FileEntry {
@@ -38,6 +44,7 @@ export class HttpError extends Error {
 
 const newId = customAlphabet('0123456789abcdefghijklmnopqrstuvwxyz', 12);
 const ID_RE = /^[a-z0-9]{12}$/;
+export const isProjectId = (id: string) => ID_RE.test(id);
 
 const TEXT_EXTENSIONS = new Set([
   'tex', 'bib', 'sty', 'cls', 'bst', 'bbx', 'cbx', 'def', 'cfg', 'clo', 'dtx', 'ins',
@@ -102,14 +109,54 @@ async function readMeta(id: string): Promise<ProjectMeta> {
   }
 }
 
+/** Writes to a temporary file and renames it over project.json, so readers never see half a file. */
 async function writeMeta(meta: ProjectMeta): Promise<void> {
-  await fs.writeFile(metaPath(meta.id), JSON.stringify(meta, null, 2));
+  const target = metaPath(meta.id);
+  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(meta, null, 2));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.rename(tmp, target);
+      return;
+    } catch (err) {
+      // Windows can briefly refuse to replace a file another handle is reading.
+      if (attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes((err as NodeJS.ErrnoException).code ?? '')) {
+        await fs.rm(tmp, { force: true });
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 20 * (attempt + 1)));
+    }
+  }
+}
+
+const metaLocks = new Map<string, Promise<void>>();
+
+/**
+ * Read-modify-write of project.json, one at a time per project. Without this, two requests that
+ * overlap (an editor's upload touching updatedAt while the owner removes a member) each write back
+ * their own stale copy and one change is lost.
+ */
+async function mutateMeta(id: string, change: (meta: ProjectMeta) => void | Promise<void>): Promise<ProjectMeta> {
+  const previous = metaLocks.get(id) ?? Promise.resolve();
+  let release!: () => void;
+  const turn = previous.then(() => new Promise<void>((r) => (release = r)));
+  metaLocks.set(id, turn);
+  await previous;
+  try {
+    const meta = await readMeta(id);
+    await change(meta);
+    await writeMeta(meta);
+    return meta;
+  } finally {
+    release();
+    if (metaLocks.get(id) === turn) metaLocks.delete(id);
+  }
 }
 
 export async function touchProject(id: string): Promise<void> {
-  const meta = await readMeta(id);
-  meta.updatedAt = new Date().toISOString();
-  await writeMeta(meta);
+  await mutateMeta(id, (meta) => {
+    meta.updatedAt = new Date().toISOString();
+  });
 }
 
 export async function listProjects(): Promise<ProjectMeta[]> {
@@ -139,7 +186,7 @@ export async function listTemplates(): Promise<TemplateInfo[]> {
   return out.sort((a, b) => (a.id === 'blank' ? -1 : b.id === 'blank' ? 1 : a.name.localeCompare(b.name)));
 }
 
-async function initProject(name: string, mainFile: string, engine: Engine): Promise<ProjectMeta> {
+async function initProject(name: string, mainFile: string, engine: Engine, owner: string | null): Promise<ProjectMeta> {
   const now = new Date().toISOString();
   const meta: ProjectMeta = {
     id: newId(),
@@ -148,17 +195,18 @@ async function initProject(name: string, mainFile: string, engine: Engine): Prom
     engine,
     createdAt: now,
     updatedAt: now,
+    ...(owner ? { owner, members: [], viewers: [] } : {}),
   };
   await fs.mkdir(filesRoot(meta.id), { recursive: true });
   await writeMeta(meta);
   return meta;
 }
 
-export async function createProject(name: string, templateId = 'blank'): Promise<ProjectMeta> {
+export async function createProject(name: string, templateId = 'blank', owner: string | null = null): Promise<ProjectMeta> {
   const templates = await listTemplates();
   const tpl = templates.find((t) => t.id === templateId);
   if (!tpl) throw new HttpError(400, 'Template does not exist');
-  const meta = await initProject(name, tpl.mainFile, tpl.engine);
+  const meta = await initProject(name, tpl.mainFile, tpl.engine, owner);
   await fs.cp(path.join(TEMPLATES_DIR, tpl.id, 'files'), filesRoot(meta.id), { recursive: true });
   return meta;
 }
@@ -167,6 +215,7 @@ export async function createProject(name: string, templateId = 'blank'): Promise
 export async function createProjectFromFiles(
   name: string,
   files: { path: string; data: Buffer }[],
+  owner: string | null = null,
 ): Promise<ProjectMeta> {
   const texFiles = files.filter((f) => f.path.toLowerCase().endsWith('.tex'));
   // Prefer a root-level file that contains \documentclass, then main.tex.
@@ -176,7 +225,7 @@ export async function createProjectFromFiles(
   const mainFile =
     docClass.find((f) => /(^|\/)main\.tex$/i.test(f.path))?.path ?? docClass[0]?.path ?? texFiles[0]?.path ?? 'main.tex';
   const usesFontspec = docClass.some((f) => /\\usepackage(\[[^\]]*\])?\{[^}]*fontspec/.test(f.data.toString('utf8')));
-  const meta = await initProject(name, mainFile, usesFontspec ? 'xelatex' : 'pdflatex');
+  const meta = await initProject(name, mainFile, usesFontspec ? 'xelatex' : 'pdflatex', owner);
   for (const f of files) {
     const { abs } = resolveInProject(meta.id, f.path);
     await fs.mkdir(path.dirname(abs), { recursive: true });
@@ -185,9 +234,10 @@ export async function createProjectFromFiles(
   return meta;
 }
 
-export async function duplicateProject(id: string): Promise<ProjectMeta> {
+/** The copy belongs to whoever made it; the original's sharing list is not carried over. */
+export async function duplicateProject(id: string, owner: string | null = null): Promise<ProjectMeta> {
   const src = await readMeta(id);
-  const meta = await initProject(`${src.name} (copy)`, src.mainFile, src.engine);
+  const meta = await initProject(`${src.name} (copy)`, src.mainFile, src.engine, owner);
   await fs.cp(filesRoot(id), filesRoot(meta.id), { recursive: true });
   return meta;
 }
@@ -196,23 +246,49 @@ export async function updateProject(
   id: string,
   patch: Partial<Pick<ProjectMeta, 'name' | 'mainFile' | 'engine'>>,
 ): Promise<ProjectMeta> {
-  const meta = await readMeta(id);
-  if (patch.name !== undefined) {
-    if (!patch.name.trim()) throw new HttpError(400, 'Project name cannot be empty');
-    meta.name = patch.name.trim();
-  }
-  if (patch.engine !== undefined) {
-    if (!ENGINES.includes(patch.engine)) throw new HttpError(400, 'Invalid compiler');
-    meta.engine = patch.engine;
-  }
-  if (patch.mainFile !== undefined) {
-    const { rel, abs } = resolveInProject(id, patch.mainFile);
-    if (!rel.endsWith('.tex') || !existsSync(abs)) throw new HttpError(400, 'The main file must be a .tex file in the project');
-    meta.mainFile = rel;
-  }
-  meta.updatedAt = new Date().toISOString();
-  await writeMeta(meta);
-  return meta;
+  return mutateMeta(id, (meta) => {
+    if (patch.name !== undefined) {
+      if (!patch.name.trim()) throw new HttpError(400, 'Project name cannot be empty');
+      meta.name = patch.name.trim();
+    }
+    if (patch.engine !== undefined) {
+      if (!ENGINES.includes(patch.engine)) throw new HttpError(400, 'Invalid compiler');
+      meta.engine = patch.engine;
+    }
+    if (patch.mainFile !== undefined) {
+      const { rel, abs } = resolveInProject(id, patch.mainFile);
+      if (!rel.endsWith('.tex') || !existsSync(abs)) throw new HttpError(400, 'The main file must be a .tex file in the project');
+      meta.mainFile = rel;
+    }
+    meta.updatedAt = new Date().toISOString();
+  });
+}
+
+/** Gives an ownerless project an owner. Fails if someone claimed it first. */
+export async function setOwner(id: string, owner: string): Promise<ProjectMeta> {
+  return mutateMeta(id, (meta) => {
+    if (meta.owner) throw new HttpError(400, 'This project already has an owner');
+    meta.owner = owner;
+    meta.members = (meta.members ?? []).filter((m) => m !== owner);
+    meta.viewers = (meta.viewers ?? []).filter((m) => m !== owner);
+  });
+}
+
+export interface Sharing {
+  editors: string[];
+  viewers: string[];
+}
+
+/**
+ * Changes the sharing lists under the project lock: `change` gets the current lists and returns
+ * the new ones. An email ends up in at most one list, and never the owner's.
+ */
+export async function updateSharing(id: string, change: (current: Sharing, meta: ProjectMeta) => Sharing): Promise<ProjectMeta> {
+  return mutateMeta(id, (meta) => {
+    const next = change({ editors: meta.members ?? [], viewers: meta.viewers ?? [] }, meta);
+    meta.members = [...new Set(next.editors)].filter((m) => m !== meta.owner).sort();
+    meta.viewers = [...new Set(next.viewers)].filter((m) => m !== meta.owner && !meta.members!.includes(m)).sort();
+  });
 }
 
 export async function deleteProject(id: string): Promise<void> {
@@ -269,13 +345,13 @@ export async function renameEntry(id: string, from: string, to: string): Promise
   if ((dst.rel + '/').startsWith(src.rel + '/')) throw new HttpError(400, 'Cannot move a folder into itself');
   await fs.mkdir(path.dirname(dst.abs), { recursive: true });
   await fs.rename(src.abs, dst.abs);
-  const meta = await readMeta(id);
-  // Keep the main file pointer valid when it (or its folder) is moved.
-  if (meta.mainFile === src.rel || meta.mainFile.startsWith(src.rel + '/')) {
-    meta.mainFile = dst.rel + meta.mainFile.slice(src.rel.length);
-  }
-  meta.updatedAt = new Date().toISOString();
-  await writeMeta(meta);
+  await mutateMeta(id, (meta) => {
+    // Keep the main file pointer valid when it (or its folder) is moved.
+    if (meta.mainFile === src.rel || meta.mainFile.startsWith(src.rel + '/')) {
+      meta.mainFile = dst.rel + meta.mainFile.slice(src.rel.length);
+    }
+    meta.updatedAt = new Date().toISOString();
+  });
   return { from: src.rel, to: dst.rel };
 }
 

@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import type { CompileEntry, CompileResult } from '../api';
+import { Icon } from './Icon';
+import { Slug } from './Marks';
 
 interface Props {
   result: CompileResult | null;
   onJump: (file: string, line: number) => void;
   onClose: () => void;
-  onClearCache: () => void;
+  /** Omitted for viewers, who cannot rebuild. */
+  onClearCache?: () => void;
 }
 
 const LEVEL_LABEL: Record<CompileEntry['level'], string> = {
@@ -45,34 +48,49 @@ export function LogPanel({ result, onJump, onClose, onClearCache }: Props) {
     .sort((a, b) => order[a.level] - order[b.level]);
 
   return (
-    <div className="log-panel">
-      <div className="panel-header">
-        <button className={`tab ${tab === 'issues' ? 'active' : ''}`} onClick={() => setTab('issues')}>
+    <div className="log-panel" role="region" aria-label="Compile log">
+      <div className="panel-header" role="tablist">
+        <button role="tab" aria-selected={tab === 'issues'} className={`tab ${tab === 'issues' ? 'active' : ''}`} onClick={() => setTab('issues')}>
           Errors & warnings
-          {counts.error > 0 && <span className="badge badge-error">{counts.error}</span>}
-          {counts.warning > 0 && <span className="badge badge-warning">{counts.warning}</span>}
+          {counts.error > 0 && (
+            <span className="count" aria-label={`${counts.error} errors`}>
+              <Slug level="error" />
+              {counts.error}
+            </span>
+          )}
+          {counts.warning > 0 && (
+            <span className="count" aria-label={`${counts.warning} warnings`}>
+              <Slug level="warning" />
+              {counts.warning}
+            </span>
+          )}
         </button>
-        <button className={`tab ${tab === 'raw' ? 'active' : ''}`} onClick={() => setTab('raw')}>Raw log</button>
+        <button role="tab" aria-selected={tab === 'raw'} className={`tab ${tab === 'raw' ? 'active' : ''}`} onClick={() => setTab('raw')}>Raw log</button>
         <span className="spacer" />
-        {result && <span className="muted">{(result.durationMs / 1000).toFixed(1)}s</span>}
-        <button className="btn-small" onClick={onClearCache} title="Delete auxiliary files (.aux, .toc…) and recompile from scratch">Clear cache</button>
-        <button className="icon-btn" onClick={onClose} aria-label="Close">×</button>
+        {result && <span className="muted small tabular">{(result.durationMs / 1000).toFixed(1)}s</span>}
+        {onClearCache && (
+          <button className="btn-small" onClick={onClearCache} title="Delete auxiliary files (.aux, .toc…) and recompile from scratch">Clear cache</button>
+        )}
+        <button className="icon-btn" onClick={onClose} aria-label="Close log">
+          <Icon name="close" />
+        </button>
       </div>
-      <div className="log-body">
-        {!result && <div className="muted pad">Not compiled yet.</div>}
+      <div className="log-body" role="tabpanel">
+        {!result && <div className="muted pad">Compile to see errors and warnings here.</div>}
         {result && tab === 'issues' && (
           <>
-            {visible.length === 0 && <div className="log-ok">✓ No errors or warnings.</div>}
+            {visible.length === 0 && (
+              <div className="log-ok">
+                <Icon name="check" /> No errors or warnings.
+              </div>
+            )}
             {visible.map((e, i) => {
               const hint = e.level === 'error' ? hintFor(e.message) : null;
               const canJump = e.file !== null && e.line !== null;
-              return (
-                <div
-                  key={i}
-                  className={`log-entry log-${e.level} ${canJump ? 'clickable' : ''}`}
-                  onClick={() => canJump && onJump(e.file!, e.line!)}
-                >
-                  <div className="log-entry-head">
+              const body = (
+                <>
+                  <span className="log-entry-head">
+                    <Slug level={e.level} />
                     <span className="log-level">{LEVEL_LABEL[e.level]}</span>
                     {e.file && (
                       <span className="log-loc">
@@ -80,10 +98,24 @@ export function LogPanel({ result, onJump, onClose, onClearCache }: Props) {
                         {e.line !== null && `:${e.line}`}
                       </span>
                     )}
-                  </div>
-                  <div className="log-message">{e.message}</div>
-                  {hint && <div className="log-hint">💡 {hint}</div>}
-                  {e.content && <pre className="log-context">{e.content}</pre>}
+                    {canJump && <span className="log-jump">Go to line</span>}
+                  </span>
+                  <span className="log-message">{e.message}</span>
+                  {hint && (
+                    <span className="log-hint">
+                      <Icon name="bulb" size={14} /> {hint}
+                    </span>
+                  )}
+                  {e.content && <span className="log-context">{e.content}</span>}
+                </>
+              );
+              return canJump ? (
+                <button key={i} className={`log-entry log-${e.level} clickable`} onClick={() => onJump(e.file!, e.line!)}>
+                  {body}
+                </button>
+              ) : (
+                <div key={i} className={`log-entry log-${e.level}`}>
+                  {body}
                 </div>
               );
             })}

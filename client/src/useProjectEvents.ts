@@ -7,6 +7,8 @@ export interface PresenceUser {
   name: string;
   color: string;
   file: string | null;
+  /** Set by the server from the sign-in, when sign-in is enabled. */
+  email?: string | null;
 }
 
 export type ProjectEvent =
@@ -16,7 +18,9 @@ export type ProjectEvent =
   | { type: 'project' }
   | { type: 'compiled'; by: string | null; buildId: string; status: string }
   | { type: 'compiling'; by: string | null }
-  | { type: 'presence'; users: PresenceUser[] };
+  | { type: 'presence'; users: PresenceUser[] }
+  | { type: 'access-removed' }
+  | { type: 'project-deleted' };
 
 /**
  * Subscribes to the project's event channel, announces our presence (name + open file)
@@ -64,9 +68,10 @@ export function useProjectEvents(
           /* ignore */
         }
       };
-      sock.onclose = () => {
+      sock.onclose = (ev) => {
         setConnected(false);
-        if (stopped) return;
+        // 4403: removed from the project; 4410: project deleted. Reconnecting cannot succeed.
+        if (stopped || ev.code === 4403 || ev.code === 4410) return;
         retry = window.setTimeout(connect, Math.min(10_000, 500 * 2 ** attempts++));
       };
     };

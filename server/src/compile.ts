@@ -43,6 +43,17 @@ async function detectMiKTeX(): Promise<boolean> {
   return isMiKTeX;
 }
 
+/** True when MiKTeX lets TeX open files anywhere on the disk (its default). */
+export async function allowsUnsafeInputFiles(): Promise<boolean> {
+  if (!(await detectMiKTeX())) return false;
+  try {
+    const { stdout } = await execFileAsync('initexmf', ['--show-config-value=[Core]AllowUnsafeInputFiles'], { windowsHide: true });
+    return !/^\s*(false|f|0)\s*$/i.test(stdout);
+  } catch {
+    return false;
+  }
+}
+
 export async function checkTexInstallation(): Promise<string | null> {
   try {
     const { stdout } = await execFileAsync('latexmk', ['-v'], { windowsHide: true });
@@ -68,8 +79,9 @@ const ENGINE_FLAG: Record<Engine, string> = { pdflatex: '-pdf', xelatex: '-xelat
 
 async function latexmkArgs(engine: Engine, outDir: string, mainFile: string): Promise<string[]> {
   // MiKTeX ignores the max_print_line env var, so pass it as an option to keep log lines unwrapped.
+  // MiKTeX's lualatex rejects that option, so it only goes to the other engines.
   // Shell escape is disabled: anyone with the link can edit, so documents must not run commands.
-  const extra = (await detectMiKTeX()) ? '-max-print-line=10000 ' : '';
+  const extra = engine !== 'lualatex' && (await detectMiKTeX()) ? '-max-print-line=10000 ' : '';
   const cmd = `${engine} -no-shell-escape ${extra}%O %S`;
   return [
     '-norc', // never execute a .latexmkrc coming from the project (it is Perl code)

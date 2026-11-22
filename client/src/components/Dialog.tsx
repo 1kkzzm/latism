@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Icon } from './Icon';
 
 interface PromptOptions {
   title: string;
@@ -93,19 +94,62 @@ function DialogView({ pending, onClose }: { pending: Pending; onClose: (v: strin
   );
 }
 
-export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+/** Open modals, innermost last: only the top one reacts to Escape and Tab. */
+const modalStack: object[] = [];
 
+const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea, [tabindex]:not([tabindex="-1"])';
+
+export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  // Read during the first render, before autoFocus inside the dialog moves focus.
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+
+  // Keep Tab inside the dialog, close on Escape, and hand focus back to the opener afterwards.
+  useEffect(() => {
+    const el = box.current!;
+    const token = {};
+    modalStack.push(token);
+    if (!el.contains(document.activeElement)) {
+      (el.querySelector<HTMLElement>(`.modal-body :is(${FOCUSABLE})`) ?? el.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (modalStack[modalStack.length - 1] !== token) return;
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        closeRef.current();
+      } else if (e.key === 'Tab') {
+        const items = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)];
+        if (!items.length) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      modalStack.splice(modalStack.indexOf(token), 1);
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [opener]);
+
+  const titleId = `modal-title-${title.replace(/\W+/g, '-').toLowerCase()}`;
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal ${wide ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
+      <div ref={box} className={`modal ${wide ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <div className="modal-header">
-          <h2>{title}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">×</button>
+          <h2 id={titleId}>{title}</h2>
+          <button className="icon-btn" onClick={onClose} aria-label="Close">
+            <Icon name="close" />
+          </button>
         </div>
         <div className="modal-body">{children}</div>
       </div>

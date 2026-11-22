@@ -30,6 +30,12 @@ const PING_INTERVAL_MS = 30_000;
 export const CLOSE_NOT_FOUND = 4404;
 export const CLOSE_MOVED = 4409;
 export const CLOSE_DELETED = 4410;
+export const CLOSE_FORBIDDEN = 4403;
+
+/** Signed-in email behind each connection (null when sign-in is off). */
+const connEmail = new WeakMap<WebSocket, string | null>();
+/** Connections from viewers: their document updates are ignored. */
+const readOnlyConns = new WeakSet<WebSocket>();
 
 class Room extends Y.Doc {
   readonly conns = new Map<WebSocket, Set<number>>();
@@ -204,7 +210,14 @@ function handleConnection(conn: WebSocket, room: Room) {
       switch (decoding.readVarUint(decoder)) {
         case MESSAGE_SYNC:
           encoding.writeVarUint(encoder, MESSAGE_SYNC);
-          syncProtocol.readSyncMessage(decoder, encoder, room, conn);
+          if (readOnlyConns.has(conn)) {
+            // A viewer may ask for the document (step 1) but never send changes (step 2 / update).
+            if (decoding.readVarUint(decoder) === syncProtocol.messageYjsSyncStep1) {
+              syncProtocol.readSyncStep1(decoder, encoder, room);
+            }
+          } else {
+            syncProtocol.readSyncMessage(decoder, encoder, room, conn);
+          }
           if (encoding.length(encoder) > 1) send(conn, encoding.toUint8Array(encoder));
           break;
         case MESSAGE_AWARENESS:
@@ -247,13 +260,16 @@ function handleConnection(conn: WebSocket, room: Room) {
 }
 
 export function createCollabServer(): WebSocketServer {
-  const wss = new WebSocketServer({ noServer: true });
+  // Yjs updates for a long document can be large, but not unbounded.
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024 });
   wss.on('connection', (conn: WebSocket, req: IncomingMessage) => {
     // URL: /collab/<projectId>/<encodeURIComponent(filePath)>
     // Everything here must stay synchronous: the client's first sync message can arrive
     // right away and would be lost if no 'message' listener were attached yet.
     const parts = (req.url ?? '').split('?')[0].split('/').filter(Boolean);
     const [, projectId, encodedPath] = parts;
+    connEmail.set(conn, (req as { userEmail?: string | null }).userEmail ?? null);
+    if ((req as { userRole?: string }).userRole === 'viewer') readOnlyConns.add(conn);
     try {
       if (!existsSync(path.join(projectDir(projectId), 'project.json'))) throw new Error('no project');
       const room = openRoom(projectId, decodeURIComponent(encodedPath ?? ''));
@@ -289,6 +305,20 @@ export function closeForDelete(projectId: string, prefix?: string) {
   for (const room of roomsUnder(projectId, prefix)) room.close(CLOSE_DELETED, 'deleted', false);
   if (prefix !== undefined) removeState(projectId, prefix);
 }
+
+/**
+ * Closes every editor connection a user has open in a project. Removed users get CLOSE_FORBIDDEN
+ * (the client stops); after a role change the default code makes the client reconnect, and the new
+ * connection gets the new permissions.
+ */
+export function disconnectUser(projectId: string, email: string, code = CLOSE_FORBIDDEN, reason = 'access removed') {
+  for (const room of roomsUnder(projectId)) {
+    for (const conn of room.conns.keys()) {
+      if (connEmail.get(conn) === email) conn.close(code, reason);
+    }
+  }
+}
+export const CLOSE_RECONNECT = 4000;
 
 export function flushAll() {
   for (const room of rooms.values()) room.save();

@@ -23,20 +23,24 @@ const INPUT_LINE = /on input line (\d+)/;
 
 /**
  * Tracks which file TeX is reading by following "(file" and ")" in the log.
- * Not perfect (parentheses in messages confuse it) but good enough for attributing warnings.
+ * Every "(" is pushed, file or not, so a parenthesised remark such as "(size option)" closes
+ * itself instead of popping the file that is really open.
  */
 class FileStack {
   private stack: string[] = [];
   feed(line: string) {
-    const re = /\(([^()\s]+\.\w+)|\)/g;
+    const re = /\(([^()\s]*)|\)/g;
     for (const m of line.matchAll(re)) {
       if (m[0] === ')') this.stack.pop();
       else this.stack.push(m[1]);
     }
   }
+  /** The innermost open file when it is a document source; null while inside a package or class. */
   current(): string | null {
     for (let i = this.stack.length - 1; i >= 0; i--) {
-      if (/\.(tex|ltx|bbl)$/i.test(this.stack[i])) return this.stack[i];
+      const entry = this.stack[i];
+      if (!/\.\w+$/.test(entry)) continue; // a parenthesised remark, not a file
+      return /\.(tex|ltx|bbl)$/i.test(entry) ? entry : null;
     }
     return null;
   }

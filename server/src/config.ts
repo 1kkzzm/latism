@@ -4,6 +4,14 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 export const ROOT = path.resolve(here, '../..');
+
+// Optional .env file at the repository root (variables already set in the environment win).
+try {
+  process.loadEnvFile(path.join(ROOT, '.env'));
+} catch {
+  /* no .env file */
+}
+
 export const DATA_DIR = path.resolve(process.env.DATA_DIR ?? path.join(ROOT, 'data'));
 export const PROJECTS_DIR = path.join(DATA_DIR, 'projects');
 export const TEMPLATES_DIR = path.join(ROOT, 'server', 'templates');
@@ -14,3 +22,17 @@ export const HOST = process.env.HOST ?? '0.0.0.0';
 export const COMPILE_TIMEOUT_MS = Number(process.env.COMPILE_TIMEOUT_MS ?? 180_000);
 /** Max size of a single uploaded file. */
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+/**
+ * Cloudflare Access sign-in. When both are set, every request must carry a valid Access token
+ * and users only see their own projects and the ones shared with them. When unset, the app is
+ * open to anyone who can reach it (LAN use).
+ */
+export const ACCESS_TEAM_DOMAIN = (process.env.ACCESS_TEAM_DOMAIN ?? '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
+export const ACCESS_AUD = process.env.ACCESS_AUD ?? '';
+/** Where the Access signing keys are published. Only overridden in tests. */
+export const ACCESS_CERTS_URL = process.env.ACCESS_CERTS_URL || `https://${ACCESS_TEAM_DOMAIN}/cdn-cgi/access/certs`;
+/** Emails that can see and manage every project (comma separated). */
+export const ADMIN_EMAILS = new Set(
+  (process.env.ADMIN_EMAILS ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean),
+);

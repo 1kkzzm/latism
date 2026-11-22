@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { SyncTexPosition } from '../api';
+import { Icon } from './Icon';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -10,13 +11,18 @@ interface Props {
   /** Change `nonce` to flash the highlight again. */
   highlight: { pos: SyncTexPosition; nonce: number } | null;
   onReverse: (page: number, x: number, y: number) => void;
+  /** Controls shown at the start of the viewer's toolbar (log, status, main file). */
+  toolbarStart?: ReactNode;
+  compiling?: boolean;
 }
+
+const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 type Zoom = 'fit' | number;
 const ZOOM_STEPS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const PAGE_GAP = 12;
 
-export function PdfViewer({ url, highlight, onReverse }: Props) {
+export function PdfViewer({ url, highlight, onReverse, toolbarStart, compiling }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [sizes, setSizes] = useState<{ w: number; h: number }[]>([]);
@@ -87,7 +93,7 @@ export function PdfViewer({ url, highlight, onReverse }: Props) {
     if (!highlight || !scroller.current) return;
     const { pos } = highlight;
     const top = pageTop(pos.page) + (pos.v - pos.height) * scale;
-    scroller.current.scrollTo({ top: top - scroller.current.clientHeight / 3, behavior: 'smooth' });
+    scroller.current.scrollTo({ top: top - scroller.current.clientHeight / 3, behavior: reducedMotion() ? 'auto' : 'smooth' });
     setFlash(pos);
     const t = setTimeout(() => setFlash(null), 2000);
     return () => clearTimeout(t);
@@ -123,18 +129,37 @@ export function PdfViewer({ url, highlight, onReverse }: Props) {
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
+  const ready = doc !== null && sizes.length > 0;
   return (
     <div className="pdf-viewer">
-      <div className="pdf-toolbar">
-        <button className="icon-btn" title="Zoom out" onClick={() => step(-1)}>−</button>
-        <span className="pdf-zoom">{Math.round(scale * 100)}%</span>
-        <button className="icon-btn" title="Zoom in" onClick={() => step(1)}>+</button>
-        <button className={`btn-small ${zoom === 'fit' ? 'active' : ''}`} onClick={() => setZoom('fit')}>Fit width</button>
+      <div className="pane-toolbar pdf-toolbar">
+        {toolbarStart}
         <span className="spacer" />
-        {sizes.length > 0 && <span className="muted">Page {currentPage}/{sizes.length}</span>}
+        <div className="zoom-group" role="group" aria-label="Zoom">
+          <button className="icon-btn" aria-label="Zoom out" title="Zoom out (Ctrl + wheel)" onClick={() => step(-1)} disabled={!ready}>
+            <Icon name="minus" />
+          </button>
+          <span className="pdf-zoom tabular" aria-live="polite">{ready ? `${Math.round(scale * 100)}%` : '–'}</span>
+          <button className="icon-btn" aria-label="Zoom in" title="Zoom in (Ctrl + wheel)" onClick={() => step(1)} disabled={!ready}>
+            <Icon name="plus" />
+          </button>
+          <button className={`btn-small ${zoom === 'fit' ? 'active' : ''}`} aria-pressed={zoom === 'fit'} onClick={() => setZoom('fit')} disabled={!ready}>
+            Fit width
+          </button>
+        </div>
+        {ready && <span className="pdf-pages muted small tabular">{currentPage} / {sizes.length}</span>}
       </div>
-      <div className="pdf-scroll" ref={scroller} onScroll={onScroll}>
-        {!url && <div className="pdf-empty">No PDF yet. Press <b>Compile</b> (Ctrl+S) to build one.</div>}
+      {compiling && <div className="progress-bar" role="progressbar" aria-label="Compiling" />}
+      {compiling && doc && <div className="pdf-stale-note">Recompiling. Showing the previous build.</div>}
+      <div className={`pdf-scroll ${compiling && doc ? 'stale' : ''}`} ref={scroller} onScroll={onScroll}>
+        {!url && !compiling && (
+          <div className="pdf-empty">
+            <Icon name="pdf" size={28} className="pdf-empty-icon" />
+            <p>No PDF yet</p>
+            <span className="muted small">Press <b>Compile</b> or <kbd>Ctrl</kbd>+<kbd>S</kbd> to build one.</span>
+          </div>
+        )}
+        {url && !doc && !error && <div className="pdf-empty muted">Loading PDF…</div>}
         {error && <div className="pdf-empty error-text">Could not open the PDF: {error}</div>}
         {doc &&
           sizes.map((s, i) => (

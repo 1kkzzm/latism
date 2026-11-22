@@ -9,8 +9,9 @@ import {
 } from '@codemirror/view';
 import { defaultKeymap, indentWithTab } from '@codemirror/commands';
 import {
-  bracketMatching, foldGutter, foldKeymap, indentOnInput, syntaxHighlighting, defaultHighlightStyle, indentUnit,
+  bracketMatching, foldGutter, foldKeymap, indentOnInput, syntaxHighlighting, HighlightStyle, indentUnit,
 } from '@codemirror/language';
+import { tags } from '@lezer/highlight';
 import { closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { lintGutter, lintKeymap, setDiagnostics, type Diagnostic } from '@codemirror/lint';
@@ -20,6 +21,18 @@ import { latexCompletion, latexLanguage, latexLanguageData, formattingKeymap, ty
 import { displayName, type LocalUser } from '../user';
 
 export type SyncStatus = 'connecting' | 'synced' | 'offline' | 'gone';
+
+/** LaTeX colours come from CSS variables, so the same style follows the light and dark appearance. */
+const latexHighlight = HighlightStyle.define([
+  { tag: tags.tagName, color: 'var(--syn-command)' },
+  { tag: tags.keyword, color: 'var(--syn-math)' },
+  { tag: tags.atom, color: 'var(--syn-env)' },
+  { tag: [tags.special(tags.variableName), tags.variableName], color: 'var(--syn-arg)' },
+  { tag: [tags.number, tags.string], color: 'var(--syn-math)' },
+  { tag: tags.bracket, color: 'var(--syn-bracket)' },
+  { tag: tags.comment, color: 'var(--syn-comment)', fontStyle: 'italic' },
+  { tag: tags.invalid, color: 'var(--danger)' },
+]);
 
 interface Props {
   projectId: string;
@@ -34,6 +47,8 @@ interface Props {
   onText: (text: string) => void;
   onCursor: (line: number, column: number) => void;
   onStatus: (status: SyncStatus) => void;
+  /** View-only access: the document can be read, searched and selected but not changed. */
+  readOnly?: boolean;
 }
 
 export function Editor(props: Props) {
@@ -85,7 +100,7 @@ export function Editor(props: Props) {
         EditorState.allowMultipleSelections.of(true),
         indentOnInput(),
         indentUnit.of('  '),
-        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        syntaxHighlighting(latexHighlight),
         bracketMatching(),
         closeBrackets(),
         rectangularSelection(),
@@ -94,6 +109,7 @@ export function Editor(props: Props) {
         highlightSelectionMatches(),
         lintGutter(),
         EditorView.lineWrapping,
+        EditorState.readOnly.of(!!props.readOnly),
         latexLanguage,
         latexLanguageData,
         latexCompletion(() => cb.current.symbols()),
@@ -142,7 +158,7 @@ export function Editor(props: Props) {
     };
     // The editor is rebuilt only when switching files (or user identity).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.projectId, props.filePath, props.user.name, props.user.color]);
+  }, [props.projectId, props.filePath, props.user.name, props.user.color, props.readOnly]);
 
   // Show compile errors/warnings for this file inline.
   useEffect(() => {

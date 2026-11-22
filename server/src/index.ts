@@ -1,20 +1,28 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createServer } from 'node:http';
+import type { Duplex } from 'node:stream';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import multer from 'multer';
 import AdmZip from 'adm-zip';
-import { CLIENT_DIST, HOST, MAX_UPLOAD_BYTES, PORT, PROJECTS_DIR } from './config.js';
-import { closeForDelete, closeForMove, createCollabServer, flushAll, flushProject } from './collab.js';
-import { broadcast, createEventServer } from './events.js';
+import { ACCESS_TEAM_DOMAIN, ADMIN_EMAILS, CLIENT_DIST, HOST, MAX_UPLOAD_BYTES, PORT, PROJECTS_DIR } from './config.js';
 import {
-  checkTexInstallation, clearBuild, compileProject, outputPdfPath, synctexForward, synctexReverse,
+  AUTH_MODE, authenticate, canEdit, canManage, normalizeEmail, roleFor, type Identity, type Role, type ShareRole,
+} from './auth.js';
+import {
+  CLOSE_RECONNECT, closeForDelete, closeForMove, createCollabServer, disconnectUser as disconnectEditor, flushAll,
+  flushProject,
+} from './collab.js';
+import { broadcast, closeChannel, createEventServer, disconnectUser as disconnectEvents } from './events.js';
+import {
+  allowsUnsafeInputFiles, checkTexInstallation, clearBuild, compileProject, outputPdfPath, synctexForward,
+  synctexReverse,
 } from './compile.js';
 import {
   HttpError, collectSymbols, createEntry, createProject, createProjectFromFiles, deleteEntry, deleteProject,
-  duplicateProject, filesRoot, getProject, isTextFile, listFiles, listProjects, listTemplates, normalizeRel,
-  renameEntry, resolveInProject, updateProject, writeFileData,
+  duplicateProject, filesRoot, getProject, isProjectId, isTextFile, listFiles, listProjects, listTemplates,
+  normalizeRel, renameEntry, resolveInProject, setOwner, updateProject, updateSharing, writeFileData,
 } from './projects.js';
 
 const app = express();
@@ -24,26 +32,89 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX
 const api = express.Router();
 
 /** Express 5 forwards rejected promises to the error handler, so handlers can be async. */
-const by = (req: Request) => (typeof req.body?.by === 'string' ? req.body.by.slice(0, 40) : null);
+const clientName = (req: Request) => (typeof req.body?.by === 'string' ? req.body.by.slice(0, 40) : null);
 const id = (req: Request) => String(req.params.id);
 
 /** multer decodes file names as latin1; restore the UTF-8 name sent by the browser. */
 const utf8Name = (name: string) => Buffer.from(name, 'latin1').toString('utf8');
 
+/** Set by the middleware below for every API request. */
+const userOf = (res: Response) => res.locals.user as Identity;
+/** Set for every /projects/:id request: how the user is related to the project. */
+const roleOf = (res: Response) => res.locals.role as Role;
+
+/**
+ * Behind Access the session is a cookie, so a page on another site must not be able to make the
+ * browser change things here. Reject state-changing requests and WebSockets from other origins.
+ */
+function sameOrigin(req: import('node:http').IncomingMessage): boolean {
+  if (AUTH_MODE === 'none') return true;
+  const origin = req.headers.origin;
+  if (!origin) return true; // not sent by browsers for same-origin GETs; non-browser clients still need a token
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
+api.use((req, _res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin(req)) throw new HttpError(403, 'Cross-site request refused');
+  next();
+});
+
+// Every API call needs a signed-in user (always true when sign-in is off).
+api.use(async (req, res, next) => {
+  const user = await authenticate(req);
+  if (!user) throw new HttpError(401, 'Your sign-in has expired. Reload the page to sign in again.');
+  res.locals.user = user;
+  next();
+});
+
+// Project routes are only reachable by the owner, people it is shared with, and admins.
+// Everyone else gets 404, so project IDs cannot be probed.
+api.use('/projects/:id', async (req, res, next) => {
+  if (!isProjectId(id(req))) return next(); // e.g. /projects/import
+  const role = roleFor(await getProject(id(req)), userOf(res));
+  if (!role) throw new HttpError(404, 'Project not found');
+  res.locals.role = role;
+  // Viewers only read. They may still copy the project for themselves and leave it.
+  const viewerAllowed =
+    req.method === 'GET' ||
+    (req.method === 'POST' && req.path === '/duplicate') ||
+    (req.method === 'DELETE' && req.path === '/members');
+  if (!canEdit(role) && !viewerAllowed) throw new HttpError(403, 'You can only view this project');
+  next();
+});
+
+api.get('/me', (_req, res) => res.json({ ...userOf(res), auth: AUTH_MODE }));
+
 api.get('/info', async (_req, res) => {
-  const addresses = Object.values(os.networkInterfaces())
-    .flat()
-    .filter((a) => a && a.family === 'IPv4' && !a.internal)
-    .map((a) => a!.address);
+  // LAN addresses are only useful (and only shown) when the app is not behind sign-in.
+  const addresses =
+    AUTH_MODE === 'none'
+      ? Object.values(os.networkInterfaces())
+          .flat()
+          .filter((a) => a && a.family === 'IPv4' && !a.internal)
+          .map((a) => a!.address)
+      : [];
   res.json({ addresses, port: PORT, tex: await checkTexInstallation() });
 });
 
 api.get('/templates', async (_req, res) => res.json(await listTemplates()));
 
-api.get('/projects', async (_req, res) => res.json(await listProjects()));
+api.get('/projects', async (_req, res) => {
+  const user = userOf(res);
+  const visible = [];
+  for (const p of await listProjects()) {
+    const role = roleFor(p, user);
+    if (role) visible.push({ ...p, role });
+  }
+  res.json(visible);
+});
 
 api.post('/projects', async (req, res) => {
-  res.status(201).json(await createProject(String(req.body?.name ?? ''), req.body?.template));
+  res.status(201).json(await createProject(String(req.body?.name ?? ''), req.body?.template, userOf(res).email));
 });
 
 api.post('/projects/import', upload.single('file'), async (req, res) => {
@@ -60,12 +131,12 @@ api.post('/projects/import', upload.single('file'), async (req, res) => {
   const strip = tops.size === 1 && entries.every((e) => e.entryName.includes('/')) ? [...tops][0].length + 1 : 0;
   const files = entries.map((e) => ({ path: normalizeRel(e.entryName.slice(strip)), data: e.getData() }));
   const name = String(req.body?.name || utf8Name(req.file.originalname).replace(/\.zip$/i, ''));
-  res.status(201).json(await createProjectFromFiles(name, files));
+  res.status(201).json(await createProjectFromFiles(name, files, userOf(res).email));
 });
 
 api.get('/projects/:id', async (req, res) => {
   const hasPdf = (await outputPdfPath(id(req))) !== null;
-  res.json({ ...(await getProject(id(req))), files: await listFiles(id(req)), hasPdf });
+  res.json({ ...(await getProject(id(req))), role: roleOf(res), files: await listFiles(id(req)), hasPdf });
 });
 
 api.patch('/projects/:id', async (req, res) => {
@@ -76,6 +147,8 @@ api.patch('/projects/:id', async (req, res) => {
 });
 
 api.delete('/projects/:id', async (req, res) => {
+  if (!canManage(roleOf(res))) throw new HttpError(403, 'Only the owner can delete this project');
+  closeChannel(id(req)); // tells everyone who has it open, then disconnects them
   closeForDelete(id(req));
   await deleteProject(id(req));
   res.status(204).end();
@@ -83,7 +156,70 @@ api.delete('/projects/:id', async (req, res) => {
 
 api.post('/projects/:id/duplicate', async (req, res) => {
   flushProject(id(req));
-  res.status(201).json(await duplicateProject(id(req)));
+  res.status(201).json(await duplicateProject(id(req), userOf(res).email));
+});
+
+// ------------------------------------------------------------ sharing
+
+const membersOf = (meta: { owner?: string; members?: string[]; viewers?: string[] }) => ({
+  owner: meta.owner ?? null,
+  members: [
+    ...(meta.members ?? []).map((email) => ({ email, role: 'editor' as ShareRole })),
+    ...(meta.viewers ?? []).map((email) => ({ email, role: 'viewer' as ShareRole })),
+  ].sort((a, b) => a.email.localeCompare(b.email)),
+});
+
+api.get('/projects/:id/members', async (req, res) => res.json(membersOf(await getProject(id(req)))));
+
+api.post('/projects/:id/members', async (req, res) => {
+  if (AUTH_MODE === 'none') throw new HttpError(400, 'Sharing by email needs sign-in to be enabled');
+  if (!canManage(roleOf(res))) throw new HttpError(403, 'Only the owner can share this project');
+  const email = normalizeEmail(req.body?.email);
+  if (!email) throw new HttpError(400, 'Enter a valid email address');
+  const role: ShareRole = req.body?.role === 'viewer' ? 'viewer' : 'editor';
+  let wasShared = false;
+  const updated = await updateSharing(id(req), (current, meta) => {
+    if (!meta.owner) throw new HttpError(400, 'This project has no owner yet. Claim it first.');
+    if (email === meta.owner) throw new HttpError(400, 'That person already owns this project');
+    // Adding someone who is already shared changes their role.
+    wasShared = current.editors.includes(email) || current.viewers.includes(email);
+    const editors = current.editors.filter((m) => m !== email);
+    const viewers = current.viewers.filter((m) => m !== email);
+    return role === 'editor' ? { editors: [...editors, email], viewers } : { editors, viewers: [...viewers, email] };
+  });
+  // Open editors reconnect so the new permissions apply right away.
+  if (wasShared) disconnectEditor(id(req), email, CLOSE_RECONNECT, 'role changed');
+  broadcast(id(req), { type: 'project' });
+  res.status(201).json(membersOf(updated));
+});
+
+// The owner removes anyone; anyone else can only remove themselves (leave the project).
+api.delete('/projects/:id/members', async (req, res) => {
+  const email = normalizeEmail(req.query.email);
+  if (!email) throw new HttpError(400, 'Enter a valid email address');
+  if (!canManage(roleOf(res)) && email !== userOf(res).email) {
+    throw new HttpError(403, 'Only the owner can remove people from this project');
+  }
+  const updated = await updateSharing(id(req), ({ editors, viewers }) => ({
+    editors: editors.filter((m) => m !== email),
+    viewers: viewers.filter((m) => m !== email),
+  }));
+  // An admin removed from the list still has access; only disconnect people who lost it.
+  if (!roleFor(updated, { email, admin: ADMIN_EMAILS.has(email) })) {
+    disconnectEditor(id(req), email);
+    disconnectEvents(id(req), email);
+  }
+  broadcast(id(req), { type: 'project' });
+  res.json(membersOf(updated));
+});
+
+// Admins take over projects that have no owner (created before sign-in was turned on).
+api.post('/projects/:id/claim', async (req, res) => {
+  const user = userOf(res);
+  if (!user.admin || !user.email) throw new HttpError(403, 'Only an admin can claim a project');
+  const updated = await setOwner(id(req), user.email);
+  broadcast(id(req), { type: 'project' });
+  res.json({ ...updated, role: 'owner' });
 });
 
 api.get('/projects/:id/files', async (req, res) => res.json(await listFiles(id(req))));
@@ -142,9 +278,10 @@ api.get('/projects/:id/symbols', async (req, res) => {
 });
 
 api.post('/projects/:id/compile', async (req, res) => {
-  broadcast(id(req), { type: 'compiling', by: by(req) });
+  const by = userOf(res).email ?? clientName(req);
+  broadcast(id(req), { type: 'compiling', by });
   const result = await compileProject(id(req));
-  broadcast(id(req), { type: 'compiled', by: by(req), buildId: result.buildId, status: result.status });
+  broadcast(id(req), { type: 'compiled', by, buildId: result.buildId, status: result.status });
   res.json(result);
 });
 
@@ -203,11 +340,45 @@ const server = createServer(app);
 const collab = createCollabServer();
 const events = createEventServer();
 
+function rejectUpgrade(socket: Duplex, status: number, text: string) {
+  socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+}
+
+async function currentRole(projectId: string, user: Identity): Promise<Role | null> {
+  try {
+    return isProjectId(projectId) ? roleFor(await getProject(projectId), user) : null;
+  } catch {
+    return null; // no such project
+  }
+}
+
 server.on('upgrade', (req, socket, head) => {
-  const pathname = (req.url ?? '').split('?')[0];
-  const target = pathname.startsWith('/collab/') ? collab : pathname.startsWith('/events/') ? events : null;
-  if (!target) return socket.destroy();
-  target.handleUpgrade(req, socket, head, (ws) => target.emit('connection', ws, req));
+  socket.on('error', () => socket.destroy());
+  // Same rules as the API. The handshake is not complete yet, so the client cannot send
+  // anything while this check runs. Any failure closes the socket; it never reaches the process.
+  (async () => {
+    const pathname = (req.url ?? '').split('?')[0];
+    const target = pathname.startsWith('/collab/') ? collab : pathname.startsWith('/events/') ? events : null;
+    if (!target) return socket.destroy();
+    if (!sameOrigin(req)) return rejectUpgrade(socket, 403, 'Forbidden');
+    const user = await authenticate(req);
+    if (!user) return rejectUpgrade(socket, 401, 'Unauthorized');
+    const projectId = pathname.split('/')[2] ?? '';
+    const role = await currentRole(projectId, user);
+    if (!role) return rejectUpgrade(socket, 404, 'Not Found');
+    Object.assign(req, { userEmail: user.email, userRole: role });
+    target.handleUpgrade(req, socket, head, (ws) => {
+      target.emit('connection', ws, req);
+      // Sharing may have changed while we were checking: confirm once the socket is registered.
+      currentRole(projectId, user).then((now) => {
+        if (now === role) return;
+        ws.close(now ? CLOSE_RECONNECT : 4403, now ? 'role changed' : 'access removed');
+      });
+    });
+  })().catch((err) => {
+    console.error('[upgrade]', err);
+    socket.destroy();
+  });
 });
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
@@ -219,7 +390,24 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
 
 server.listen(PORT, HOST, async () => {
   const tex = await checkTexInstallation();
-  console.log(`LaTeX Studio is running at http://localhost:${PORT}`);
+  console.log(`Latism is running at http://localhost:${PORT}`);
+  console.log(
+    AUTH_MODE === 'access'
+      ? `Sign-in: Cloudflare Access (${ACCESS_TEAM_DOMAIN}), admins: ${[...ADMIN_EMAILS].join(', ') || '(none set)'}`
+      : 'Sign-in: off. Anyone who can reach this server can open every project.',
+  );
+  if (AUTH_MODE === 'access') {
+    console.warn(
+      'WARNING: compilation is not sandboxed. A signed-in user can make TeX read files outside their project,' +
+        ' including other projects. Only invite people you trust.',
+    );
+    if (await allowsUnsafeInputFiles()) {
+      console.warn(
+        'WARNING: MiKTeX allows TeX to read any file on this computer. To limit it to the project, run:\n' +
+          '  initexmf --set-config-value=[Core]AllowUnsafeInputFiles=false',
+      );
+    }
+  }
   console.log(`Project data: ${PROJECTS_DIR}`);
   if (!tex) console.warn('WARNING: latexmk not found. Install MiKTeX or TeX Live.');
 });

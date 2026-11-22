@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
+import { api, type Session } from './api';
 import { DialogProvider } from './components/Dialog';
 import { EditorPage } from './pages/EditorPage';
 import { ProjectList } from './pages/ProjectList';
+import { SessionContext, nameFromEmail } from './session';
+import { setUserName, useUser } from './user';
 
 /** Hash routes: "#/" lists projects, "#/project/<id>" opens the editor. */
 function useRoute(): string {
@@ -16,10 +19,39 @@ function useRoute(): string {
 
 export function App() {
   const route = useRoute();
+  const user = useUser();
+  const [session, setSession] = useState<Session | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api
+      .me()
+      .then((s) => {
+        // Signed-in users get their name from their email instead of being asked for one.
+        if (s.email && !user.name) setUserName(nameFromEmail(s.email));
+        setSession(s);
+      })
+      .catch((e: Error) => setError(e.message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (error) {
+    return (
+      <div className="center-page">
+        <h2>Could not reach Latism</h2>
+        <p className="muted">{error}</p>
+        <button className="btn btn-primary" onClick={() => location.reload()}>Reload</button>
+      </div>
+    );
+  }
+  if (!session) return null;
+
   const project = route.match(/^\/project\/([a-z0-9]+)/)?.[1];
   return (
-    <DialogProvider>
-      {project ? <EditorPage key={project} projectId={project} /> : <ProjectList />}
-    </DialogProvider>
+    <SessionContext.Provider value={session}>
+      <DialogProvider>
+        {project ? <EditorPage key={project} projectId={project} /> : <ProjectList />}
+      </DialogProvider>
+    </SessionContext.Provider>
   );
 }

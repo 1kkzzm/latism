@@ -28,24 +28,22 @@ export function Outline({ text, currentLine, onJump }: { text: string; currentLi
   const activeIdx = items.reduce((acc, item, i) => (item.line <= currentLine ? i : acc), -1);
 
   return (
-    <div className="outline">
-      <div className="panel-header">
-        <span>File outline</span>
-      </div>
+    <nav className="outline" aria-label="File outline">
       <div className="outline-scroll">
-        {items.length === 0 && <div className="muted pad">No \section, \chapter… in this file.</div>}
+        {items.length === 0 && <div className="muted small pad">No \section, \chapter… in this file.</div>}
         {items.map((item, i) => (
-          <div
+          <button
             key={`${item.line}-${i}`}
             className={`outline-item ${i === activeIdx ? 'active' : ''}`}
-            style={{ paddingLeft: 10 + (item.level - minLevel) * 12 }}
+            style={{ paddingLeft: 12 + (item.level - minLevel) * 12 }}
             onClick={() => onJump(item.line)}
+            aria-current={i === activeIdx ? 'location' : undefined}
             title={item.title}
           >
             {item.title}
-          </div>
+          </button>
         ))}
       </div>
-    </div>
+    </nav>
   );
 }

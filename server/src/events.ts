@@ -10,6 +10,8 @@ export interface PresenceUser {
   name: string;
   color: string;
   file: string | null;
+  /** Signed-in email, set by the server (never by the client). */
+  email?: string | null;
 }
 
 export type ProjectEvent =
@@ -19,9 +21,32 @@ export type ProjectEvent =
   | { type: 'project' }
   | { type: 'compiled'; by: string | null; buildId: string; status: string }
   | { type: 'compiling'; by: string | null }
-  | { type: 'presence'; users: PresenceUser[] };
+  | { type: 'presence'; users: PresenceUser[] }
+  | { type: 'access-removed' }
+  | { type: 'project-deleted' };
 
 const channels = new Map<string, Map<WebSocket, PresenceUser | null>>();
+/** Signed-in email behind each connection (null when sign-in is off). */
+const connEmail = new WeakMap<WebSocket, string | null>();
+
+/** Tells a user who lost access to the project, then disconnects them. */
+export function disconnectUser(projectId: string, email: string) {
+  const conns = channels.get(projectId);
+  if (!conns) return;
+  for (const conn of conns.keys()) {
+    if (connEmail.get(conn) !== email) continue;
+    if (conn.readyState === WebSocket.OPEN) conn.send(JSON.stringify({ type: 'access-removed' } satisfies ProjectEvent));
+    conn.close(4403, 'access removed');
+  }
+}
+
+/** The project was deleted: tell everyone in it, then close the channel. */
+export function closeChannel(projectId: string) {
+  const conns = channels.get(projectId);
+  if (!conns) return;
+  broadcast(projectId, { type: 'project-deleted' });
+  for (const conn of conns.keys()) conn.close(4410, 'project deleted');
+}
 
 export function broadcast(projectId: string, event: ProjectEvent, except?: WebSocket) {
   const conns = channels.get(projectId);
@@ -40,11 +65,12 @@ function broadcastPresence(projectId: string) {
 }
 
 export function createEventServer(): WebSocketServer {
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   wss.on('connection', (conn: WebSocket, req: IncomingMessage) => {
     // URL: /events/<projectId>
     const projectId = (req.url ?? '').split('?')[0].split('/').filter(Boolean)[1];
     if (!projectId) return conn.close();
+    connEmail.set(conn, (req as { userEmail?: string | null }).userEmail ?? null);
     let conns = channels.get(projectId);
     if (!conns) channels.set(projectId, (conns = new Map()));
     conns.set(conn, null);
@@ -53,11 +79,17 @@ export function createEventServer(): WebSocketServer {
       try {
         const msg = JSON.parse(String(raw));
         if (msg.type === 'hello' && typeof msg.clientId === 'string') {
+          const clientId = msg.clientId.slice(0, 64);
+          const email = connEmail.get(conn) ?? null;
+          // A client ID already used by someone else would hide that person from their own view.
+          const taken = [...conns!.entries()].some(([c, u]) => c !== conn && u?.clientId === clientId && connEmail.get(c) !== email);
+          if (taken) return;
           conns!.set(conn, {
-            clientId: msg.clientId.slice(0, 64),
+            clientId,
             name: String(msg.name ?? 'Anonymous').slice(0, 40),
             color: /^#[0-9a-f]{6}$/i.test(msg.color) ? msg.color : '#888888',
-            file: typeof msg.file === 'string' ? msg.file : null,
+            file: typeof msg.file === 'string' ? msg.file.slice(0, 512) : null,
+            email,
           });
           broadcastPresence(projectId);
         }

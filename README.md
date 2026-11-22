@@ -1,4 +1,4 @@
-# LaTeX Studio
+# Latism
 
 A self-hosted web app for writing and compiling LaTeX (similar to Overleaf), with
 **real-time collaborative editing**.
@@ -52,23 +52,55 @@ Project data lives in `data/projects/<id>/`:
 
 ## Collaborating
 
-Click **Share** in the editor to get a link.
+Click **Share** in the editor.
 
-- **Same Wi-Fi / LAN**: send a link like `http://192.168.x.x:3001/#/project/...`.
+- **Same Wi-Fi / LAN (no sign-in)**: send a link like `http://192.168.x.x:3001/#/project/...`.
   You may have to allow Node.js through the Windows Firewall the first time.
-- **Over the Internet**: run the app on a server (VPS) with TeX Live, or expose it temporarily with
-  [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/):
-  `cloudflared tunnel --url http://localhost:3001`.
+  Without sign-in, anyone who can reach the server can open and edit every project.
+- **Over the Internet**: use Cloudflare Tunnel + Cloudflare Access (below). Everyone signs in with their email,
+  sees only their own projects and the ones shared with them, and the owner adds people by email in **Share**,
+  as **Can edit** or **Can view** (read-only: no typing, compiling or file changes).
 
-> ⚠️ There is **no login yet**: anyone with a link can view and edit the project. Only share it with people you
-> trust and do not expose it publicly before accounts are implemented (see the roadmap).
-> For safety, compilation runs with `shell-escape` disabled and ignores any `.latexmkrc` inside projects.
+> ⚠️ Compilation runs with `shell-escape` disabled and ignores any `.latexmkrc` inside projects, but it is
+> **not sandboxed**: a document can make TeX read files outside its project, including other people's projects.
+> Only invite people you trust. On MiKTeX you can stop TeX from reading outside the project directory with
+> `initexmf --set-config-value=[Core]AllowUnsafeInputFiles=false` (this applies to every LaTeX run on the computer,
+> so documents that `\input` files from parent folders will stop working). Real isolation needs the Docker sandbox
+> on the roadmap.
+
+### Hosting with Cloudflare Tunnel + Access
+
+You need a domain on Cloudflare and a machine that stays on (this PC or a VPS) with Node.js and a TeX distribution.
+
+1. **Configure the app.** Copy `.env.example` to `.env`, set `ADMIN_EMAILS` to your email and keep `HOST=127.0.0.1`.
+   Run `npm start` and check `http://localhost:3001` works.
+2. **Create the tunnel.** Install `cloudflared` (`winget install Cloudflare.cloudflared`), then:
+   ```bash
+   cloudflared tunnel login
+   cloudflared tunnel create latex-studio
+   cloudflared tunnel route dns latex-studio latex.example.com
+   cloudflared tunnel run --url http://localhost:3001 latex-studio
+   ```
+   (Or create it in the Zero Trust dashboard under *Networks → Tunnels*, with a public hostname pointing to
+   `http://localhost:3001`, and run the connector command it gives you. That also installs it as a Windows service.)
+3. **Put Access in front.** In the Zero Trust dashboard: *Access → Applications → Add → Self-hosted*, domain
+   `latex.example.com`. Add a policy *Allow* with *Include → Emails* listing you and your friends
+   (or *Emails ending in* for a whole school domain). Login methods: *One-time PIN* works with any email.
+4. **Connect the app to Access.** Copy the application's **Audience (AUD) tag** into `ACCESS_AUD` and your team
+   domain (`<team>.cloudflareaccess.com`, under *Settings → Custom Pages*) into `ACCESS_TEAM_DOMAIN`. Restart
+   `npm start`; the log should say `Sign-in: Cloudflare Access`.
+
+The server verifies the signed Access token on every request and WebSocket, so it cannot be bypassed by sending an
+email header directly. Projects created before sign-in was enabled have no owner: an admin sees them in the list and
+can **Claim** them. Removing someone in **Share** disconnects them immediately; changing their permission applies
+to open editors right away. Requests and WebSockets from other sites are refused.
 
 ## Architecture
 
 ```
 client/  React + Vite + CodeMirror 6 + pdf.js + Yjs (y-websocket, y-codemirror.next)
 server/  Node.js + Express + ws
+  src/auth.ts       Cloudflare Access sign-in (verifies the signed token), project roles
   src/projects.ts   project / file storage on disk, path traversal protection
   src/compile.ts    runs latexmk, SyncTeX, one compile at a time per project
   src/logParser.ts  turns the .log file into errors / warnings
@@ -82,8 +114,8 @@ To add a template, create a folder in `server/templates/` with a `template.json`
 
 ## Roadmap
 
-1. **Accounts & permissions**: login, owner / editor / viewer roles, read-only share links.
-   Required before putting the app on the Internet.
+1. **Sandboxed compilation in Docker** (TeX Live) so documents cannot read files outside their project.
+   Sign-in through Cloudflare Access, owners, editors and read-only viewers are done.
 2. **Version history**: project snapshots over time, diff and restore (could be backed by git).
 3. **Comments & track changes**.
 4. **AI assistant**: explain and fix compile errors, rewrite / translate paragraphs, generate tables and equations
@@ -91,5 +123,4 @@ To add a template, create a folder in `server/templates/` with a `template.json`
 5. **Insert helpers**: visual table editor, figure insertion with captions, equation editor, citation manager
    (import from DOI / BibTeX).
 6. **Spell checking** and word count.
-7. **Sandboxed compilation in Docker** (TeX Live) for isolation and easier deployment.
-8. Sync with **Git / GitHub**, Dropbox.
+7. Sync with **Git / GitHub**, Dropbox.

@@ -1,6 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
 import type { FileEntry } from '../api';
 import type { PresenceUser } from '../useProjectEvents';
+import { Icon } from './Icon';
+import { Slug, type Severity } from './Marks';
 
 interface Node {
   name: string;
@@ -63,6 +65,10 @@ interface Props {
   onMove: (from: string, toDir: string) => void;
   onDelete: (path: string) => void;
   onSetMain: (path: string) => void;
+  /** View-only access: browse and open files, nothing else. */
+  readOnly?: boolean;
+  /** Worst problem per file from the last compile, drawn as an overfull slug. */
+  issues?: Record<string, Severity>;
 }
 
 export function FileTree(props: Props) {
@@ -118,6 +124,80 @@ export function FileTree(props: Props) {
 
   const usersOn = (path: string) => props.presence.filter((u) => u.file === path);
 
+  // Rows currently on screen, in order, for keyboard navigation (one tab stop, arrows move).
+  const visible = useMemo(() => {
+    const out: { node: Node; parent: string | null }[] = [];
+    const walk = (nodes: Node[], parent: string | null) => {
+      for (const n of nodes) {
+        out.push({ node: n, parent });
+        if (n.type === 'folder' && !collapsed.has(n.path)) walk(n.children, n.path);
+      }
+    };
+    walk(tree, null);
+    return out;
+  }, [tree, collapsed]);
+  const [focused, setFocused] = useState<string | null>(null);
+  const tabStop = visible.some((v) => v.node.path === focused)
+    ? focused
+    : visible.some((v) => v.node.path === props.activeFile)
+      ? props.activeFile
+      : (visible[0]?.node.path ?? null);
+  const treeRef = useRef<HTMLUListElement>(null);
+  const focusRow = (path: string) => {
+    setFocused(path);
+    treeRef.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)?.focus();
+  };
+
+  const activate = (node: Node) => {
+    setSelected(node.path);
+    setFocused(node.path);
+    node.type === 'folder' ? toggle(node.path) : props.onOpen(node.path);
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const current = (e.target as HTMLElement).dataset.path ?? tabStop;
+    const i = visible.findIndex((v) => v.node.path === current);
+    if (i === -1) return;
+    const { node, parent } = visible[i];
+    const isOpen = node.type === 'folder' && !collapsed.has(node.path);
+    let handled = true;
+    switch (e.key) {
+      case 'ArrowDown':
+        if (i < visible.length - 1) focusRow(visible[i + 1].node.path);
+        break;
+      case 'ArrowUp':
+        if (i > 0) focusRow(visible[i - 1].node.path);
+        break;
+      case 'Home':
+        focusRow(visible[0].node.path);
+        break;
+      case 'End':
+        focusRow(visible[visible.length - 1].node.path);
+        break;
+      case 'ArrowRight':
+        if (node.type === 'folder' && !isOpen) toggle(node.path);
+        else if (isOpen && node.children.length) focusRow(node.children[0].path);
+        break;
+      case 'ArrowLeft':
+        if (isOpen) toggle(node.path);
+        else if (parent !== null) focusRow(parent);
+        break;
+      case 'Enter':
+      case ' ':
+        activate(node);
+        break;
+      case 'F2':
+        if (!props.readOnly) props.onRename(node.path);
+        break;
+      case 'Delete':
+        if (!props.readOnly) props.onDelete(node.path);
+        break;
+      default:
+        handled = false;
+    }
+    if (handled) e.preventDefault();
+  };
+
   const renderNode = (node: Node, depth: number) => {
     const isOpen = !collapsed.has(node.path);
     const isActive = node.path === props.activeFile;
@@ -129,36 +209,54 @@ export function FileTree(props: Props) {
     ]
       .filter(Boolean)
       .join(' ');
+    const here = usersOn(node.path);
     return (
-      <li key={node.path}>
+      <li key={node.path} role="none">
         <div
           className={rowClass}
+          role="treeitem"
+          data-path={node.path}
+          tabIndex={node.path === tabStop ? 0 : -1}
+          aria-level={depth + 1}
+          aria-selected={isActive}
+          aria-expanded={node.type === 'folder' ? isOpen : undefined}
           style={{ paddingLeft: 8 + depth * 14 }}
-          draggable
+          draggable={!props.readOnly}
           onDragStart={(e) => e.dataTransfer.setData('application/x-latex-studio-path', node.path)}
-          onClick={() => {
-            setSelected(node.path);
-            node.type === 'folder' ? toggle(node.path) : props.onOpen(node.path);
-          }}
-          onDoubleClick={() => props.onRename(node.path)}
-          {...(node.type === 'folder' ? dropProps(node.path) : {})}
+          onClick={() => activate(node)}
+          onFocus={() => setFocused(node.path)}
+          onDoubleClick={() => !props.readOnly && props.onRename(node.path)}
+          {...(node.type === 'folder' && !props.readOnly ? dropProps(node.path) : {})}
           title={node.path}
         >
           {node.type === 'folder' ? (
-            <span className={`tree-caret ${isOpen ? 'open' : ''}`} aria-hidden />
+            <span className="tree-caret" aria-hidden="true">
+              <Icon name={isOpen ? 'chevronDown' : 'chevronRight'} size={14} />
+            </span>
           ) : (
-            <span className={`tree-icon icon-${fileIcon(node.name).toLowerCase()}`}>{fileIcon(node.name)}</span>
+            <span className={`tree-icon icon-${fileIcon(node.name).toLowerCase()}`} aria-hidden="true">{fileIcon(node.name)}</span>
           )}
           <span className="tree-name">{node.name}</span>
-          {node.path === props.mainFile && <span className="tree-main" title="Main file">★</span>}
-          <span className="tree-presence">
-            {usersOn(node.path).map((u) => (
-              <span key={u.clientId} className="presence-dot" style={{ background: u.color }} title={u.name} />
-            ))}
-          </span>
+          {props.issues?.[node.path] && (
+            <span className="tree-issue" title={props.issues[node.path] === 'error' ? 'Has errors' : 'Has warnings'}>
+              <Slug level={props.issues[node.path]} />
+            </span>
+          )}
+          {node.path === props.mainFile && (
+            <span className="tree-main" role="img" aria-label="Main file" title="Main file">
+              <Icon name="star" size={13} />
+            </span>
+          )}
+          {here.length > 0 && (
+            <span className="tree-presence" aria-label={`Open by ${here.map((u) => u.name).join(', ')}`}>
+              {here.map((u) => (
+                <span key={u.clientId} className="presence-dot" style={{ background: u.color }} title={u.email ? `${u.name} (${u.email})` : u.name} />
+              ))}
+            </span>
+          )}
         </div>
         {node.type === 'folder' && isOpen && node.children.length > 0 && (
-          <ul>{node.children.map((c) => renderNode(c, depth + 1))}</ul>
+          <ul role="group">{node.children.map((c) => renderNode(c, depth + 1))}</ul>
         )}
       </li>
     );
@@ -169,26 +267,38 @@ export function FileTree(props: Props) {
       <div className="panel-header">
         <span>Files</span>
         <span className="spacer" />
-        <button className="icon-btn" title="New file" onClick={() => props.onCreate('file', targetDir)}>＋</button>
-        <button className="icon-btn" title="New folder" onClick={() => props.onCreate('folder', targetDir)}>▤</button>
-        <button className="icon-btn" title="Upload files" onClick={() => uploadInput.current?.click()}>⇪</button>
-        <input
-          ref={uploadInput}
-          type="file"
-          multiple
-          hidden
-          onChange={(e) => {
-            const files = [...(e.target.files ?? [])];
-            if (files.length) props.onUpload(targetDir, files);
-            e.target.value = '';
-          }}
-        />
+        {!props.readOnly && (
+          <>
+            <button className="icon-btn" aria-label="New file" title="New file" onClick={() => props.onCreate('file', targetDir)}>
+              <Icon name="filePlus" />
+            </button>
+            <button className="icon-btn" aria-label="New folder" title="New folder" onClick={() => props.onCreate('folder', targetDir)}>
+              <Icon name="folderPlus" />
+            </button>
+            <button className="icon-btn" aria-label="Upload files" title="Upload files" onClick={() => uploadInput.current?.click()}>
+              <Icon name="upload" />
+            </button>
+            <input
+              ref={uploadInput}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                const files = [...(e.target.files ?? [])];
+                if (files.length) props.onUpload(targetDir, files);
+                e.target.value = '';
+              }}
+            />
+          </>
+        )}
       </div>
-      <div className={`tree-scroll ${dropTarget === '' ? 'drop' : ''}`} {...dropProps('')} onClick={(e) => e.target === e.currentTarget && setSelected(null)}>
-        <ul className="tree-root">{tree.map((n) => renderNode(n, 0))}</ul>
-        <div className="tree-hint">Drop files here to upload</div>
+      <div className={`tree-scroll ${dropTarget === '' ? 'drop' : ''}`} {...(props.readOnly ? {} : dropProps(''))} onClick={(e) => e.target === e.currentTarget && setSelected(null)}>
+        <ul className="tree-root" role="tree" aria-label="Project files" ref={treeRef} onKeyDown={onKeyDown}>
+          {tree.map((n) => renderNode(n, 0))}
+        </ul>
+        {!props.readOnly && <div className="tree-hint">Drop files here to upload</div>}
       </div>
-      {selectedEntry && (
+      {selectedEntry && !props.readOnly && (
         <div className="tree-actions">
           <span className="tree-actions-name" title={selectedEntry.path}>{selectedEntry.path}</span>
           <div className="tree-actions-buttons">
