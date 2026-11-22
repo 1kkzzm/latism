@@ -1,0 +1,1 @@
+{ "name": "Blank document", "description": "A minimal main.tex to start from.", "mainFile": "main.tex", "engine": "pdflatex" }

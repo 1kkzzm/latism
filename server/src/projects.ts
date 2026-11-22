@@ -1,0 +1,310 @@
+import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { customAlphabet } from 'nanoid';
+import { PROJECTS_DIR, TEMPLATES_DIR } from './config.js';
+
+export type Engine = 'pdflatex' | 'xelatex' | 'lualatex';
+export const ENGINES: Engine[] = ['pdflatex', 'xelatex', 'lualatex'];
+
+export interface ProjectMeta {
+  id: string;
+  name: string;
+  mainFile: string;
+  engine: Engine;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FileEntry {
+  path: string;
+  type: 'file' | 'folder';
+  size?: number;
+}
+
+export interface TemplateInfo {
+  id: string;
+  name: string;
+  description: string;
+  mainFile: string;
+  engine: Engine;
+}
+
+export class HttpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+const newId = customAlphabet('0123456789abcdefghijklmnopqrstuvwxyz', 12);
+const ID_RE = /^[a-z0-9]{12}$/;
+
+const TEXT_EXTENSIONS = new Set([
+  'tex', 'bib', 'sty', 'cls', 'bst', 'bbx', 'cbx', 'def', 'cfg', 'clo', 'dtx', 'ins',
+  'txt', 'md', 'csv', 'tsv', 'json', 'yaml', 'yml', 'xml', 'tikz', 'pgf', 'asy', 'gp',
+  'py', 'm', 'r', 'c', 'cpp', 'h', 'java', 'js', 'ts', 'sh', 'latexmkrc', 'ist', 'gitignore',
+]);
+
+export function isTextFile(relPath: string): boolean {
+  const base = path.posix.basename(relPath).toLowerCase();
+  const ext = base.includes('.') ? base.split('.').pop()! : base;
+  return TEXT_EXTENSIONS.has(ext);
+}
+
+export function projectDir(id: string): string {
+  if (!ID_RE.test(id)) throw new HttpError(400, 'Invalid project ID');
+  return path.join(PROJECTS_DIR, id);
+}
+export const filesRoot = (id: string) => path.join(projectDir(id), 'files');
+export const buildDir = (id: string) => path.join(projectDir(id), 'build');
+const metaPath = (id: string) => path.join(projectDir(id), 'project.json');
+
+/**
+ * Normalizes a client-supplied relative path ("chapters/intro.tex") and checks
+ * that it stays inside the project. Returns the posix-style relative path.
+ */
+export function normalizeRel(rel: string): string {
+  if (typeof rel !== 'string') throw new HttpError(400, 'Missing path');
+  const cleaned = rel.replace(/\\/g, '/').replace(/^\/+/, '').trim();
+  const norm = path.posix.normalize(cleaned);
+  if (!norm || norm === '.' || norm.startsWith('..') || path.posix.isAbsolute(norm)) {
+    throw new HttpError(400, `Invalid path: ${rel}`);
+  }
+  for (const part of norm.split('/')) {
+    if (!part || part === '..' || /[<>:"|?*\x00-\x1f]/.test(part)) {
+      throw new HttpError(400, `Invalid name: ${part}`);
+    }
+  }
+  return norm.replace(/\/$/, '');
+}
+
+export function resolveInProject(id: string, rel: string): { rel: string; abs: string } {
+  const norm = normalizeRel(rel);
+  const root = filesRoot(id);
+  const abs = path.resolve(root, norm);
+  if (!abs.startsWith(root + path.sep)) throw new HttpError(400, 'Path is outside the project');
+  return { rel: norm, abs };
+}
+
+/** Converts an absolute path back to a project-relative posix path, or null if outside. */
+export function toProjectRel(id: string, abs: string): string | null {
+  const root = filesRoot(id);
+  const resolved = path.resolve(root, abs);
+  if (!resolved.startsWith(root + path.sep)) return null;
+  return path.relative(root, resolved).split(path.sep).join('/');
+}
+
+async function readMeta(id: string): Promise<ProjectMeta> {
+  try {
+    return JSON.parse(await fs.readFile(metaPath(id), 'utf8')) as ProjectMeta;
+  } catch {
+    throw new HttpError(404, 'Project not found');
+  }
+}
+
+async function writeMeta(meta: ProjectMeta): Promise<void> {
+  await fs.writeFile(metaPath(meta.id), JSON.stringify(meta, null, 2));
+}
+
+export async function touchProject(id: string): Promise<void> {
+  const meta = await readMeta(id);
+  meta.updatedAt = new Date().toISOString();
+  await writeMeta(meta);
+}
+
+export async function listProjects(): Promise<ProjectMeta[]> {
+  await fs.mkdir(PROJECTS_DIR, { recursive: true });
+  const ids = await fs.readdir(PROJECTS_DIR);
+  const metas = await Promise.all(
+    ids.filter((id) => ID_RE.test(id)).map((id) => readMeta(id).catch(() => null)),
+  );
+  return metas
+    .filter((m): m is ProjectMeta => m !== null)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export const getProject = readMeta;
+
+export async function listTemplates(): Promise<TemplateInfo[]> {
+  const dirs = await fs.readdir(TEMPLATES_DIR);
+  const out: TemplateInfo[] = [];
+  for (const dir of dirs) {
+    try {
+      const info = JSON.parse(await fs.readFile(path.join(TEMPLATES_DIR, dir, 'template.json'), 'utf8'));
+      out.push({ id: dir, ...info });
+    } catch {
+      /* not a template */
+    }
+  }
+  return out.sort((a, b) => (a.id === 'blank' ? -1 : b.id === 'blank' ? 1 : a.name.localeCompare(b.name)));
+}
+
+async function initProject(name: string, mainFile: string, engine: Engine): Promise<ProjectMeta> {
+  const now = new Date().toISOString();
+  const meta: ProjectMeta = {
+    id: newId(),
+    name: name.trim() || 'Untitled project',
+    mainFile,
+    engine,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await fs.mkdir(filesRoot(meta.id), { recursive: true });
+  await writeMeta(meta);
+  return meta;
+}
+
+export async function createProject(name: string, templateId = 'blank'): Promise<ProjectMeta> {
+  const templates = await listTemplates();
+  const tpl = templates.find((t) => t.id === templateId);
+  if (!tpl) throw new HttpError(400, 'Template does not exist');
+  const meta = await initProject(name, tpl.mainFile, tpl.engine);
+  await fs.cp(path.join(TEMPLATES_DIR, tpl.id, 'files'), filesRoot(meta.id), { recursive: true });
+  return meta;
+}
+
+/** Creates a project from an already-extracted list of files (used by zip import). */
+export async function createProjectFromFiles(
+  name: string,
+  files: { path: string; data: Buffer }[],
+): Promise<ProjectMeta> {
+  const texFiles = files.filter((f) => f.path.toLowerCase().endsWith('.tex'));
+  // Prefer a root-level file that contains \documentclass, then main.tex.
+  const docClass = texFiles
+    .filter((f) => /\\documentclass/.test(f.data.toString('utf8')))
+    .sort((a, b) => a.path.split('/').length - b.path.split('/').length);
+  const mainFile =
+    docClass.find((f) => /(^|\/)main\.tex$/i.test(f.path))?.path ?? docClass[0]?.path ?? texFiles[0]?.path ?? 'main.tex';
+  const usesFontspec = docClass.some((f) => /\\usepackage(\[[^\]]*\])?\{[^}]*fontspec/.test(f.data.toString('utf8')));
+  const meta = await initProject(name, mainFile, usesFontspec ? 'xelatex' : 'pdflatex');
+  for (const f of files) {
+    const { abs } = resolveInProject(meta.id, f.path);
+    await fs.mkdir(path.dirname(abs), { recursive: true });
+    await fs.writeFile(abs, f.data);
+  }
+  return meta;
+}
+
+export async function duplicateProject(id: string): Promise<ProjectMeta> {
+  const src = await readMeta(id);
+  const meta = await initProject(`${src.name} (copy)`, src.mainFile, src.engine);
+  await fs.cp(filesRoot(id), filesRoot(meta.id), { recursive: true });
+  return meta;
+}
+
+export async function updateProject(
+  id: string,
+  patch: Partial<Pick<ProjectMeta, 'name' | 'mainFile' | 'engine'>>,
+): Promise<ProjectMeta> {
+  const meta = await readMeta(id);
+  if (patch.name !== undefined) {
+    if (!patch.name.trim()) throw new HttpError(400, 'Project name cannot be empty');
+    meta.name = patch.name.trim();
+  }
+  if (patch.engine !== undefined) {
+    if (!ENGINES.includes(patch.engine)) throw new HttpError(400, 'Invalid compiler');
+    meta.engine = patch.engine;
+  }
+  if (patch.mainFile !== undefined) {
+    const { rel, abs } = resolveInProject(id, patch.mainFile);
+    if (!rel.endsWith('.tex') || !existsSync(abs)) throw new HttpError(400, 'The main file must be a .tex file in the project');
+    meta.mainFile = rel;
+  }
+  meta.updatedAt = new Date().toISOString();
+  await writeMeta(meta);
+  return meta;
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  await readMeta(id);
+  await fs.rm(projectDir(id), { recursive: true, force: true });
+}
+
+export async function listFiles(id: string): Promise<FileEntry[]> {
+  const root = filesRoot(id);
+  const out: FileEntry[] = [];
+  async function walk(dir: string, prefix: string) {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    for (const e of entries) {
+      const rel = prefix ? `${prefix}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        out.push({ path: rel, type: 'folder' });
+        await walk(path.join(dir, e.name), rel);
+      } else if (e.isFile()) {
+        const st = await fs.stat(path.join(dir, e.name));
+        out.push({ path: rel, type: 'file', size: st.size });
+      }
+    }
+  }
+  await walk(root, '');
+  return out.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+export async function createEntry(id: string, rel: string, type: 'file' | 'folder', content = ''): Promise<string> {
+  const { rel: norm, abs } = resolveInProject(id, rel);
+  if (existsSync(abs)) throw new HttpError(409, `"${norm}" already exists`);
+  if (type === 'folder') {
+    await fs.mkdir(abs, { recursive: true });
+  } else {
+    await fs.mkdir(path.dirname(abs), { recursive: true });
+    await fs.writeFile(abs, content);
+  }
+  await touchProject(id);
+  return norm;
+}
+
+export async function writeFileData(id: string, rel: string, data: Buffer): Promise<string> {
+  const { rel: norm, abs } = resolveInProject(id, rel);
+  await fs.mkdir(path.dirname(abs), { recursive: true });
+  await fs.writeFile(abs, data);
+  await touchProject(id);
+  return norm;
+}
+
+export async function renameEntry(id: string, from: string, to: string): Promise<{ from: string; to: string }> {
+  const src = resolveInProject(id, from);
+  const dst = resolveInProject(id, to);
+  if (!existsSync(src.abs)) throw new HttpError(404, `"${src.rel}" not found`);
+  if (existsSync(dst.abs)) throw new HttpError(409, `"${dst.rel}" already exists`);
+  if ((dst.rel + '/').startsWith(src.rel + '/')) throw new HttpError(400, 'Cannot move a folder into itself');
+  await fs.mkdir(path.dirname(dst.abs), { recursive: true });
+  await fs.rename(src.abs, dst.abs);
+  const meta = await readMeta(id);
+  // Keep the main file pointer valid when it (or its folder) is moved.
+  if (meta.mainFile === src.rel || meta.mainFile.startsWith(src.rel + '/')) {
+    meta.mainFile = dst.rel + meta.mainFile.slice(src.rel.length);
+  }
+  meta.updatedAt = new Date().toISOString();
+  await writeMeta(meta);
+  return { from: src.rel, to: dst.rel };
+}
+
+export async function deleteEntry(id: string, rel: string): Promise<string> {
+  const { rel: norm, abs } = resolveInProject(id, rel);
+  if (!existsSync(abs)) throw new HttpError(404, `"${norm}" not found`);
+  await fs.rm(abs, { recursive: true, force: true });
+  await touchProject(id);
+  return norm;
+}
+
+/** Collects \label keys and bibliography keys across the project for autocompletion. */
+export async function collectSymbols(id: string): Promise<{ labels: string[]; citations: string[] }> {
+  const files = (await listFiles(id)).filter((f) => f.type === 'file');
+  const labels = new Set<string>();
+  const citations = new Set<string>();
+  for (const f of files) {
+    const lower = f.path.toLowerCase();
+    if (!lower.endsWith('.tex') && !lower.endsWith('.bib')) continue;
+    if ((f.size ?? 0) > 5 * 1024 * 1024) continue;
+    const text = await fs.readFile(path.join(filesRoot(id), f.path), 'utf8');
+    if (lower.endsWith('.tex')) {
+      for (const m of text.matchAll(/\\label\{([^}]+)\}/g)) labels.add(m[1]);
+      for (const m of text.matchAll(/\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}/g)) citations.add(m[1]);
+    } else {
+      for (const m of text.matchAll(/@\w+\s*\{\s*([^,\s]+)\s*,/g)) {
+        if (!/^(string|preamble|comment)$/i.test(m[0].slice(1).split(/[\s{]/)[0])) citations.add(m[1]);
+      }
+    }
+  }
+  return { labels: [...labels].sort(), citations: [...citations].sort() };
+}

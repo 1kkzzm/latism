@@ -1,0 +1,295 @@
+/**
+ * Real-time collaboration server speaking the standard y-websocket protocol.
+ *
+ * Every text file that is open in at least one browser is backed by an in-memory
+ * Y.Doc (room). Edits flow through Yjs and are written back to disk (debounced).
+ *
+ * Besides the plain file, the Yjs state is persisted too. Browsers keep their Y.Doc
+ * across reconnects; if the server rebuilt a room from the plain text after a restart,
+ * the reconnecting browser would merge its old copy with the new one and the content
+ * would be duplicated. Restoring the same Yjs history avoids that. If the file was
+ * changed outside the editor, the difference is applied on top of the stored state.
+ */
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import type { IncomingMessage } from 'node:http';
+import { WebSocketServer, WebSocket } from 'ws';
+import * as Y from 'yjs';
+import * as syncProtocol from 'y-protocols/sync';
+import * as awarenessProtocol from 'y-protocols/awareness';
+import * as encoding from 'lib0/encoding';
+import * as decoding from 'lib0/decoding';
+import path from 'node:path';
+import { isTextFile, projectDir, resolveInProject } from './projects.js';
+
+const MESSAGE_SYNC = 0;
+const MESSAGE_AWARENESS = 1;
+const SAVE_DEBOUNCE_MS = 800;
+const PING_INTERVAL_MS = 30_000;
+
+/** Close codes understood by the client. */
+export const CLOSE_NOT_FOUND = 4404;
+export const CLOSE_MOVED = 4409;
+export const CLOSE_DELETED = 4410;
+
+class Room extends Y.Doc {
+  readonly conns = new Map<WebSocket, Set<number>>();
+  readonly awareness: awarenessProtocol.Awareness;
+  private saveTimer: NodeJS.Timeout | null = null;
+  private lastSaved: string;
+  private dirty = false;
+  closed = false;
+
+  constructor(
+    readonly key: string,
+    readonly projectId: string,
+    readonly filePath: string,
+    readonly absPath: string,
+  ) {
+    super({ gc: true });
+    const disk = readFileSync(absPath, 'utf8');
+    const state = statePath(projectId, filePath);
+    if (existsSync(state)) {
+      try {
+        Y.applyUpdate(this, readFileSync(state));
+      } catch (err) {
+        console.error(`[collab] Corrupt Yjs state for ${key}, rebuilding from file:`, err);
+      }
+    }
+    const ytext = this.getText('content');
+    this.lastSaved = disk;
+    if (ytext.toString() !== disk || !existsSync(state)) {
+      applyTextDiff(ytext, disk);
+      // Persist right away: clients will hold on to exactly this history.
+      this.dirty = true;
+      this.save();
+    }
+
+    this.awareness = new awarenessProtocol.Awareness(this);
+    this.awareness.setLocalState(null);
+    this.awareness.on(
+      'update',
+      ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }, origin: unknown) => {
+        const changed = added.concat(updated, removed);
+        const ids = origin instanceof WebSocket ? this.conns.get(origin) : undefined;
+        if (ids) {
+          added.forEach((id) => ids.add(id));
+          removed.forEach((id) => ids.delete(id));
+        }
+        const enc = encoding.createEncoder();
+        encoding.writeVarUint(enc, MESSAGE_AWARENESS);
+        encoding.writeVarUint8Array(enc, awarenessProtocol.encodeAwarenessUpdate(this.awareness, changed));
+        this.broadcast(encoding.toUint8Array(enc));
+      },
+    );
+
+    this.on('update', (update: Uint8Array) => {
+      const enc = encoding.createEncoder();
+      encoding.writeVarUint(enc, MESSAGE_SYNC);
+      syncProtocol.writeUpdate(enc, update);
+      this.broadcast(encoding.toUint8Array(enc));
+      this.dirty = true;
+      this.scheduleSave();
+    });
+  }
+
+  text(): string {
+    return this.getText('content').toString();
+  }
+
+  private broadcast(msg: Uint8Array) {
+    for (const conn of this.conns.keys()) send(conn, msg);
+  }
+
+  private scheduleSave() {
+    if (this.closed) return;
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => this.save(), SAVE_DEBOUNCE_MS);
+  }
+
+  save() {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    if (this.closed || !this.dirty) return;
+    const content = this.text();
+    try {
+      // State first: if we crash in between, the next load reconciles it with the file.
+      const state = statePath(this.projectId, this.filePath);
+      mkdirSync(path.dirname(state), { recursive: true });
+      writeFileSync(state, Y.encodeStateAsUpdate(this));
+      if (content !== this.lastSaved) {
+        writeFileSync(this.absPath, content);
+        this.lastSaved = content;
+      }
+      this.dirty = false;
+    } catch (err) {
+      console.error(`[collab] Failed to save ${this.key}:`, err);
+    }
+  }
+
+  /** Stops the room. When `save` is false, pending edits are discarded (file was deleted/replaced). */
+  close(code: number, reason: string, save: boolean) {
+    if (save) this.save();
+    this.closed = true;
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    rooms.delete(this.key);
+    for (const conn of this.conns.keys()) conn.close(code, reason);
+    this.conns.clear();
+    this.awareness.destroy();
+    this.destroy();
+  }
+}
+
+const rooms = new Map<string, Room>();
+const roomKey = (projectId: string, filePath: string) => `${projectId}/${filePath}`;
+
+const stateDir = (projectId: string) => path.join(projectDir(projectId), 'yjs');
+const statePath = (projectId: string, filePath: string) =>
+  path.join(stateDir(projectId), encodeURIComponent(filePath) + '.bin');
+
+/** Deletes stored Yjs state for a path and everything below it. */
+function removeState(projectId: string, prefix: string) {
+  const dir = stateDir(projectId);
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    const file = decodeURIComponent(name.replace(/.bin$/, ''));
+    if (file === prefix || file.startsWith(prefix + '/')) rmSync(path.join(dir, name), { force: true });
+  }
+}
+
+/** Turns `ytext` into `target` with a single replace of the changed middle part. */
+function applyTextDiff(ytext: Y.Text, target: string) {
+  const current = ytext.toString();
+  let start = 0;
+  const max = Math.min(current.length, target.length);
+  while (start < max && current.charCodeAt(start) === target.charCodeAt(start)) start++;
+  let end = 0;
+  while (
+    end < max - start &&
+    current.charCodeAt(current.length - 1 - end) === target.charCodeAt(target.length - 1 - end)
+  ) end++;
+  ytext.doc!.transact(() => {
+    const removed = current.length - start - end;
+    if (removed > 0) ytext.delete(start, removed);
+    const inserted = target.slice(start, target.length - end);
+    if (inserted) ytext.insert(start, inserted);
+  });
+}
+
+function send(conn: WebSocket, msg: Uint8Array) {
+  if (conn.readyState !== WebSocket.OPEN) return;
+  conn.send(msg, (err) => err && conn.close());
+}
+
+function openRoom(projectId: string, filePath: string): Room {
+  const { rel, abs } = resolveInProject(projectId, filePath);
+  const key = roomKey(projectId, rel);
+  let room = rooms.get(key);
+  if (!room) {
+    if (!existsSync(abs) || !isTextFile(rel)) throw new Error('not found');
+    room = new Room(key, projectId, rel, abs);
+    rooms.set(key, room);
+  }
+  return room;
+}
+
+function handleConnection(conn: WebSocket, room: Room) {
+  conn.binaryType = 'arraybuffer';
+  room.conns.set(conn, new Set());
+
+  conn.on('message', (data: ArrayBuffer | Buffer) => {
+    if (room.closed) return;
+    try {
+      const decoder = decoding.createDecoder(new Uint8Array(data as ArrayBuffer));
+      const encoder = encoding.createEncoder();
+      switch (decoding.readVarUint(decoder)) {
+        case MESSAGE_SYNC:
+          encoding.writeVarUint(encoder, MESSAGE_SYNC);
+          syncProtocol.readSyncMessage(decoder, encoder, room, conn);
+          if (encoding.length(encoder) > 1) send(conn, encoding.toUint8Array(encoder));
+          break;
+        case MESSAGE_AWARENESS:
+          awarenessProtocol.applyAwarenessUpdate(room.awareness, decoding.readVarUint8Array(decoder), conn);
+          break;
+      }
+    } catch (err) {
+      console.error('[collab] Failed to handle message:', err);
+    }
+  });
+
+  let alive = true;
+  conn.on('pong', () => (alive = true));
+  const ping = setInterval(() => {
+    if (!alive) return conn.terminate();
+    alive = false;
+    conn.ping();
+  }, PING_INTERVAL_MS);
+
+  conn.on('close', () => {
+    clearInterval(ping);
+    const ids = room.conns.get(conn);
+    room.conns.delete(conn);
+    if (ids && !room.closed) awarenessProtocol.removeAwarenessStates(room.awareness, [...ids], null);
+    if (room.conns.size === 0 && !room.closed) room.close(1000, 'idle', true);
+  });
+
+  // Start the sync handshake and send the current presence of other users.
+  const enc = encoding.createEncoder();
+  encoding.writeVarUint(enc, MESSAGE_SYNC);
+  syncProtocol.writeSyncStep1(enc, room);
+  send(conn, encoding.toUint8Array(enc));
+  const states = room.awareness.getStates();
+  if (states.size > 0) {
+    const aenc = encoding.createEncoder();
+    encoding.writeVarUint(aenc, MESSAGE_AWARENESS);
+    encoding.writeVarUint8Array(aenc, awarenessProtocol.encodeAwarenessUpdate(room.awareness, [...states.keys()]));
+    send(conn, encoding.toUint8Array(aenc));
+  }
+}
+
+export function createCollabServer(): WebSocketServer {
+  const wss = new WebSocketServer({ noServer: true });
+  wss.on('connection', (conn: WebSocket, req: IncomingMessage) => {
+    // URL: /collab/<projectId>/<encodeURIComponent(filePath)>
+    // Everything here must stay synchronous: the client's first sync message can arrive
+    // right away and would be lost if no 'message' listener were attached yet.
+    const parts = (req.url ?? '').split('?')[0].split('/').filter(Boolean);
+    const [, projectId, encodedPath] = parts;
+    try {
+      if (!existsSync(path.join(projectDir(projectId), 'project.json'))) throw new Error('no project');
+      const room = openRoom(projectId, decodeURIComponent(encodedPath ?? ''));
+      handleConnection(conn, room);
+    } catch {
+      conn.close(CLOSE_NOT_FOUND, 'not found');
+    }
+  });
+  return wss;
+}
+
+function roomsUnder(projectId: string, prefix?: string): Room[] {
+  return [...rooms.values()].filter(
+    (r) =>
+      r.projectId === projectId &&
+      (prefix === undefined || r.filePath === prefix || r.filePath.startsWith(prefix + '/')),
+  );
+}
+
+/** Writes all pending edits of a project to disk (called before compiling, zipping, …). */
+export function flushProject(projectId: string) {
+  for (const room of roomsUnder(projectId)) room.save();
+}
+
+/** Saves and closes rooms affected by a rename/move; clients will reopen under the new path. */
+export function closeForMove(projectId: string, prefix: string) {
+  for (const room of roomsUnder(projectId, prefix)) room.close(CLOSE_MOVED, 'moved', true);
+  removeState(projectId, prefix);
+}
+
+/** Closes rooms for deleted or overwritten files without saving pending edits. */
+export function closeForDelete(projectId: string, prefix?: string) {
+  for (const room of roomsUnder(projectId, prefix)) room.close(CLOSE_DELETED, 'deleted', false);
+  if (prefix !== undefined) removeState(projectId, prefix);
+}
+
+export function flushAll() {
+  for (const room of rooms.values()) room.save();
+}

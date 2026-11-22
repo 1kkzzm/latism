@@ -1,0 +1,184 @@
+import { useEffect, useRef, useState } from 'react';
+import * as Y from 'yjs';
+import { WebsocketProvider } from 'y-websocket';
+import { yCollab } from 'y-codemirror.next';
+import { EditorState, Transaction } from '@codemirror/state';
+import {
+  EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars,
+  drawSelection, dropCursor, rectangularSelection, crosshairCursor,
+} from '@codemirror/view';
+import { defaultKeymap, indentWithTab } from '@codemirror/commands';
+import {
+  bracketMatching, foldGutter, foldKeymap, indentOnInput, syntaxHighlighting, defaultHighlightStyle, indentUnit,
+} from '@codemirror/language';
+import { closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
+import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
+import { lintGutter, lintKeymap, setDiagnostics, type Diagnostic } from '@codemirror/lint';
+import type { CompileEntry } from '../api';
+import { wsUrl } from '../api';
+import { latexCompletion, latexLanguage, latexLanguageData, formattingKeymap, type ProjectSymbols } from '../editor/latex';
+import { displayName, type LocalUser } from '../user';
+
+export type SyncStatus = 'connecting' | 'synced' | 'offline' | 'gone';
+
+interface Props {
+  projectId: string;
+  filePath: string;
+  user: LocalUser;
+  diagnostics: CompileEntry[];
+  /** Change `nonce` to move the cursor to `line` again. */
+  jump: { line: number; nonce: number } | null;
+  symbols: () => ProjectSymbols;
+  onCompile: () => void;
+  onLocalEdit: () => void;
+  onText: (text: string) => void;
+  onCursor: (line: number, column: number) => void;
+  onStatus: (status: SyncStatus) => void;
+}
+
+export function Editor(props: Props) {
+  const host = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const [synced, setSynced] = useState(false);
+  // Callbacks change on every render; keep the latest in a ref so the editor is not rebuilt.
+  const cb = useRef(props);
+  cb.current = props;
+
+  useEffect(() => {
+    setSynced(false);
+    const ydoc = new Y.Doc();
+    const ytext = ydoc.getText('content');
+    const room = `${props.projectId}/${encodeURIComponent(props.filePath)}`;
+    const provider = new WebsocketProvider(wsUrl('/collab'), room, ydoc, { disableBc: true });
+    const undoManager = new Y.UndoManager(ytext);
+
+    provider.awareness.setLocalStateField('user', {
+      name: displayName(props.user),
+      color: props.user.color,
+      colorLight: props.user.color + '33',
+    });
+
+    cb.current.onStatus('connecting');
+    provider.on('sync', (isSynced: boolean) => {
+      if (isSynced) {
+        setSynced(true);
+        cb.current.onStatus('synced');
+        cb.current.onText(ytext.toString());
+      }
+    });
+    provider.on('status', ({ status }: { status: string }) => {
+      if (status === 'disconnected') cb.current.onStatus('offline');
+    });
+    // Emitted for 44xx close codes (file moved/deleted); the provider stops reconnecting by itself.
+    provider.on('closed', () => cb.current.onStatus('gone'));
+
+    let textTimer: number | undefined;
+    const state = EditorState.create({
+      doc: ytext.toString(),
+      extensions: [
+        lineNumbers(),
+        highlightActiveLineGutter(),
+        highlightSpecialChars(),
+        foldGutter(),
+        drawSelection(),
+        dropCursor(),
+        EditorState.allowMultipleSelections.of(true),
+        indentOnInput(),
+        indentUnit.of('  '),
+        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+        bracketMatching(),
+        closeBrackets(),
+        rectangularSelection(),
+        crosshairCursor(),
+        highlightActiveLine(),
+        highlightSelectionMatches(),
+        lintGutter(),
+        EditorView.lineWrapping,
+        latexLanguage,
+        latexLanguageData,
+        latexCompletion(() => cb.current.symbols()),
+        keymap.of([
+          { key: 'Mod-s', preventDefault: true, run: () => (cb.current.onCompile(), true) },
+          { key: 'Mod-Enter', preventDefault: true, run: () => (cb.current.onCompile(), true) },
+        ]),
+        formattingKeymap,
+        keymap.of([
+          ...closeBracketsKeymap,
+          ...defaultKeymap,
+          ...searchKeymap,
+          ...foldKeymap,
+          ...completionKeymap,
+          ...lintKeymap,
+          indentWithTab,
+        ]),
+        yCollab(ytext, provider.awareness, { undoManager }),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged) {
+            // Local edits carry a user event; changes from collaborators do not.
+            if (update.transactions.some((tr) => tr.annotation(Transaction.userEvent) !== undefined)) {
+              cb.current.onLocalEdit();
+            }
+            window.clearTimeout(textTimer);
+            textTimer = window.setTimeout(() => cb.current.onText(update.state.doc.toString()), 300);
+          }
+          if (update.selectionSet || update.docChanged) {
+            const head = update.state.selection.main.head;
+            const line = update.state.doc.lineAt(head);
+            cb.current.onCursor(line.number, head - line.from);
+          }
+        }),
+      ],
+    });
+
+    const view = new EditorView({ state, parent: host.current! });
+    viewRef.current = view;
+
+    return () => {
+      window.clearTimeout(textTimer);
+      viewRef.current = null;
+      view.destroy();
+      provider.destroy();
+      ydoc.destroy();
+    };
+    // The editor is rebuilt only when switching files (or user identity).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.projectId, props.filePath, props.user.name, props.user.color]);
+
+  // Show compile errors/warnings for this file inline.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !synced) return;
+    const doc = view.state.doc;
+    const diagnostics: Diagnostic[] = props.diagnostics
+      .filter((e) => e.line !== null && e.line >= 1 && e.line <= doc.lines)
+      .map((e) => {
+        const line = doc.line(e.line!);
+        return {
+          from: line.from,
+          to: line.to,
+          severity: e.level === 'error' ? 'error' : e.level === 'warning' ? 'warning' : 'info',
+          message: e.message,
+        };
+      });
+    view.dispatch(setDiagnostics(view.state, diagnostics));
+  }, [props.diagnostics, synced]);
+
+  // Jump to a line (from the log, outline or SyncTeX) once the document has loaded.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !synced || !props.jump) return;
+    const n = Math.min(Math.max(1, props.jump.line), view.state.doc.lines);
+    const line = view.state.doc.line(n);
+    view.dispatch({
+      selection: { anchor: line.from },
+      effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
+    });
+    view.focus();
+  }, [props.jump, synced]);
+
+  return (
+    <div className="editor-host" ref={host}>
+      {!synced && <div className="editor-loading">Loading…</div>}
+    </div>
+  );
+}

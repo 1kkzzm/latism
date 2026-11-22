@@ -1,0 +1,74 @@
+% Report / thesis template — compile with XeLaTeX.
+\documentclass[fontsize=13pt,paper=a4,oneside,headings=normal,DIV=12]{scrreprt}
+
+% ---------- Language & fonts ----------
+\usepackage{lmodern} % math fonts that scale to any size
+\usepackage{fontspec}
+\usepackage[english]{babel} % e.g. [vietnamese] for a Vietnamese report
+\IfFontExistsTF{Times New Roman}
+  {\setmainfont{Times New Roman}}
+  {\setmainfont{TeX Gyre Termes}} % fallback when Times New Roman is not installed
+
+% ---------- Page layout ----------
+\usepackage[left=3cm,right=2cm,top=2.5cm,bottom=2.5cm]{geometry}
+\usepackage{setspace}
+\onehalfspacing
+\setlength{\parindent}{1cm}
+\setlength{\parskip}{6pt}
+\usepackage{indentfirst}
+\addtokomafont{disposition}{\rmfamily} % chapter/section titles in the main font
+\usepackage[headsepline]{scrlayer-scrpage}
+\clearpairofpagestyles
+\automark{chapter}
+\ohead{\small\leftmark}
+\cfoot*{\pagemark}
+
+% ---------- Common packages ----------
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\graphicspath{{images/}}
+\usepackage{booktabs,tabularx,multirow}
+\usepackage{caption,subcaption}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{listings}
+\lstset{
+  basicstyle=\ttfamily\small, numbers=left, numberstyle=\tiny\color{gray},
+  frame=single, breaklines=true, keywordstyle=\color{blue}\bfseries,
+  commentstyle=\color{teal}, stringstyle=\color{orange!70!black}, showstringspaces=false
+}
+\usepackage[hidelinks]{hyperref}
+
+\newtheorem{definition}{Definition}[chapter]
+\newtheorem{theorem}{Theorem}[chapter]
+
+% ---------- Report details ----------
+\newcommand{\university}{UNIVERSITY NAME}
+\newcommand{\faculty}{FACULTY OF COMPUTER SCIENCE}
+\newcommand{\reporttype}{PROJECT REPORT}
+\newcommand{\reporttitle}{YOUR PROJECT TITLE}
+\newcommand{\supervisor}{Dr. Jane Doe}
+\newcommand{\student}{John Smith -- Student ID: 20200001}
+\newcommand{\placeanddate}{City, \today}
+
+\begin{document}
+
+\input{chapters/title-page}
+
+\pagenumbering{roman}
+\input{chapters/acknowledgements}
+\tableofcontents
+\listoffigures
+\listoftables
+\clearpage
+\pagenumbering{arabic}
+
+\include{chapters/introduction}
+\include{chapters/design}
+\include{chapters/conclusion}
+
+\bibliographystyle{plain}
+\addcontentsline{toc}{chapter}{References}
+\bibliography{references}
+
+\end{document}
