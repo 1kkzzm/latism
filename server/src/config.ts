@@ -32,6 +32,21 @@ export const ACCESS_TEAM_DOMAIN = (process.env.ACCESS_TEAM_DOMAIN ?? '').replace
 export const ACCESS_AUD = process.env.ACCESS_AUD ?? '';
 /** Where the Access signing keys are published. Only overridden in tests. */
 export const ACCESS_CERTS_URL = process.env.ACCESS_CERTS_URL || `https://${ACCESS_TEAM_DOMAIN}/cdn-cgi/access/certs`;
+/**
+ * Where TeX runs: "auto" (Docker sandbox when Docker and the image are available, else the local TeX),
+ * "docker" (sandbox only; compiling fails while it is unavailable), or "off" (always the local TeX).
+ */
+const sandbox = (process.env.TEX_SANDBOX ?? 'auto').toLowerCase();
+export const TEX_SANDBOX: 'auto' | 'docker' | 'off' = sandbox === 'docker' || sandbox === 'off' ? sandbox : 'auto';
+export const TEX_IMAGE = process.env.TEX_IMAGE || 'texlive/texlive:latest';
+/** Host fonts made visible (read-only) inside the sandbox, e.g. Times New Roman. Empty to disable. */
+export const TEX_HOST_FONTS =
+  process.env.TEX_HOST_FONTS ?? (process.platform === 'win32' ? 'C:\\Windows\\Fonts' : '');
+/** A project's container is removed after this many minutes without a compile. */
+export const TEX_IDLE_MINUTES = Number(process.env.TEX_IDLE_MINUTES ?? 20);
+export const TEX_MEMORY = process.env.TEX_MEMORY || '2g';
+export const TEX_CPUS = process.env.TEX_CPUS || '2';
+
 /** Emails that can see and manage every project (comma separated). */
 export const ADMIN_EMAILS = new Set(
   (process.env.ADMIN_EMAILS ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean),

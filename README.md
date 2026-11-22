@@ -61,12 +61,24 @@ Click **Share** in the editor.
   sees only their own projects and the ones shared with them, and the owner adds people by email in **Share**,
   as **Can edit** or **Can view** (read-only: no typing, compiling or file changes).
 
-> ⚠️ Compilation runs with `shell-escape` disabled and ignores any `.latexmkrc` inside projects, but it is
-> **not sandboxed**: a document can make TeX read files outside its project, including other people's projects.
-> Only invite people you trust. On MiKTeX you can stop TeX from reading outside the project directory with
-> `initexmf --set-config-value=[Core]AllowUnsafeInputFiles=false` (this applies to every LaTeX run on the computer,
-> so documents that `\input` files from parent folders will stop working). Real isolation needs the Docker sandbox
-> on the roadmap.
+> Compilation runs with `shell-escape` disabled and ignores any `.latexmkrc` inside projects. Run it in the
+> **Docker sandbox** (below) before sharing over the Internet: without it, a document can make TeX read files
+> outside its project, including other people's projects.
+
+### Compile sandbox (Docker)
+
+Each project compiles in its own container that sees only that project's files (read-only) and its `build/`
+folder, with no network and limited memory, CPU and processes. Your files do not move: sources, PDFs and logs stay
+in `data/projects/<id>/` on this computer; containers hold nothing and are removed after 20 minutes unused.
+
+1. Install and start [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+2. Download TeX Live once (about 2 GB): `npm run sandbox:pull`.
+3. Start the app. The log says `Compilation: Docker sandbox`. The first compile of a project starts its container
+   (a few seconds; the very first one also indexes your fonts), later compiles are as fast as before.
+
+Fonts installed on Windows (e.g. Times New Roman) are visible to XeLaTeX/LuaLaTeX inside the sandbox.
+`TEX_SANDBOX=auto` (default) falls back to the local TeX while Docker is not available; set `TEX_SANDBOX=docker`
+in `.env` to refuse compiling instead, which is what you want when the app is on the Internet.
 
 ### Hosting with Cloudflare Tunnel + Access
 
@@ -114,8 +126,8 @@ To add a template, create a folder in `server/templates/` with a `template.json`
 
 ## Roadmap
 
-1. **Sandboxed compilation in Docker** (TeX Live) so documents cannot read files outside their project.
-   Sign-in through Cloudflare Access, owners, editors and read-only viewers are done.
+1. **Templates and fonts**: more templates (Vietnamese university thesis formats).
+   Sign-in, sharing with editors/viewers and the Docker compile sandbox are done.
 2. **Version history**: project snapshots over time, diff and restore (could be backed by git).
 3. **Comments & track changes**.
 4. **AI assistant**: explain and fix compile errors, rewrite / translate paragraphs, generate tables and equations

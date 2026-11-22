@@ -16,9 +16,10 @@ import {
 } from './collab.js';
 import { broadcast, closeChannel, createEventServer, disconnectUser as disconnectEvents } from './events.js';
 import {
-  allowsUnsafeInputFiles, checkTexInstallation, clearBuild, compileProject, outputPdfPath, synctexForward,
+  checkTexInstallation, clearBuild, compileProject, outputPdfPath, synctexForward,
   synctexReverse,
 } from './compile.js';
+import { cleanupContainers, removeContainer, stopAllContainersSync, texRunner } from './sandbox.js';
 import {
   HttpError, collectSymbols, createEntry, createProject, createProjectFromFiles, deleteEntry, deleteProject,
   duplicateProject, filesRoot, getProject, isProjectId, isTextFile, listFiles, listProjects, listTemplates,
@@ -150,6 +151,7 @@ api.delete('/projects/:id', async (req, res) => {
   if (!canManage(roleOf(res))) throw new HttpError(403, 'Only the owner can delete this project');
   closeChannel(id(req)); // tells everyone who has it open, then disconnects them
   closeForDelete(id(req));
+  await removeContainer(id(req)); // its sandbox mounts the folder that is about to go
   await deleteProject(id(req));
   res.status(204).end();
 });
@@ -384,30 +386,34 @@ server.on('upgrade', (req, socket, head) => {
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, () => {
     flushAll();
+    stopAllContainersSync();
     process.exit(0);
   });
 }
 
 server.listen(PORT, HOST, async () => {
+  void cleanupContainers(); // leftovers from a previous run; never delays start-up
   const tex = await checkTexInstallation();
+  const { runner, problem } = await texRunner();
   console.log(`Latism is running at http://localhost:${PORT}`);
+  console.log(
+    runner?.kind === 'docker'
+      ? `Compilation: Docker sandbox (each project sees only its own files)`
+      : runner
+        ? `Compilation: local TeX, not sandboxed${problem ? ` (sandbox unavailable: ${problem})` : ''}`
+        : `Compilation: unavailable until the sandbox is ready (${problem})`,
+  );
   console.log(
     AUTH_MODE === 'access'
       ? `Sign-in: Cloudflare Access (${ACCESS_TEAM_DOMAIN}), admins: ${[...ADMIN_EMAILS].join(', ') || '(none set)'}`
       : 'Sign-in: off. Anyone who can reach this server can open every project.',
   );
-  if (AUTH_MODE === 'access') {
+  if (AUTH_MODE === 'access' && runner?.kind === 'local') {
     console.warn(
       'WARNING: compilation is not sandboxed. A signed-in user can make TeX read files outside their project,' +
-        ' including other projects. Only invite people you trust.',
+        ' including other projects. Start Docker and run `npm run sandbox:pull` to isolate compiles.',
     );
-    if (await allowsUnsafeInputFiles()) {
-      console.warn(
-        'WARNING: MiKTeX allows TeX to read any file on this computer. To limit it to the project, run:\n' +
-          '  initexmf --set-config-value=[Core]AllowUnsafeInputFiles=false',
-      );
-    }
   }
   console.log(`Project data: ${PROJECTS_DIR}`);
-  if (!tex) console.warn('WARNING: latexmk not found. Install MiKTeX or TeX Live.');
+  if (!tex && runner?.kind !== 'docker') console.warn('WARNING: latexmk not found. Install MiKTeX or TeX Live, or use the Docker sandbox.');
 });

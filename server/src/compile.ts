@@ -1,12 +1,13 @@
-import { spawn, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { COMPILE_TIMEOUT_MS } from './config.js';
+import { COMPILE_TIMEOUT_MS, TEX_IMAGE } from './config.js';
 import { flushProject } from './collab.js';
 import { parseLog, type LogEntry } from './logParser.js';
-import { buildDir, filesRoot, getProject, listFiles, toProjectRel, type Engine } from './projects.js';
+import { buildDir, filesRoot, getProject, listFiles, type Engine } from './projects.js';
+import { texRunner, type TexRunner } from './sandbox.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -43,18 +44,9 @@ async function detectMiKTeX(): Promise<boolean> {
   return isMiKTeX;
 }
 
-/** True when MiKTeX lets TeX open files anywhere on the disk (its default). */
-export async function allowsUnsafeInputFiles(): Promise<boolean> {
-  if (!(await detectMiKTeX())) return false;
-  try {
-    const { stdout } = await execFileAsync('initexmf', ['--show-config-value=[Core]AllowUnsafeInputFiles'], { windowsHide: true });
-    return !/^\s*(false|f|0)\s*$/i.test(stdout);
-  } catch {
-    return false;
-  }
-}
-
 export async function checkTexInstallation(): Promise<string | null> {
+  const { runner } = await texRunner();
+  if (runner?.kind === 'docker') return `TeX Live in a Docker sandbox (${TEX_IMAGE})`;
   try {
     const { stdout } = await execFileAsync('latexmk', ['-v'], { windowsHide: true });
     return stdout.split(/\r?\n/).find((l) => l.trim()) ?? 'latexmk';
@@ -63,25 +55,14 @@ export async function checkTexInstallation(): Promise<string | null> {
   }
 }
 
-function killTree(pid: number) {
-  if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true });
-  } else {
-    try {
-      process.kill(-pid, 'SIGKILL');
-    } catch {
-      /* already gone */
-    }
-  }
-}
-
 const ENGINE_FLAG: Record<Engine, string> = { pdflatex: '-pdf', xelatex: '-xelatex', lualatex: '-lualatex' };
 
-async function latexmkArgs(engine: Engine, outDir: string, mainFile: string): Promise<string[]> {
+async function latexmkArgs(runner: TexRunner, engine: Engine, outDir: string, mainFile: string): Promise<string[]> {
   // MiKTeX ignores the max_print_line env var, so pass it as an option to keep log lines unwrapped.
   // MiKTeX's lualatex rejects that option, so it only goes to the other engines.
   // Shell escape is disabled: anyone with the link can edit, so documents must not run commands.
-  const extra = engine !== 'lualatex' && (await detectMiKTeX()) ? '-max-print-line=10000 ' : '';
+  const miktex = runner.kind === 'local' && (await detectMiKTeX());
+  const extra = engine !== 'lualatex' && miktex ? '-max-print-line=10000 ' : '';
   const cmd = `${engine} -no-shell-escape ${extra}%O %S`;
   return [
     '-norc', // never execute a .latexmkrc coming from the project (it is Perl code)
@@ -111,9 +92,9 @@ async function runCompile(id: string): Promise<CompileResult> {
   const started = Date.now();
   flushProject(id);
   const meta = await getProject(id);
-  const root = filesRoot(id);
-  const out = buildDir(id);
-  const mainAbs = path.join(root, meta.mainFile);
+  const hostRoot = filesRoot(id);
+  const hostOut = buildDir(id);
+  const mainAbs = path.join(hostRoot, meta.mainFile);
 
   const base: Omit<CompileResult, 'status' | 'pdf' | 'durationMs' | 'entries' | 'log' | 'output'> = {
     buildId: String(started),
@@ -128,59 +109,51 @@ async function runCompile(id: string): Promise<CompileResult> {
     };
   }
 
+  const { runner, problem } = await texRunner();
+  if (!runner) {
+    return {
+      ...base, status: 'failure', pdf: false, durationMs: 0, log: '', output: '',
+      entries: [{ level: 'error', message: `The TeX sandbox is not available: ${problem}.`, file: null, line: null, content: '' }],
+    };
+  }
+  const { root, out, sep } = runner.paths(id);
+
   // TeX writes .aux files for \include'd files next to them inside the output dir,
   // so the folder structure must exist there.
-  await fs.mkdir(out, { recursive: true });
+  await fs.mkdir(hostOut, { recursive: true });
   for (const f of await listFiles(id)) {
-    if (f.type === 'folder') await fs.mkdir(path.join(out, f.path), { recursive: true });
+    if (f.type === 'folder') await fs.mkdir(path.join(hostOut, f.path), { recursive: true });
   }
 
   const jobName = path.basename(meta.mainFile, '.tex');
-  const pdfPath = path.join(out, `${jobName}.pdf`);
-  const logPath = path.join(out, `${jobName}.log`);
-  const args = await latexmkArgs(meta.engine, out, meta.mainFile);
+  const pdfPath = path.join(hostOut, `${jobName}.pdf`);
+  const logPath = path.join(hostOut, `${jobName}.log`);
+  const args = await latexmkArgs(runner, meta.engine, out, meta.mainFile);
 
-  const { code, output, timedOut } = await new Promise<{ code: number | null; output: string; timedOut: boolean }>(
-    (resolve) => {
-      let output = '';
-      let timedOut = false;
-      const child = spawn('latexmk', args, {
-        cwd: root,
-        windowsHide: true,
-        detached: process.platform !== 'win32',
-        env: {
-          ...process.env,
-          max_print_line: '10000',
-          error_line: '254',
-          half_error_line: '238',
-          // bibtex/biber/makeindex run inside the output dir; make them look in the project first
-          // (otherwise e.g. a "references.bib" shipped with some TeX package can win). The trailing
-          // separator keeps the default search path.
-          BIBINPUTS: root + path.delimiter,
-          BSTINPUTS: root + path.delimiter,
-          INDEXSTYLE: root + path.delimiter,
-        },
-      });
-      const timer = setTimeout(() => {
-        timedOut = true;
-        if (child.pid) killTree(child.pid);
-      }, COMPILE_TIMEOUT_MS);
-      child.stdout.on('data', (d) => (output += d));
-      child.stderr.on('data', (d) => (output += d));
-      child.on('error', (err) => {
-        clearTimeout(timer);
-        resolve({ code: -1, output: output + `\nCould not run latexmk: ${err.message}`, timedOut });
-      });
-      child.on('close', (code) => {
-        clearTimeout(timer);
-        resolve({ code, output, timedOut });
-      });
+  const { code, output, timedOut } = await runner.run(
+    id,
+    'latexmk',
+    args,
+    {
+      max_print_line: '10000',
+      error_line: '254',
+      half_error_line: '238',
+      // bibtex/biber/makeindex run inside the output dir; make them look in the project first
+      // (otherwise e.g. a "references.bib" shipped with some TeX package can win). The trailing
+      // separator keeps the default search path.
+      BIBINPUTS: root + sep,
+      BSTINPUTS: root + sep,
+      INDEXSTYLE: root + sep,
     },
+    COMPILE_TIMEOUT_MS,
   );
 
   // TeX logs are mostly UTF-8 but may contain broken byte sequences; decode leniently.
   const log = existsSync(logPath) ? new TextDecoder('utf-8').decode(await fs.readFile(logPath)) : '';
-  const entries: CompileEntry[] = parseLog(log).map((e) => ({ ...e, file: e.file ? normalizeLogPath(id, e.file) : null }));
+  const entries: CompileEntry[] = parseLog(log).map((e) => ({
+    ...e,
+    file: e.file ? runner.toRel(id, e.file.replace(/^"|"$/g, '')) : null,
+  }));
 
   // latexmk without a log usually means the engine is missing or crashed early.
   if (!log && code !== 0 && !timedOut) {
@@ -203,10 +176,6 @@ async function runCompile(id: string): Promise<CompileResult> {
   };
 }
 
-function normalizeLogPath(id: string, file: string): string | null {
-  return toProjectRel(id, file.replace(/^"|"$/g, ''));
-}
-
 export async function outputPdfPath(id: string): Promise<string | null> {
   const meta = await getProject(id);
   const p = path.join(buildDir(id), `${path.basename(meta.mainFile, '.tex')}.pdf`);
@@ -227,21 +196,31 @@ export interface SyncTexPosition {
   height: number;
 }
 
-async function runSynctex(args: string[]): Promise<string> {
-  try {
-    const { stdout } = await execFileAsync('synctex', args, { windowsHide: true, timeout: 10_000 });
-    return stdout;
-  } catch (err: any) {
-    return err?.stdout ?? '';
-  }
+/** SyncTeX runs where TeX ran, so it understands the paths recorded in the .synctex.gz file. */
+async function runSynctex(id: string, args: string[]): Promise<{ runner: TexRunner; stdout: string } | null> {
+  const { runner } = await texRunner();
+  if (!runner) return null;
+  const { output } = await runner.run(id, 'synctex', args, {}, 10_000);
+  return { runner, stdout: output };
+}
+
+/** Output PDF path as the TeX process sees it. */
+async function runnerPdf(id: string, runner: TexRunner): Promise<string> {
+  const meta = await getProject(id);
+  const { out } = runner.paths(id);
+  const name = `${path.basename(meta.mainFile, '.tex')}.pdf`;
+  return runner.kind === 'docker' ? `${out}/${name}` : path.join(out, name);
 }
 
 /** Source line → PDF location. */
 export async function synctexForward(id: string, file: string, line: number, column: number): Promise<SyncTexPosition[]> {
-  const pdf = await outputPdfPath(id);
-  if (!pdf) return [];
-  const input = path.join(filesRoot(id), file);
-  const out = await runSynctex(['view', '-i', `${line}:${column}:${input}`, '-o', pdf]);
+  if (!(await outputPdfPath(id))) return [];
+  const { runner } = await texRunner();
+  if (!runner) return [];
+  const { root } = runner.paths(id);
+  const input = runner.kind === 'docker' ? `${root}/${file}` : path.join(root, file);
+  const res = await runSynctex(id, ['view', '-i', `${line}:${column}:${input}`, '-o', await runnerPdf(id, runner)]);
+  const out = res?.stdout ?? '';
   const results: SyncTexPosition[] = [];
   let cur: Partial<Record<string, number>> = {};
   for (const l of out.split(/\r?\n/)) {
@@ -262,12 +241,14 @@ function toPos(c: Partial<Record<string, number>>): SyncTexPosition {
 
 /** PDF location (in PDF points from the top-left corner) → source file and line. */
 export async function synctexReverse(id: string, page: number, x: number, y: number): Promise<{ file: string; line: number } | null> {
-  const pdf = await outputPdfPath(id);
-  if (!pdf) return null;
-  const out = await runSynctex(['edit', '-o', `${page}:${x}:${y}:${pdf}`]);
+  if (!(await outputPdfPath(id))) return null;
+  const { runner } = await texRunner();
+  if (!runner) return null;
+  const res = await runSynctex(id, ['edit', '-o', `${page}:${x}:${y}:${await runnerPdf(id, runner)}`]);
+  const out = res?.stdout ?? '';
   const input = out.match(/^Input:(.*)$/m)?.[1]?.trim();
   const line = Number(out.match(/^Line:(\d+)/m)?.[1]);
   if (!input || !line) return null;
-  const rel = toProjectRel(id, path.resolve(filesRoot(id), input));
+  const rel = runner.toRel(id, input);
   return rel ? { file: rel, line } : null;
 }
