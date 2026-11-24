@@ -6,6 +6,7 @@ import { Icon } from '../components/Icon';
 import { AppearanceToggle } from '../components/Marks';
 import { ShareByEmailDialog, ShareDialog } from '../components/Share';
 import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
+import { AgentChips } from '../components/AgentChips';
 import { useSession } from '../session';
 import { useUser } from '../user';
 import { NoteEditor, type NoteEditorHandle, type SyncStatus } from '../vault/NoteEditor';
@@ -325,7 +326,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
     },
     [refreshFiles, refreshLinks, loadProject, setActiveStored, toast, dialog],
   );
-  const { users, connected } = useProjectEvents(projectId, user, active, onEvent);
+  const { users, agents, connected } = useProjectEvents(projectId, user, active, onEvent);
   const others = users.filter((u) => u.clientId !== user.clientId);
 
   // Backlinks follow edits: the index is re-read a moment after the text settles.
@@ -571,6 +572,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
             {active && <span className="crumb-note">{noteName(active)}</span>}
           </div>
           {syncText && <span className={`sync-status ${syncStatus === 'gone' ? 'gone' : ''}`}>{syncText}</span>}
+          <AgentChips agents={agents} />
           {!editable && (
             <span className="view-only-note" title="The owner shared this vault with you read-only">
               <Icon name="eye" size={14} />

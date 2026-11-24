@@ -3,20 +3,80 @@
  * clients that connect by URL, such as a Claude custom connector. People sign in through OAuth
  * (oauth.ts); every tool then calls this server's own API as that person, so the usual permission
  * checks apply exactly as in the browser.
+ *
+ * What an agent does in a project (reading, editing, compiling ...) is shown live to the people who
+ * have that project open, with the app and the model the agent names.
  */
+import { createHash } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { ApiError, registerTools } from '../../mcp/src/tools.js';
-import { internalHeaders } from './auth.js';
+import { internalHeaders, roleFor, type Identity } from './auth.js';
 import { HOST, PORT } from './config.js';
+import { reportAgent } from './events.js';
 import { identityForToken, siteOrigin } from './oauth.js';
+import { getProject, isProjectId } from './projects.js';
 
 /** This server's own API, reached directly rather than through the tunnel. */
 const API = `http://${HOST === '0.0.0.0' || HOST === '::' ? '127.0.0.1' : HOST}:${PORT}/api`;
 
-async function callApi(email: string | null, method: string, route: string, body?: unknown): Promise<globalThis.Response> {
-  const headers: Record<string, string> = internalHeaders(email);
+/** The model each agent last named; agents do not always repeat it. */
+const models = new Map<string, string>();
+
+interface Agent {
+  id: string;
+  client: string;
+  user: Identity;
+}
+
+/** What an API call means, for the people watching the project. */
+function activity(method: string, route: string, body: unknown): { projectId: string; action: string; path: string | null } | null {
+  const m = /^\/projects\/([a-z0-9]{12})(\/[^?]*)?(\?.*)?$/.exec(route);
+  if (!m) return null;
+  const [, projectId, rest = '', query = ''] = m;
+  const b = (body ?? {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === 'string' ? v.slice(0, 300) : null);
+  const decode = (s: string) => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  };
+  if (method === 'GET' && rest.startsWith('/raw/')) return { projectId, action: 'reading', path: decode(rest.slice(5)) };
+  if (method === 'GET' && rest === '/files') return { projectId, action: 'looking through the files', path: null };
+  if (method === 'PUT' && rest === '/text') return { projectId, action: 'editing', path: str(b.path) };
+  if (method === 'POST' && rest === '/files') return { projectId, action: b.type === 'folder' ? 'creating the folder' : 'creating', path: str(b.path) };
+  if (method === 'POST' && rest === '/rename') return { projectId, action: 'moving', path: str(b.to) };
+  if (method === 'DELETE' && rest === '/files') return { projectId, action: 'deleting', path: str(new URLSearchParams(query.slice(1)).get('path')) };
+  if (method === 'POST' && rest === '/compile') return { projectId, action: 'compiling', path: null };
+  return null;
+}
+
+/** Shows the action to the project's people, only if this person can open the project. */
+async function report(agent: Agent, method: string, route: string, body: unknown) {
+  const act = activity(method, route, body);
+  if (!act || !isProjectId(act.projectId)) return;
+  try {
+    if (!roleFor(await getProject(act.projectId), agent.user)) return;
+  } catch {
+    return; // no such project
+  }
+  reportAgent(act.projectId, {
+    id: agent.id,
+    client: agent.client,
+    model: models.get(agent.id) ?? null,
+    by: agent.user.email,
+    action: act.action,
+    path: act.path,
+    at: Date.now(),
+  });
+}
+
+async function callApi(agent: Agent, method: string, route: string, body?: unknown): Promise<globalThis.Response> {
+  await report(agent, method, route, body);
+  const headers: Record<string, string> = internalHeaders(agent.user.email);
   if (body !== undefined) headers['content-type'] = 'application/json';
   const res = await fetch(API + route, {
     method,
@@ -32,8 +92,8 @@ async function callApi(email: string | null, method: string, route: string, body
 
 export async function handleMcp(req: Request, res: Response): Promise<void> {
   const bearer = /^Bearer\s+(\S+)$/i.exec(req.get('authorization') ?? '')?.[1];
-  const user = bearer ? identityForToken(bearer) : null;
-  if (!user) {
+  const who = bearer ? identityForToken(bearer) : null;
+  if (!who) {
     // Tells the client where to sign in (MCP authorization spec).
     res.set(
       'WWW-Authenticate',
@@ -48,8 +108,17 @@ export async function handleMcp(req: Request, res: Response): Promise<void> {
     res.set('Allow', 'POST').status(405).json({ error: 'Use POST' });
     return;
   }
-  const server = new McpServer({ name: 'latism', version: '0.2.0' });
-  registerTools(server, { site: siteOrigin(req), call: (method, route, body) => callApi(user.email, method, route, body) });
+  const agent: Agent = {
+    id: createHash('sha256').update(`${who.clientId}\n${who.user.email ?? ''}`).digest('base64url').slice(0, 16),
+    client: who.clientName,
+    user: who.user,
+  };
+  const server = new McpServer({ name: 'latism', version: '0.3.0' });
+  registerTools(server, {
+    site: siteOrigin(req),
+    call: (method, route, body) => callApi(agent, method, route, body),
+    agent: (model) => void models.set(agent.id, model.slice(0, 80)),
+  });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on('close', () => {
     void transport.close();

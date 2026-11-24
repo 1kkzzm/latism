@@ -272,11 +272,18 @@ export async function exchangeToken(body: Record<string, unknown>) {
   throw new OAuthError('unsupported_grant_type', 'grant_type must be authorization_code or refresh_token');
 }
 
-/** The person behind a bearer token for /mcp, or null. Admin rights come from the current settings. */
-export function identityForToken(token: string): Identity | null {
+/**
+ * The person and app behind a bearer token for /mcp, or null. Admin rights come from the current
+ * settings.
+ */
+export function identityForToken(token: string): { user: Identity; clientId: string; clientName: string } | null {
   const g = store.tokens[sha256(token)];
   if (!g || g.kind !== 'access' || g.expires < Date.now()) return null;
-  return { email: g.email, admin: g.email === null ? true : ADMIN_EMAILS.has(g.email) };
+  return {
+    user: { email: g.email, admin: g.email === null ? true : ADMIN_EMAILS.has(g.email) },
+    clientId: g.client,
+    clientName: store.clients[g.client]?.name ?? 'An MCP client',
+  };
 }
 
 // ------------------------------------------------------------ consent page

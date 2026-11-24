@@ -11,6 +11,21 @@ export interface PresenceUser {
   email?: string | null;
 }
 
+/** An AI agent working in the project through Latism's MCP server. */
+export interface AgentStatus {
+  id: string;
+  /** The app, e.g. "Claude Code". */
+  client: string;
+  /** The model the agent named, e.g. "Claude Opus 5.5". */
+  model: string | null;
+  /** Whose agent it is (email). */
+  by: string | null;
+  action: string;
+  path: string | null;
+  /** When it last did something, in this browser's clock (ms). */
+  at: number;
+}
+
 export type ProjectEvent =
   | { type: 'tree' }
   | { type: 'renamed'; from: string; to: string }
@@ -19,6 +34,7 @@ export type ProjectEvent =
   | { type: 'compiled'; by: string | null; buildId: string; status: string }
   | { type: 'compiling'; by: string | null }
   | { type: 'presence'; users: PresenceUser[] }
+  | { type: 'agents'; agents: AgentStatus[]; now: number }
   | { type: 'access-removed' }
   | { type: 'project-deleted' };
 
@@ -31,8 +47,9 @@ export function useProjectEvents(
   user: LocalUser,
   activeFile: string | null,
   onEvent: (e: ProjectEvent) => void,
-): { users: PresenceUser[]; connected: boolean } {
+): { users: PresenceUser[]; agents: AgentStatus[]; connected: boolean } {
   const [users, setUsers] = useState<PresenceUser[]>([]);
+  const [agents, setAgents] = useState<AgentStatus[]>([]);
   const [connected, setConnected] = useState(false);
   const ws = useRef<WebSocket | null>(null);
   const handler = useRef(onEvent);
@@ -63,6 +80,11 @@ export function useProjectEvents(
         try {
           const event = JSON.parse(msg.data) as ProjectEvent;
           if (event.type === 'presence') setUsers(event.users);
+          if (event.type === 'agents') {
+            // Times come in the server's clock; shift them to ours.
+            const skew = Date.now() - event.now;
+            setAgents(event.agents.map((a) => ({ ...a, at: a.at + skew })));
+          }
           handler.current(event);
         } catch {
           /* ignore */
@@ -88,5 +110,5 @@ export function useProjectEvents(
     if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(hello.current);
   }, [user.name, user.color, activeFile]);
 
-  return { users, connected };
+  return { users, agents, connected };
 }

@@ -22,8 +22,47 @@ export type ProjectEvent =
   | { type: 'compiled'; by: string | null; buildId: string; status: string }
   | { type: 'compiling'; by: string | null }
   | { type: 'presence'; users: PresenceUser[] }
+  | { type: 'agents'; agents: AgentStatus[]; now: number }
   | { type: 'access-removed' }
   | { type: 'project-deleted' };
+
+/** An AI agent working in the project through the MCP server (mcp.ts). */
+export interface AgentStatus {
+  /** Stable per app and person, e.g. one Claude Code signed in as one person. */
+  id: string;
+  /** The app's name from its sign-in, e.g. "Claude Code". */
+  client: string;
+  /** The model name the agent gave, if any. */
+  model: string | null;
+  /** Whose agent it is. */
+  by: string | null;
+  /** What it is doing: "reading", "editing", "compiling", ... */
+  action: string;
+  path: string | null;
+  /** Server time (ms) of the action. */
+  at: number;
+}
+
+/** Agents are forgotten this long after their last action. */
+const AGENT_FORGET_MS = 15 * 60_000;
+const agents = new Map<string, Map<string, AgentStatus>>();
+
+function currentAgents(projectId: string): AgentStatus[] {
+  const list = agents.get(projectId);
+  if (!list) return [];
+  const now = Date.now();
+  for (const [id, a] of list) if (now - a.at > AGENT_FORGET_MS) list.delete(id);
+  if (!list.size) agents.delete(projectId);
+  return [...list.values()];
+}
+
+/** Records what an agent is doing in a project and tells everyone who has it open. */
+export function reportAgent(projectId: string, status: AgentStatus) {
+  let list = agents.get(projectId);
+  if (!list) agents.set(projectId, (list = new Map()));
+  list.set(status.id, status);
+  broadcast(projectId, { type: 'agents', agents: currentAgents(projectId), now: Date.now() });
+}
 
 const channels = new Map<string, Map<WebSocket, PresenceUser | null>>();
 /** Signed-in email behind each connection (null when sign-in is off). */
@@ -42,6 +81,7 @@ export function disconnectUser(projectId: string, email: string) {
 
 /** The project was deleted: tell everyone in it, then close the channel. */
 export function closeChannel(projectId: string) {
+  agents.delete(projectId);
   const conns = channels.get(projectId);
   if (!conns) return;
   broadcast(projectId, { type: 'project-deleted' });
@@ -74,6 +114,8 @@ export function createEventServer(): WebSocketServer {
     let conns = channels.get(projectId);
     if (!conns) channels.set(projectId, (conns = new Map()));
     conns.set(conn, null);
+    const working = currentAgents(projectId);
+    if (working.length) conn.send(JSON.stringify({ type: 'agents', agents: working, now: Date.now() } satisfies ProjectEvent));
 
     conn.on('message', (raw) => {
       try {

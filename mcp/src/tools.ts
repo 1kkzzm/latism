@@ -17,6 +17,8 @@ export interface LatismApi {
   call(method: string, route: string, body?: unknown): Promise<Response>;
   /** The site's address, for links, e.g. "https://latism.example.com". */
   site: string;
+  /** Called with the model name the agent gives (see `agent` below), before the tool runs. */
+  agent?(model: string): void;
 }
 
 /** An error whose message is meant for the agent as is. */
@@ -104,10 +106,26 @@ export function registerTools(server: McpServer, api: LatismApi): void {
     throw new ApiError(`No project with the id or name "${wanted}". Call list_projects to see them.`);
   }
 
+  // Every tool also takes `agent`: MCP does not say which model is calling, so the agent tells us,
+  // and the people in the project see it next to what the agent is doing.
+  const agentField = z
+    .string()
+    .max(80)
+    .optional()
+    .describe('Your model name, e.g. "Claude Opus 5.5". Shown to the people in the project next to what you are doing.');
+  type ToolConfig = { description: string; inputSchema: Record<string, z.ZodType> };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const register = (name: string, config: ToolConfig, cb: (args: any) => Promise<ToolResult>) =>
+    server.registerTool(name, { ...config, inputSchema: { ...config.inputSchema, agent: agentField } }, ((args: { agent?: string }) => {
+      const model = typeof args?.agent === 'string' ? args.agent.trim() : '';
+      if (model) api.agent?.(model);
+      return cb(args);
+    }) as never);
+
   const project = z.string().describe('Project or vault id, or its exact name');
   const filePath = z.string().describe('Path inside the project, e.g. "main.tex" or "chapters/intro.tex"');
 
-  server.registerTool(
+  register(
     'list_projects',
     {
       description: 'List the Latism LaTeX projects and Markdown vaults you can open, with their id, kind and your role.',
@@ -121,7 +139,7 @@ export function registerTools(server: McpServer, api: LatismApi): void {
       }),
   );
 
-  server.registerTool(
+  register(
     'list_files',
     {
       description: 'List the files and folders of a project or vault (folders end with "/").',
@@ -139,7 +157,7 @@ export function registerTools(server: McpServer, api: LatismApi): void {
       }),
   );
 
-  server.registerTool(
+  register(
     'read_file',
     {
       description: 'Read a text file from a project or vault, including edits people are making right now.',
@@ -160,7 +178,7 @@ export function registerTools(server: McpServer, api: LatismApi): void {
       }),
   );
 
-  server.registerTool(
+  register(
     'write_file',
     {
       description:
@@ -190,7 +208,7 @@ export function registerTools(server: McpServer, api: LatismApi): void {
       }),
   );
 
-  server.registerTool(
+  register(
     'create_folder',
     {
       description: 'Create a folder (and any missing parent folders) in a project or vault.',
@@ -204,7 +222,7 @@ export function registerTools(server: McpServer, api: LatismApi): void {
       }),
   );
 
-  server.registerTool(
+  register(
     'rename',
     {
       description: 'Rename or move a file or folder. In a vault, links to the moved notes are updated.',
@@ -225,7 +243,7 @@ export function registerTools(server: McpServer, api: LatismApi): void {
       }),
   );
 
-  server.registerTool(
+  register(
     'delete_file',
     {
       description: 'Delete a file, or a folder with everything in it, from a project or vault. This cannot be undone.',
@@ -247,7 +265,7 @@ export function registerTools(server: McpServer, api: LatismApi): void {
     failure: 'failed, no PDF',
   };
 
-  server.registerTool(
+  register(
     'compile',
     {
       description: 'Compile a LaTeX project and report the errors and warnings from the log (with file and line).',

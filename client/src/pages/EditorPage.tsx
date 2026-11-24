@@ -16,6 +16,7 @@ import { Menu } from '../components/Menu';
 import { ShareByEmailDialog, ShareDialog } from '../components/Share';
 import { AppearanceToggle, Slug, Wordmark, type Severity } from '../components/Marks';
 import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
+import { AgentChips } from '../components/AgentChips';
 import { nameFromEmail, useSession } from '../session';
 import { displayName, setUserName, useUser } from '../user';
 
@@ -327,7 +328,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
     },
     [refreshFiles, loadProject, setActiveFile, project?.mainFile, toast, self, dialog],
   );
-  const { users, connected } = useProjectEvents(projectId, user, activeFile, onEvent);
+  const { users, agents, connected } = useProjectEvents(projectId, user, activeFile, onEvent);
 
   // The server closes a file's room when it is replaced (e.g. upload over it). Once the refreshed
   // file list shows the file still exists, reopen it with a fresh document.
@@ -572,6 +573,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
           </span>
         )}
         <span className="spacer" />
+        <AgentChips agents={agents} />
         <div className="avatars" aria-label={others.length ? `Also editing: ${others.map((u) => u.name).join(', ')}` : undefined}>
           {others.map((u) => (
             <span key={u.clientId} className="avatar" style={{ background: u.color }} title={`${u.name}${u.email ? ` (${u.email})` : ''}${u.file ? ` – in ${u.file}` : ''}`}>
