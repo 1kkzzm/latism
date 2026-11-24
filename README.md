@@ -20,9 +20,12 @@ A self-hosted web app for writing and compiling LaTeX (similar to Overleaf), wit
   editor, and short **fix hints** for common errors.
 - **Real-time collaboration** (Yjs CRDT): several people typing in the same file, with live cursors and names,
   who is in which file, and the PDF refreshes for everyone when someone compiles.
+- **AI assistant** (optional): rewrites the selected lines or the whole file following an instruction (tidy the
+  formatting, convert notes to LaTeX, fix the compile errors, translate...) and shows a diff to apply or discard.
+  It runs [omp](https://github.com/can1357/oh-my-pi) with any model it supports, e.g. Gemini with a free key.
 
 Shortcuts: `Ctrl+S` / `Ctrl+Enter` compile · `Ctrl+B` bold · `Ctrl+I` italic · `Ctrl+U` underline ·
-`Ctrl+/` toggle comment · `Ctrl+F` search · `Ctrl+Space` completion.
+`Ctrl+/` toggle comment · `Ctrl+F` search · `Ctrl+Space` completion · `Ctrl+K` assistant.
 
 ## Requirements
 
@@ -83,15 +86,17 @@ in `.env` to refuse compiling instead, which is what you want when the app is on
 ### Hosting with Cloudflare Tunnel + Access
 
 You need a domain on Cloudflare and a machine that stays on (this PC or a VPS) with Node.js and a TeX distribution.
+For a Linux VPS, [`deploy/`](deploy/README.md) has scripts that set up the server and deploy updates in one command;
+the steps below are the same on any machine.
 
 1. **Configure the app.** Copy `.env.example` to `.env`, set `ADMIN_EMAILS` to your email and keep `HOST=127.0.0.1`.
    Run `npm start` and check `http://localhost:3001` works.
 2. **Create the tunnel.** Install `cloudflared` (`winget install Cloudflare.cloudflared`), then:
    ```bash
    cloudflared tunnel login
-   cloudflared tunnel create latex-studio
-   cloudflared tunnel route dns latex-studio latex.example.com
-   cloudflared tunnel run --url http://localhost:3001 latex-studio
+   cloudflared tunnel create latism
+   cloudflared tunnel route dns latism latex.example.com
+   cloudflared tunnel run --url http://localhost:3001 latism
    ```
    (Or create it in the Zero Trust dashboard under *Networks → Tunnels*, with a public hostname pointing to
    `http://localhost:3001`, and run the connector command it gives you. That also installs it as a Windows service.)
@@ -118,6 +123,8 @@ server/  Node.js + Express + ws
   src/logParser.ts  turns the .log file into errors / warnings
   src/collab.ts     collaboration server (y-websocket protocol), persists files and Yjs state
   src/events.ts     per-project event channel: presence, file tree changes, compile notifications
+  src/sandbox.ts    Docker compile sandbox, one container per project, shared font caches
+  src/ai.ts         AI assistant: runs omp with every tool off and streams its answer
   templates/        project templates (each folder has template.json + files/)
 ```
 
@@ -130,8 +137,8 @@ To add a template, create a folder in `server/templates/` with a `template.json`
    Sign-in, sharing with editors/viewers and the Docker compile sandbox are done.
 2. **Version history**: project snapshots over time, diff and restore (could be backed by git).
 3. **Comments & track changes**.
-4. **AI assistant**: explain and fix compile errors, rewrite / translate paragraphs, generate tables and equations
-   from a description.
+4. **AI assistant**: rewriting the selection or a file (formatting, fixing errors, translating) is done; next,
+   explaining errors from the log and inserting tables and equations from a description at the cursor.
 5. **Insert helpers**: visual table editor, figure insertion with captions, equation editor, citation manager
    (import from DOI / BibTeX).
 6. **Spell checking** and word count.

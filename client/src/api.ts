@@ -23,7 +23,26 @@ export interface Session {
   email: string | null;
   admin: boolean;
   auth: 'access' | 'none';
+  /** The AI assistant is set up on the server. */
+  ai?: boolean;
 }
+
+export interface AssistInput {
+  instruction: string;
+  file: string;
+  text: string;
+  /** Lines of the file the text covers; omitted for the whole file. */
+  lines?: { from: number; to: number; total: number };
+  errors?: { line: number | null; message: string }[];
+}
+
+export type AssistEvent =
+  | { type: 'thinking' }
+  /** The previous model failed before answering (busy, rate limited...); this one is tried next. */
+  | { type: 'fallback'; model: string }
+  | { type: 'delta'; text: string }
+  | { type: 'done'; text: string; note: string; model: string | null }
+  | { type: 'error'; message: string };
 
 export interface Members {
   owner: string | null;
@@ -68,17 +87,19 @@ export interface SyncTexPosition {
   height: number;
 }
 
+async function errorOf(res: Response): Promise<Error> {
+  let message = `Error ${res.status}`;
+  try {
+    message = (await res.json()).error ?? message;
+  } catch {
+    /* not JSON */
+  }
+  return new Error(message);
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
-  if (!res.ok) {
-    let message = `Error ${res.status}`;
-    try {
-      message = (await res.json()).error ?? message;
-    } catch {
-      /* not JSON */
-    }
-    throw new Error(message);
-  }
+  if (!res.ok) throw await errorOf(res);
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
@@ -138,6 +159,32 @@ export const api = {
     ),
   reverse: (id: string, page: number, x: number, y: number) =>
     request<{ file: string; line: number } | null>(`${p(id)}/synctex/reverse?page=${page}&x=${x}&y=${y}`),
+
+  /** Runs the AI assistant, reporting its progress until a "done" or "error" event. */
+  assist: async (id: string, input: AssistInput, onEvent: (e: AssistEvent) => void, signal: AbortSignal) => {
+    const res = await fetch(`${p(id)}/ai`, { ...json('POST', input), signal });
+    if (!res.ok) throw await errorOf(res);
+    const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = '';
+    let ended = false;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      // Server-sent events: blocks separated by a blank line; ": ..." lines keep the connection alive.
+      for (let end = buffer.indexOf('\n\n'); end !== -1; end = buffer.indexOf('\n\n')) {
+        const block = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        for (const line of block.split('\n')) {
+          if (!line.startsWith('data: ')) continue;
+          const event = JSON.parse(line.slice(6)) as AssistEvent;
+          ended ||= event.type === 'done' || event.type === 'error';
+          onEvent(event);
+        }
+      }
+    }
+    if (!ended) throw new Error('The connection to the assistant was lost. Try again.');
+  },
 };
 
 export const rawUrl = (id: string, path: string) =>

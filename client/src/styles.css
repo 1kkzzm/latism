@@ -634,6 +634,32 @@ h1, h2 { margin: 0; }
 .log-raw { margin: 8px 0 0; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; word-break: break-all; color: var(--text-2); }
 .log-toggle { margin: 10px 0 4px; }
 
+/* ------------------------------------------------------------ assistant */
+
+.assist-scope { margin: 0 0 2px; font-size: 12px; color: var(--text-2); }
+.assist-file { font-family: var(--mono); color: var(--text); }
+.assist-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.assist-instruction { height: auto; min-height: 80px; padding: 8px 10px; line-height: 1.45; resize: vertical; }
+.assist-note { margin: 8px 0 0; }
+.assist-status { display: flex; align-items: center; gap: 10px; margin: 12px 0 8px; font-size: 12px; color: var(--text-2); }
+.assist-stream { margin: 0; height: 40vh; overflow: auto; padding: 8px 10px; font-family: var(--mono); font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; color: var(--text-2); background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); }
+.assist-stats { display: flex; gap: 12px; margin: 12px 0 8px; color: var(--text-2); }
+.assist-back { font-size: 14px; }
+.dialog-actions .spacer { flex: 1; }
+
+/* The diff stays in ink: additions take the accent tint, removals are struck through. */
+.diff { max-height: 50vh; overflow: auto; padding: 4px 0; font-family: var(--mono); font-size: 12px; line-height: 1.6; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.diff-row { display: grid; grid-template-columns: 48px 18px minmax(0, 1fr); }
+.diff-no { padding-right: 10px; text-align: right; color: var(--gutter); user-select: none; font-variant-numeric: tabular-nums; }
+.diff-sign { color: var(--text-3); user-select: none; }
+.diff-text { padding-right: 10px; white-space: pre-wrap; word-break: break-word; }
+.diff-same .diff-text { color: var(--text-2); }
+.diff-add { background: var(--accent-soft); }
+.diff-add .diff-sign { color: var(--accent-text); font-weight: 600; }
+.diff-del { background: var(--surface-2); }
+.diff-del .diff-text { color: var(--text-3); text-decoration: line-through; }
+.diff-gap { margin: 2px 0; padding: 2px 0 2px 66px; font-family: var(--font); color: var(--text-3); background: var(--paper); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+
 /* ------------------------------------------------------------ toasts */
 
 .toasts { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 200; align-items: center; pointer-events: none; }

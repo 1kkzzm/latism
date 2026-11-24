@@ -1,0 +1,32 @@
+# Installed to /etc/systemd/system/ by deploy/deploy.sh. Settings: /etc/latism/latism.env
+[Unit]
+Description=Latism collaborative LaTeX editor
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+User=latism
+Group=latism
+EnvironmentFile=/etc/latism/latism.env
+Environment=NODE_ENV=production
+WorkingDirectory=/opt/latism/current/server
+ExecStart=/usr/bin/node --import tsx src/index.ts
+Restart=always
+RestartSec=2
+# On SIGTERM the server writes pending edits to disk and removes its sandbox containers.
+TimeoutStopSec=20
+
+# The app only writes its data folder; the code, the rest of the system and /home stay read-only.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/latism
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

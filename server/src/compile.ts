@@ -183,7 +183,11 @@ export async function outputPdfPath(id: string): Promise<string | null> {
 }
 
 export async function clearBuild(id: string): Promise<void> {
-  await fs.rm(buildDir(id), { recursive: true, force: true });
+  // Empty the folder rather than delete it: a running sandbox container has this very folder
+  // mounted, and would keep writing into the deleted one.
+  const dir = buildDir(id);
+  const entries = await fs.readdir(dir).catch(() => []);
+  await Promise.all(entries.map((name) => fs.rm(path.join(dir, name), { recursive: true, force: true })));
 }
 
 // ---------------------------------------------------------------- SyncTeX

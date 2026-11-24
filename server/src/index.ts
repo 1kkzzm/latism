@@ -2,11 +2,15 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { createServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { existsSync } from 'node:fs';
+import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import multer from 'multer';
 import AdmZip from 'adm-zip';
-import { ACCESS_TEAM_DOMAIN, ADMIN_EMAILS, CLIENT_DIST, HOST, MAX_UPLOAD_BYTES, PORT, PROJECTS_DIR } from './config.js';
+import { ACCESS_TEAM_DOMAIN, ADMIN_EMAILS, AI_MODEL, CLIENT_DIST, HOST, MAX_UPLOAD_BYTES, PORT, PROJECTS_DIR } from './config.js';
+import {
+  AI_MAX_CHARS, assistantBusy, assistantVersion, preambleOf, runAssistant, type AssistEvent, type AssistRequest,
+} from './ai.js';
 import {
   AUTH_MODE, authenticate, canEdit, canManage, normalizeEmail, roleFor, type Identity, type Role, type ShareRole,
 } from './auth.js';
@@ -19,7 +23,7 @@ import {
   checkTexInstallation, clearBuild, compileProject, outputPdfPath, synctexForward,
   synctexReverse,
 } from './compile.js';
-import { cleanupContainers, removeContainer, stopAllContainersSync, texRunner } from './sandbox.js';
+import { cleanupContainers, removeContainer, stopAllContainersSync, texRunner, warmFontCaches } from './sandbox.js';
 import {
   HttpError, collectSymbols, createEntry, createProject, createProjectFromFiles, deleteEntry, deleteProject,
   duplicateProject, filesRoot, getProject, isProjectId, isTextFile, listFiles, listProjects, listTemplates,
@@ -88,7 +92,7 @@ api.use('/projects/:id', async (req, res, next) => {
   next();
 });
 
-api.get('/me', (_req, res) => res.json({ ...userOf(res), auth: AUTH_MODE }));
+api.get('/me', async (_req, res) => res.json({ ...userOf(res), auth: AUTH_MODE, ai: (await assistantVersion()) !== null }));
 
 api.get('/info', async (_req, res) => {
   // LAN addresses are only useful (and only shown) when the app is not behind sign-in.
@@ -312,6 +316,76 @@ api.get('/projects/:id/download.zip', async (req, res) => {
   res.send(zip.toBuffer());
 });
 
+// ------------------------------------------------------------ AI assistant
+
+const lineRange = (v: unknown): AssistRequest['lines'] => {
+  const r = v as { from?: unknown; to?: unknown; total?: unknown } | null;
+  const ok = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1;
+  return r && ok(r.from) && ok(r.to) && ok(r.total) ? { from: r.from, to: r.to, total: r.total } : null;
+};
+
+/** Streams the assistant's progress as server-sent events; the last one is "done" or "error". */
+api.post('/projects/:id/ai', async (req, res) => {
+  if (!(await assistantVersion())) throw new HttpError(404, 'The assistant is not set up on this server');
+  const { file, text, instruction, lines, errors } = req.body ?? {};
+  const rel = normalizeRel(String(file ?? ''));
+  if (typeof instruction !== 'string' || !instruction.trim()) throw new HttpError(400, 'Describe what the assistant should do');
+  if (typeof text !== 'string') throw new HttpError(400, 'Missing text');
+  if (text.length > AI_MAX_CHARS) {
+    throw new HttpError(413, `That is too long for the assistant (${Math.round(text.length / 1000)}k characters, at most ${AI_MAX_CHARS / 1000}k). Select a smaller part of the file.`);
+  }
+  const who = userOf(res).email ?? req.socket.remoteAddress ?? 'local';
+  const busy = assistantBusy(who);
+  if (busy) throw new HttpError(429, busy);
+
+  // Unless the piece is the preamble itself, send the main file's preamble along with it.
+  const meta = await getProject(id(req));
+  let preamble: AssistRequest['preamble'] = null;
+  if (!(rel === meta.mainFile && !lineRange(lines)) && !/\\documentclass/.test(text)) {
+    flushProject(id(req));
+    const source = await fs.readFile(resolveInProject(id(req), meta.mainFile).abs, 'utf8').catch(() => '');
+    const found = preambleOf(source);
+    if (found) preamble = { file: meta.mainFile, text: found };
+  }
+  const request: AssistRequest = {
+    instruction: instruction.slice(0, 4000),
+    file: rel,
+    text,
+    lines: lineRange(lines),
+    preamble,
+    errors: (Array.isArray(errors) ? errors : []).slice(0, 30).map((e) => ({
+      line: Number.isInteger(e?.line) ? e.line : null,
+      message: String(e?.message ?? '').slice(0, 500),
+    })),
+  };
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders();
+  const abort = new AbortController();
+  res.on('close', () => !res.writableEnded && abort.abort());
+  // Comments keep proxies (Cloudflare closes idle requests after 100 s) from giving up while the model thinks.
+  const keepAlive = setInterval(() => res.write(': ping\n\n'), 15_000);
+  const started = Date.now();
+  let outcome = 'stopped';
+  await runAssistant(
+    who,
+    request,
+    (e: AssistEvent) => {
+      if (e.type === 'done') outcome = `done (${e.model ?? 'unknown model'})`;
+      if (e.type === 'error') outcome = `error: ${e.message}`;
+      res.write(`data: ${JSON.stringify(e)}\n\n`);
+    },
+    abort.signal,
+  );
+  clearInterval(keepAlive);
+  res.end();
+  console.log(`[ai] ${who} ${id(req)}/${rel} ${text.length} chars: ${outcome}, ${((Date.now() - started) / 1000).toFixed(1)}s`);
+});
+
 api.get('/projects/:id/synctex/forward', async (req, res) => {
   const file = normalizeRel(String(req.query.file ?? ''));
   res.json(await synctexForward(id(req), file, Number(req.query.line) || 1, Number(req.query.column) || 0));
@@ -327,8 +401,19 @@ app.use('/api', (_req, res) => res.status(404).json({ error: 'API not found' }))
 
 // Serve the built client (npm run build) when available.
 if (existsSync(CLIENT_DIST)) {
-  app.use(express.static(CLIENT_DIST));
-  app.get('/{*splat}', (_req, res) => res.sendFile(path.join(CLIENT_DIST, 'index.html')));
+  // Build output names carry a content hash, so browsers (and Cloudflare) can keep them for good;
+  // index.html is always revalidated so a new release is picked up on the next load.
+  app.use('/assets', express.static(path.join(CLIENT_DIST, 'assets'), { immutable: true, maxAge: '1y' }));
+  app.use(
+    express.static(CLIENT_DIST, {
+      maxAge: '7d',
+      setHeaders: (res, file) => file.endsWith('.html') && res.setHeader('Cache-Control', 'no-cache'),
+    }),
+  );
+  app.get('/{*splat}', (req, res) =>
+    // A missing hashed file (from an older release) must not come back as the HTML page.
+    req.path.startsWith('/assets/') ? res.status(404).end() : res.sendFile(path.join(CLIENT_DIST, 'index.html')),
+  );
 }
 
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
@@ -393,6 +478,7 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
 
 server.listen(PORT, HOST, async () => {
   void cleanupContainers(); // leftovers from a previous run; never delays start-up
+  void warmFontCaches();
   const tex = await checkTexInstallation();
   const { runner, problem } = await texRunner();
   console.log(`Latism is running at http://localhost:${PORT}`);
@@ -414,6 +500,8 @@ server.listen(PORT, HOST, async () => {
         ' including other projects. Start Docker and run `npm run sandbox:pull` to isolate compiles.',
     );
   }
+  const agent = await assistantVersion();
+  console.log(agent ? `Assistant: ${agent}${AI_MODEL ? `, model ${AI_MODEL}` : ''}` : 'Assistant: off (omp not found)');
   console.log(`Project data: ${PROJECTS_DIR}`);
   if (!tex && runner?.kind !== 'docker') console.warn('WARNING: latexmk not found. Install MiKTeX or TeX Live, or use the Docker sandbox.');
 });

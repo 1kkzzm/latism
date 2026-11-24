@@ -93,6 +93,13 @@ const local: TexRunner = {
 const ROOT = '/work/files';
 const OUT = '/work/build';
 const FONT_CACHE_VOLUME = 'latism-fontconfig';
+/**
+ * LuaLaTeX's font name database (luaotfload) takes 10-15 s to build, and a container's TeX cache is
+ * a fresh tmpfs. Root keeps one database current in this volume (TeX cannot write it); each container
+ * copies it into its own cache before its first LuaLaTeX run.
+ */
+const LUA_CACHE_VOLUME = 'latism-luaotfload';
+const LUA_CACHE = '/var/cache/luaotfload';
 const LABEL = 'latism.sandbox=1';
 const containerName = (id: string) => `latism-tex-${id}`;
 
@@ -101,6 +108,22 @@ const docker = (args: string[], timeout = 60_000) => execFileAsync('docker', arg
 /** Containers known to be running, with their idle timers. */
 const warm = new Map<string, NodeJS.Timeout>();
 const starting = new Map<string, Promise<void>>();
+/** Containers whose TeX cache already holds the LuaLaTeX font database. */
+const luaReady = new Set<string>();
+/** Updates of the shared font caches run one at a time. */
+let fontCacheUpdate: Promise<unknown> = Promise.resolve();
+const updateFontCaches = (args: string[]) =>
+  (fontCacheUpdate = fontCacheUpdate.then(() => docker(args, 300_000)).catch(() => {}));
+
+function fontMounts(): string[] {
+  const args = [
+    '--mount', `type=volume,source=${FONT_CACHE_VOLUME},target=/var/cache/fontconfig`,
+    '--mount', `type=volume,source=${LUA_CACHE_VOLUME},target=${LUA_CACHE}`,
+  ];
+  // Fonts installed on the host (e.g. Times New Roman for a thesis) are visible read-only.
+  if (TEX_HOST_FONTS) args.push('--mount', `type=bind,source=${TEX_HOST_FONTS},target=/usr/share/fonts/host,readonly`);
+  return args;
+}
 
 function scheduleIdleStop(id: string) {
   clearTimeout(warm.get(id));
@@ -121,6 +144,7 @@ async function isRunning(id: string): Promise<boolean> {
 
 async function startContainer(id: string): Promise<void> {
   const name = containerName(id);
+  luaReady.delete(id);
   await docker(['rm', '-f', name]).catch(() => {});
   await fs.mkdir(buildDir(id), { recursive: true });
   const args = [
@@ -136,16 +160,39 @@ async function startContainer(id: string): Promise<void> {
     '-e', 'TEXMFVAR=/tmp/texmf-var',
     '--mount', `type=bind,source=${filesRoot(id)},target=${ROOT},readonly`,
     '--mount', `type=bind,source=${buildDir(id)},target=${OUT}`,
-    '--mount', `type=volume,source=${FONT_CACHE_VOLUME},target=/var/cache/fontconfig`,
+    ...fontMounts(),
   ];
-  // Fonts installed on the host (e.g. Times New Roman for a thesis) are visible read-only.
-  if (TEX_HOST_FONTS) args.push('--mount', `type=bind,source=${TEX_HOST_FONTS},target=/usr/share/fonts/host,readonly`);
   // On Linux, write the build files as the server's user so it can clean them up.
   if (typeof process.getuid === 'function') args.push('--user', `${process.getuid()}:${process.getgid!()}`);
   args.push('-w', ROOT, TEX_IMAGE, 'sleep', 'infinity');
   await docker(args, 120_000);
   // The shared font cache makes this quick after the very first container.
   if (TEX_HOST_FONTS) await docker(['exec', '-u', '0', name, 'fc-cache'], 300_000).catch(() => {});
+}
+
+/** Before a container's first LuaLaTeX run: refresh the shared font database and copy it in. */
+async function prepareLuaTeX(id: string): Promise<void> {
+  if (luaReady.has(id)) return;
+  const name = containerName(id);
+  // Incremental (under a second) once the database exists; picks up fonts added on the host.
+  await updateFontCaches(['exec', '-u', '0', '-e', `TEXMFCACHE=${LUA_CACHE}`, name, 'luaotfload-tool', '--update']);
+  // Copied by the TeX user, so the copy is its own and writable (root cannot chown without capabilities).
+  await docker(['exec', name, 'sh', '-c', `mkdir -p /tmp/texmf-var && cp -R ${LUA_CACHE}/. /tmp/texmf-var/`]).catch(() => {});
+  luaReady.add(id);
+}
+
+/**
+ * Builds the shared font caches in a throwaway container, so that even the first compile after
+ * installing does not wait for them. Runs in the background when the server starts.
+ */
+export async function warmFontCaches(): Promise<void> {
+  if ((await texRunner()).runner?.kind !== 'docker') return;
+  // Not labelled as a sandbox: the start-up cleanup of leftover sandboxes must not remove it.
+  await updateFontCaches([
+    'run', '--rm', '--network', 'none', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+    ...fontMounts(), '-e', `TEXMFCACHE=${LUA_CACHE}`,
+    TEX_IMAGE, 'sh', '-c', 'fc-cache; luaotfload-tool --update',
+  ]);
 }
 
 async function ensureContainer(id: string): Promise<void> {
@@ -163,6 +210,7 @@ async function ensureContainer(id: string): Promise<void> {
 export async function removeContainer(id: string): Promise<void> {
   clearTimeout(warm.get(id));
   warm.delete(id);
+  luaReady.delete(id);
   if (runner.kind !== 'docker' && TEX_SANDBOX === 'off') return;
   await docker(['rm', '-f', containerName(id)]).catch(() => {});
 }
@@ -173,6 +221,7 @@ const dockerRunner: TexRunner = {
   async run(id, command, args, env, timeoutMs) {
     try {
       await ensureContainer(id);
+      if (args.includes('-lualatex')) await prepareLuaTeX(id);
     } catch (err) {
       return { code: -1, output: `The TeX sandbox could not start: ${(err as Error).message}`, timedOut: false };
     }

@@ -4,7 +4,8 @@ import {
   type CompileResult, type Engine, type FileEntry, type Members, type ProjectMeta, type Role, type ShareRole,
   type SyncTexPosition,
 } from '../api';
-import { Editor, type SyncStatus } from '../components/Editor';
+import { AssistantDialog } from '../components/Assistant';
+import { Editor, type EditTarget, type EditorHandle, type SyncStatus } from '../components/Editor';
 import { FileTree } from '../components/FileTree';
 import { LogPanel } from '../components/LogPanel';
 import { Outline } from '../components/Outline';
@@ -122,6 +123,8 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const [highlight, setHighlight] = useState<{ pos: SyncTexPosition; nonce: number } | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('connecting');
   const [editorNonce, setEditorNonce] = useState(0);
+  const editorHandle = useRef<EditorHandle | null>(null);
+  const [assistTarget, setAssistTarget] = useState<EditTarget | null>(null);
   const symbols = useRef({ labels: [] as string[], citations: [] as string[] });
 
   const [sidebarW, setSidebarW] = useStored('latex-studio:sidebar-w', 240);
@@ -481,6 +484,16 @@ export function EditorPage({ projectId }: { projectId: string }) {
   };
 
   const activeIsText = activeFile !== null && isTextFile(activeFile);
+  const canAssist = !!session.ai && editable && activeIsText && syncStatus === 'synced';
+  const openAssistant = () => {
+    const target = editorHandle.current?.target();
+    if (target) setAssistTarget(target);
+  };
+  const closeAssistant = () => {
+    setAssistTarget(null);
+    // After the dialog has handed focus back to whatever opened it.
+    requestAnimationFrame(() => editorHandle.current?.focus());
+  };
   const me = displayName(user);
   const statusLabel = result
     ? { success: 'Compiled', error: 'Compiled with errors', failure: 'Failed', timeout: 'Timed out' }[result.status]
@@ -627,6 +640,12 @@ export function EditorPage({ projectId }: { projectId: string }) {
                   <Icon name="locate" size={14} />
                   Go to PDF
                 </button>
+                {canAssist && (
+                  <button className="btn-small" onClick={openAssistant} title="Rewrite the selected lines, or the whole file, with AI (Ctrl+K)">
+                    <Icon name="sparkle" size={14} />
+                    Assistant
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -645,6 +664,8 @@ export function EditorPage({ projectId }: { projectId: string }) {
               onText={setText}
               onCursor={(line, column) => setCursor({ line, column })}
               onStatus={setSyncStatus}
+              handle={editorHandle}
+              onAssistant={canAssist ? openAssistant : undefined}
             />
           ) : activeFile && isImageFile(activeFile) ? (
             <div className="file-preview">
@@ -732,6 +753,21 @@ export function EditorPage({ projectId }: { projectId: string }) {
           </div>
         </section>
       </div>
+
+      {assistTarget && activeFile && (
+        <AssistantDialog
+          projectId={projectId}
+          file={activeFile}
+          target={assistTarget}
+          errors={diagnostics}
+          onApply={(text) => {
+            const result = editorHandle.current?.apply(assistTarget, text) ?? 'gone';
+            if (result === 'applied') toast('Applied. Ctrl+Z undoes it.');
+            return result;
+          }}
+          onClose={closeAssistant}
+        />
+      )}
 
       {shareOpen &&
         (session.auth === 'access' ? (

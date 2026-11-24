@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
-import { yCollab } from 'y-codemirror.next';
-import { EditorState, Transaction } from '@codemirror/state';
+import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
+import { ChangeSet, EditorState, Transaction } from '@codemirror/state';
 import {
   EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars,
   drawSelection, dropCursor, rectangularSelection, crosshairCursor,
@@ -18,9 +18,34 @@ import { lintGutter, lintKeymap, setDiagnostics, type Diagnostic } from '@codemi
 import type { CompileEntry } from '../api';
 import { wsUrl } from '../api';
 import { latexCompletion, latexLanguage, latexLanguageData, formattingKeymap, type ProjectSymbols } from '../editor/latex';
+import { diffLines, hunksOf } from '../diff';
 import { displayName, type LocalUser } from '../user';
 
 export type SyncStatus = 'connecting' | 'synced' | 'offline' | 'gone';
+
+/** The part of the document handed to the assistant. */
+export interface EditTarget {
+  /** Nothing was selected, so it is the whole file. */
+  whole: boolean;
+  from: number;
+  to: number;
+  text: string;
+  fromLine: number;
+  toLine: number;
+  /** Lines in the file at the time. */
+  lines: number;
+}
+
+export interface EditorHandle {
+  /** The selected lines, or the whole file when nothing is selected. Edits are tracked from now on. */
+  target(): EditTarget;
+  /**
+   * Writes `text` over `target` as small edits, so collaborators' cursors elsewhere stay put. Refused
+   * when someone changed that part in the meantime, or the editor was reopened since.
+   */
+  apply(target: EditTarget, text: string): 'applied' | 'changed' | 'gone';
+  focus(): void;
+}
 
 /** LaTeX colours come from CSS variables, so the same style follows the light and dark appearance. */
 const latexHighlight = HighlightStyle.define([
@@ -49,6 +74,10 @@ interface Props {
   onStatus: (status: SyncStatus) => void;
   /** View-only access: the document can be read, searched and selected but not changed. */
   readOnly?: boolean;
+  /** Filled in while the editor is open. */
+  handle?: { current: EditorHandle | null };
+  /** Ctrl+K: open the assistant. */
+  onAssistant?: () => void;
 }
 
 export function Editor(props: Props) {
@@ -88,6 +117,8 @@ export function Editor(props: Props) {
     provider.on('closed', () => cb.current.onStatus('gone'));
 
     let textTimer: number | undefined;
+    // Everything that changed in the document since the assistant took its target.
+    let tracked: { target: EditTarget; changes: ChangeSet } | null = null;
     const state = EditorState.create({
       doc: ytext.toString(),
       extensions: [
@@ -116,9 +147,12 @@ export function Editor(props: Props) {
         keymap.of([
           { key: 'Mod-s', preventDefault: true, run: () => (cb.current.onCompile(), true) },
           { key: 'Mod-Enter', preventDefault: true, run: () => (cb.current.onCompile(), true) },
+          { key: 'Mod-k', run: () => (cb.current.onAssistant ? (cb.current.onAssistant(), true) : false) },
         ]),
         formattingKeymap,
         keymap.of([
+          // Undo/redo of your own edits only (Yjs), not of what collaborators typed.
+          ...yUndoManagerKeymap,
           ...closeBracketsKeymap,
           ...defaultKeymap,
           ...searchKeymap,
@@ -129,6 +163,7 @@ export function Editor(props: Props) {
         ]),
         yCollab(ytext, provider.awareness, { undoManager }),
         EditorView.updateListener.of((update) => {
+          if (update.docChanged && tracked) tracked.changes = tracked.changes.compose(update.changes);
           if (update.docChanged) {
             // Local edits carry a user event; changes from collaborators do not.
             if (update.transactions.some((tr) => tr.annotation(Transaction.userEvent) !== undefined)) {
@@ -149,8 +184,63 @@ export function Editor(props: Props) {
     const view = new EditorView({ state, parent: host.current! });
     viewRef.current = view;
 
+    const handle: EditorHandle = {
+      target() {
+        const { doc, selection } = view.state;
+        const sel = selection.main;
+        let from = 0;
+        let to = doc.length;
+        if (!sel.empty) {
+          // Whole lines; a selection that ends at the very start of a line leaves that line out.
+          const end = doc.lineAt(sel.to).from === sel.to ? sel.to - 1 : sel.to;
+          from = doc.lineAt(sel.from).from;
+          to = doc.lineAt(end).to;
+        }
+        const target: EditTarget = {
+          whole: sel.empty,
+          from,
+          to,
+          text: doc.sliceString(from, to),
+          fromLine: doc.lineAt(from).number,
+          toLine: doc.lineAt(to).number,
+          lines: doc.lines,
+        };
+        tracked = { target, changes: ChangeSet.empty(doc.length) };
+        return target;
+      },
+      apply(target, text) {
+        if (!tracked || tracked.target !== target) return 'gone';
+        const { changes } = tracked;
+        if (changes.touchesRange(target.from, target.to)) return 'changed';
+        tracked = null;
+        // Nothing touched the target, so edits elsewhere only shifted it.
+        const start = changes.mapPos(target.from);
+        const hunks = hunksOf(diffLines(target.text, text));
+        if (!hunks.length) return 'applied';
+        let shift = 0;
+        let first = -1;
+        let last = start;
+        for (const h of hunks) {
+          if (first < 0) first = start + h.from;
+          shift += h.insert.length - (h.to - h.from);
+          last = start + h.to + shift;
+        }
+        view.dispatch({
+          changes: hunks.map((h) => ({ from: start + h.from, to: start + h.to, insert: h.insert })),
+          // Select what changed, so it is easy to find (and Ctrl+Z undoes it in one step).
+          selection: { anchor: first, head: last },
+          scrollIntoView: true,
+          userEvent: 'input.assistant',
+        });
+        return 'applied';
+      },
+      focus: () => view.focus(),
+    };
+    if (props.handle) props.handle.current = handle;
+
     return () => {
       window.clearTimeout(textTimer);
+      if (props.handle?.current === handle) props.handle.current = null;
       viewRef.current = null;
       view.destroy();
       provider.destroy();

@@ -93,6 +93,13 @@ async function keyFor(kid: string): Promise<KeyObject | undefined> {
 
 const b64json = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
 
+const warned = new Set<string>();
+function warnOnce(message: string) {
+  if (warned.has(message)) return;
+  warned.add(message);
+  console.warn(message);
+}
+
 /** Verifies an Access JWT and returns the signed-in email, or null. */
 export async function verifyAccessToken(token: string): Promise<string | null> {
   const parts = token.split('.');
@@ -108,8 +115,11 @@ export async function verifyAccessToken(token: string): Promise<string | null> {
     const claims = b64json(parts[1]);
     const now = Date.now() / 1000;
     const aud: unknown[] = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-    if (!aud.includes(ACCESS_AUD)) return null;
-    if (claims.iss !== `https://${ACCESS_TEAM_DOMAIN}`) return null;
+    if (!aud.includes(ACCESS_AUD) || claims.iss !== `https://${ACCESS_TEAM_DOMAIN}`) {
+      // Signed by our team but meant for something else: almost always a settings mistake.
+      warnOnce(`[auth] Refused an Access token for aud ${JSON.stringify(claims.aud)} from ${claims.iss}: check ACCESS_AUD and ACCESS_TEAM_DOMAIN`);
+      return null;
+    }
     if (typeof claims.exp !== 'number' || claims.exp < now - 30) return null;
     if (typeof claims.nbf === 'number' && claims.nbf > now + 30) return null;
     if (typeof claims.email !== 'string' || !claims.email.includes('@')) return null;

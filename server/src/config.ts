@@ -51,3 +51,14 @@ export const TEX_CPUS = process.env.TEX_CPUS || '2';
 export const ADMIN_EMAILS = new Set(
   (process.env.ADMIN_EMAILS ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean),
 );
+
+/**
+ * AI assistant: the omp command (https://github.com/can1357/oh-my-pi), "off" to disable. The model
+ * answers with omp's own login (`omp login`) or a provider key in the environment (GEMINI_API_KEY...).
+ */
+export const AI_AGENT = (process.env.AI_AGENT ?? 'omp').trim();
+/** Model to use, e.g. gemini-flash-latest (any name omp accepts with --model). Empty: omp's default. */
+export const AI_MODEL = process.env.AI_MODEL ?? '';
+/** Thinking level passed to omp (off, minimal, low, medium, high). Empty: omp's default. */
+export const AI_THINKING = process.env.AI_THINKING ?? 'low';
+export const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS ?? 300_000);
