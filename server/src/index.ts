@@ -23,7 +23,7 @@ import { relinkAfterMove } from './relink.js';
 import { backlinksTo, searchProject } from './search.js';
 import { handleMcp } from './mcp.js';
 import {
-  OAuthError, authorizationServerMetadata, checkAuthorize, consentPage, errorPage, exchangeToken, issueCode,
+  OAuthError, appsFor, authorizationServerMetadata, disconnectApp, checkAuthorize, consentPage, errorPage, exchangeToken, issueCode,
   protectedResourceMetadata, redirectWith, registerClient, siteOrigin, type AuthorizeRequest,
 } from './oauth.js';
 import {
@@ -160,6 +160,13 @@ api.post('/oauth/authorize', express.urlencoded({ extended: false, limit: '16kb'
     return res.redirect(redirectWith(a.redirectUri, { error: 'access_denied', error_description: 'The request was declined', state: a.state }));
   }
   res.redirect(redirectWith(a.redirectUri, { code: issueCode(a, userOf(res)), state: a.state }));
+});
+
+// The AI apps (MCP clients) this person has connected, and taking one's access back.
+api.get('/oauth/apps', (_req, res) => res.json(appsFor(userOf(res).email)));
+api.delete('/oauth/apps/:client', async (req, res) => {
+  if (!(await disconnectApp(userOf(res).email, String(req.params.client)))) throw new HttpError(404, 'That app is not connected');
+  res.status(204).end();
 });
 
 // Cloudflare Access treats /api as the application's address and may land people there after sign-in.

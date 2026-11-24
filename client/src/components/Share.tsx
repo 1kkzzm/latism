@@ -5,7 +5,7 @@ import { Icon } from './Icon';
 
 /** Sharing dialogs, used by the LaTeX editor and the vault workspace alike. */
 
-async function copyText(text: string) {
+export async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {

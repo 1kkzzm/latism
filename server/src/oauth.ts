@@ -292,6 +292,44 @@ export function identityForToken(token: string): { user: Identity; clientId: str
   };
 }
 
+// ------------------------------------------------------------ connected apps
+
+export interface ConnectedApp {
+  /** The app's name, which is also how it is disconnected: signing in again makes a new client. */
+  id: string;
+  name: string;
+  /** Unix ms of the last sign-in or token refresh. */
+  lastUsed: number | null;
+}
+
+/** The apps someone has allowed and that still hold a token for them, one entry per app name. */
+export function appsFor(email: string | null): ConnectedApp[] {
+  const now = Date.now();
+  const apps = new Map<string, ConnectedApp>();
+  for (const g of Object.values(store.tokens)) {
+    if (g.email !== email || g.expires <= now) continue;
+    const name = appName(store.clients[g.client]?.name ?? 'An MCP client');
+    const used = store.clients[g.client]?.usedAt ?? null;
+    const app = apps.get(name);
+    if (!app) apps.set(name, { id: name, name, lastUsed: used });
+    else if ((used ?? 0) > (app.lastUsed ?? 0)) app.lastUsed = used;
+  }
+  return [...apps.values()].sort((a, b) => (b.lastUsed ?? 0) - (a.lastUsed ?? 0));
+}
+
+/** Takes back an app's access: every token it holds for this person stops working at once. */
+export async function disconnectApp(email: string | null, name: string): Promise<boolean> {
+  let removed = false;
+  for (const [hash, g] of Object.entries(store.tokens)) {
+    if (g.email === email && appName(store.clients[g.client]?.name ?? 'An MCP client') === name) {
+      delete store.tokens[hash];
+      removed = true;
+    }
+  }
+  if (removed) await save();
+  return removed;
+}
+
 // ------------------------------------------------------------ consent page
 
 const esc = (s: string) =>

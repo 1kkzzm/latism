@@ -353,6 +353,19 @@ h1, h2 { margin: 0; }
 .share-role { flex-shrink: 0; height: 36px; }
 .copy-btn { min-width: 92px; justify-content: center; height: 36px; }
 .copy-btn.copied { color: var(--success); border-color: var(--success); }
+/* Connect an AI agent (MCP): the steps per app, then the apps already connected. */
+.connect-steps { display: grid; grid-template-columns: max-content 1fr; gap: 10px 16px; margin: 18px 0 0; line-height: 1.5; }
+.connect-steps dt { font-weight: 600; padding-top: 1px; }
+.connect-steps dd { margin: 0; color: var(--text-2); }
+.connect-steps dd .share-row { margin-bottom: 6px; }
+.connect-steps code { font-family: var(--mono); font-size: 12px; color: var(--text); }
+.connect-heading { margin: 22px 0 8px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; font-weight: 600; }
+.connected-apps { list-style: none; margin: 0; padding: 0; }
+.connected-apps li { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.connected-apps li + li { border-top: 1px solid var(--line); }
+.connected-apps .connected-name { font-weight: 600; }
+.connected-apps .btn-small { margin-left: auto; }
+@media (max-width: 560px) { .connect-steps { grid-template-columns: 1fr; gap: 2px; } .connect-steps dd { margin-bottom: 10px; } }
 .share-add .field-label { margin-top: 0; }
 .share-add .btn { height: 36px; }
 .share-note { margin: 0 0 4px; line-height: 1.45; }

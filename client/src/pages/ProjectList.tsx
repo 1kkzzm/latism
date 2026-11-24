@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, canEdit, canManage, kindOf, zipUrl, type ProjectKind, type ProjectMeta, type TemplateInfo } from '../api';
 import { Modal, useDialog } from '../components/Dialog';
+import { ConnectAiDialog } from '../components/ConnectAi';
 import { Icon } from '../components/Icon';
 import { AppearanceToggle, Wordmark } from '../components/Marks';
 import { SIGN_OUT_URL, useSession } from '../session';
@@ -47,6 +48,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   const [texInfo, setTexInfo] = useState<string | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const [query, setQuery] = useState('');
   const zipInput = useRef<HTMLInputElement>(null);
 
@@ -132,6 +134,10 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
         )}
         <div className="list-actions">
           <AppearanceToggle className="btn btn-icon" />
+          <button className="btn" onClick={() => setConnecting(true)} title="Let Claude, ChatGPT or Codex work in your projects">
+            <Icon name="sparkle" />
+            Connect AI
+          </button>
           {canCreate && (
             <>
               <button className="btn" onClick={() => zipInput.current?.click()} title={sec.importTitle}>
@@ -283,6 +289,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
         )}
       </main>
 
+      {connecting && <ConnectAiDialog onClose={() => setConnecting(false)} />}
       {creating && (
         <NewProjectDialog
           kind={section}

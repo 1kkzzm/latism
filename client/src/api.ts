@@ -133,6 +133,13 @@ const json = (method: string, body: unknown): RequestInit => ({
 
 const p = (id: string) => `/api/projects/${id}`;
 
+export interface ConnectedApp {
+  id: string;
+  name: string;
+  /** Unix ms of the last sign-in or token refresh. */
+  lastUsed: number | null;
+}
+
 export const api = {
   /** Who is signed in; null when sign-in is required and nobody is (the home page is shown). */
   me: async (): Promise<Session | null> => {
@@ -173,6 +180,9 @@ export const api = {
     for (const f of files) form.append('files', f, f.name);
     return request<{ paths: string[] }>(`${p(id)}/upload`, { method: 'POST', body: form });
   },
+  /** AI apps (MCP clients) the signed-in person has connected. */
+  connectedApps: () => request<ConnectedApp[]>('/api/oauth/apps'),
+  disconnectApp: (client: string) => request<void>(`/api/oauth/apps/${encodeURIComponent(client)}`, { method: 'DELETE' }),
   rename: (id: string, from: string, to: string) =>
     request<{ from: string; to: string; relinked?: number }>(`${p(id)}/rename`, json('POST', { from, to })),
   deleteFile: (id: string, path: string) =>
