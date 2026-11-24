@@ -62,7 +62,7 @@ export function resolveLink(target: string, files: string[], from?: string | nul
   const fromDir = from ? dirOf(from) : null;
   return (
     matches.find((f) => fromDir !== null && dirOf(f) === fromDir) ??
-    [...matches].sort((a, b) => a.split('/').length - b.split('/').length || a.length - b.length)[0]
+    [...matches].sort((a, b) => a.split('/').length - b.split('/').length || a.length - b.length || (a < b ? -1 : 1))[0]
   );
 }
 

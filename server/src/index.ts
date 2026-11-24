@@ -19,6 +19,7 @@ import {
   flushProject,
 } from './collab.js';
 import { broadcast, closeChannel, createEventServer, disconnectUser as disconnectEvents } from './events.js';
+import { relinkAfterMove } from './relink.js';
 import {
   checkTexInstallation, clearBuild, compileProject, outputPdfPath, synctexForward,
   synctexReverse,
@@ -281,11 +282,15 @@ api.post('/projects/:id/upload', upload.array('files', 200), async (req, res) =>
 api.post('/projects/:id/rename', async (req, res) => {
   const { from, to } = req.body ?? {};
   const src = normalizeRel(from);
+  const vault = kindOf(await getProject(id(req))) === 'vault';
+  const before = vault ? (await listFiles(id(req))).filter((f) => f.type === 'file').map((f) => f.path) : [];
   closeForMove(id(req), src);
   const result = await renameEntry(id(req), src, to);
+  // In a vault, links to the moved note (or anything in a moved folder) follow it.
+  const relinked = vault ? relinkAfterMove(id(req), before, result.from, result.to) : 0;
   broadcast(id(req), { type: 'renamed', ...result });
   broadcast(id(req), { type: 'tree' });
-  res.json(result);
+  res.json({ ...result, relinked });
 });
 
 api.delete('/projects/:id/files', async (req, res) => {

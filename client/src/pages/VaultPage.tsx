@@ -371,7 +371,8 @@ export function VaultPage({ projectId }: { projectId: string }) {
 
   const move = async (from: string, to: string) => {
     try {
-      await api.rename(projectId, from, to);
+      const { relinked } = await api.rename(projectId, from, to);
+      if (relinked) toast(`Updated links in ${relinked} ${relinked === 1 ? 'note' : 'notes'}`);
       if (active && (active === from || active.startsWith(from + '/'))) setActiveStored(to + active.slice(from.length));
       setRecent(recent.map((r) => (r === from || r.startsWith(from + '/') ? to + r.slice(from.length) : r)));
       await refreshFiles();

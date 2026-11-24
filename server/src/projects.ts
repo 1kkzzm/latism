@@ -422,7 +422,7 @@ export interface NoteLink {
 }
 
 const WIKILINK = /!?\[\[([^\[\]\n|#]*)(?:#[^\[\]\n|]*)?(?:\|[^\[\]\n]*)?\]\]/g;
-const MD_LINK = /!?\[[^\]\n]*\]\(<?([^)\s>]+\.md)>?(?:\s+"[^"]*")?\)/gi;
+const MD_LINK = /!?\[[^\]\n]*\]\((?:<([^>\n]+\.md)>|([^)\s<>]+\.md))(?:\s+"[^"]*")?\)/gi;
 
 /**
  * The links in every note of a vault, for backlinks. Read from disk after the open documents are
@@ -449,10 +449,11 @@ export async function collectLinks(id: string): Promise<Record<string, NoteLink[
         if (m[1].trim()) links.push({ target: m[1].trim(), by: 'wiki', line: i + 1, text: snippet });
       }
       for (const m of plain.matchAll(MD_LINK)) {
-        if (/^[a-z][a-z0-9+.-]*:/i.test(m[1])) continue; // an external URL
+        const href = m[1] ?? m[2];
+        if (/^[a-z][a-z0-9+.-]*:/i.test(href)) continue; // an external URL
         let target: string;
         try {
-          target = path.posix.normalize(path.posix.join(dir === '.' ? '' : dir, decodeURIComponent(m[1])));
+          target = path.posix.normalize(path.posix.join(dir === '.' ? '' : dir, decodeURIComponent(href)));
         } catch {
           continue;
         }

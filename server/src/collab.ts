@@ -323,3 +323,38 @@ export const CLOSE_RECONNECT = 4000;
 export function flushAll() {
   for (const room of rooms.values()) room.save();
 }
+
+export interface TextEdit {
+  from: number;
+  to: number;
+  insert: string;
+}
+
+/**
+ * Applies edits worked out from a text file's current content: through its open room when someone
+ * has it open (so their editors take the change like any other edit), else on disk. True if changed.
+ */
+export function editText(projectId: string, filePath: string, compute: (text: string) => TextEdit[]): boolean {
+  const { rel, abs } = resolveInProject(projectId, filePath);
+  const room = rooms.get(roomKey(projectId, rel));
+  const desc = (edits: TextEdit[]) => [...edits].sort((a, b) => b.from - a.from);
+  if (room && !room.closed) {
+    const edits = compute(room.text());
+    if (!edits.length) return false;
+    const ytext = room.getText('content');
+    room.transact(() => {
+      for (const e of desc(edits)) {
+        if (e.to > e.from) ytext.delete(e.from, e.to - e.from);
+        if (e.insert) ytext.insert(e.from, e.insert);
+      }
+    });
+    return true;
+  }
+  if (!existsSync(abs)) return false;
+  let text = readFileSync(abs, 'utf8');
+  const edits = compute(text);
+  if (!edits.length) return false;
+  for (const e of desc(edits)) text = text.slice(0, e.from) + e.insert + text.slice(e.to);
+  writeFileSync(abs, text);
+  return true;
+}

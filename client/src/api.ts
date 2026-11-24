@@ -172,7 +172,7 @@ export const api = {
     return request<{ paths: string[] }>(`${p(id)}/upload`, { method: 'POST', body: form });
   },
   rename: (id: string, from: string, to: string) =>
-    request<{ from: string; to: string }>(`${p(id)}/rename`, json('POST', { from, to })),
+    request<{ from: string; to: string; relinked?: number }>(`${p(id)}/rename`, json('POST', { from, to })),
   deleteFile: (id: string, path: string) =>
     request<void>(`${p(id)}/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
   links: (id: string) => request<Record<string, NoteLink[]>>(`${p(id)}/links`),
