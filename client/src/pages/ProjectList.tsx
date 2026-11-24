@@ -4,9 +4,11 @@ import { api, canEdit, canManage, kindOf, zipUrl, type ProjectKind, type Project
 import { Modal, useDialog } from '../components/Dialog';
 import { ConnectAiDialog } from '../components/ConnectAi';
 import { ImportGitHubDialog } from '../components/GitHub';
+import { SnapshotsDialog } from '../components/Snapshots';
 import { Icon } from '../components/Icon';
 import { AppearanceToggle, Wordmark } from '../components/Marks';
 import { signOut, signOutUrl, useSession } from '../session';
+import { displayName, useUser } from '../user';
 import { foldText } from '../vault/links';
 
 const ENGINE_LABEL = { pdflatex: 'pdfLaTeX', xelatex: 'XeLaTeX', lualatex: 'LuaLaTeX' } as const;
@@ -46,12 +48,16 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   const sec = SECTION[section];
   const dialog = useDialog();
   const session = useSession();
+  const user = useUser();
   const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
   const [templates, setTemplates] = useState<TemplateInfo[]>([]);
   const [texInfo, setTexInfo] = useState<string | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [historyProject, setHistoryProject] = useState<ProjectMeta | null>(null);
+  const [exportingId, setExportingId] = useState<string | null>(null);
   const [fromGithub, setFromGithub] = useState(false);
   const [query, setQuery] = useState('');
   const zipInput = useRef<HTMLInputElement>(null);
@@ -116,6 +122,18 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
     load();
   };
 
+  const exportVault = async (p: ProjectMeta) => {
+    if (exportingId) return;
+    setExportingId(p.id);
+    try {
+      const created = await api.exportVaultToLatex(p.id, '');
+      navigate(`/project/${created.id}`);
+    } catch (e) {
+      setError((e as Error).message);
+      setExportingId(null);
+    }
+  };
+
   const mine = (projects ?? []).filter((p) => kindOf(p) === section);
   const foldedQuery = foldText(query.trim());
   const filtered = foldedQuery ? mine.filter((p) => foldText(p.name).includes(foldedQuery)) : mine;
@@ -149,6 +167,10 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
         )}
         <div className="list-actions">
           <AppearanceToggle className="btn btn-icon" />
+          <button className="btn" onClick={() => setGuideOpen(true)} title="Shortcuts, gestures and workspace features">
+            <Icon name="bulb" />
+            Guide
+          </button>
           <button className="btn" onClick={() => setConnecting(true)} title="Let Claude, ChatGPT or Codex work in your projects">
             <Icon name="sparkle" />
             Connect AI
@@ -286,6 +308,25 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
                       <Icon name="pencil" />
                     </button>
                   )}
+                  <button
+                    className="row-action"
+                    onClick={() => setHistoryProject(p)}
+                    aria-label={`Version history of ${p.name}`}
+                    title="Version history"
+                  >
+                    <Icon name="history" />
+                  </button>
+                  {section === 'vault' && canCreate && (
+                    <button
+                      className="row-action"
+                      disabled={exportingId === p.id}
+                      onClick={() => void exportVault(p)}
+                      aria-label={`Export ${p.name} to LaTeX`}
+                      title="Export main note to a LaTeX project"
+                    >
+                      <Icon name="pdf" />
+                    </button>
+                  )}
                   <button className="row-action" onClick={() => duplicate(p)} aria-label={`Duplicate ${p.name}`} title="Duplicate">
                     <Icon name="copy" />
                   </button>
@@ -309,6 +350,16 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
       </main>
 
       {connecting && <ConnectAiDialog onClose={() => setConnecting(false)} />}
+      {guideOpen && <GuideDialog onClose={() => setGuideOpen(false)} />}
+      {historyProject && (
+        <SnapshotsDialog
+          projectId={historyProject.id}
+          editable={canEdit(historyProject.role)}
+          by={session.email ?? displayName(user)}
+          onRestored={() => load()}
+          onClose={() => setHistoryProject(null)}
+        />
+      )}
       {fromGithub && (
         <ImportGitHubDialog
           kind={section}
@@ -390,6 +441,40 @@ function NewProjectDialog({
       <div className="dialog-actions">
         <button className="btn" onClick={onClose}>Cancel</button>
         <button className="btn btn-primary" onClick={submit} disabled={busy}>{busy ? 'Creating…' : vault ? 'Create vault' : 'Create project'}</button>
+      </div>
+    </Modal>
+  );
+}
+
+function GuideDialog({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal title="Workspace guide & shortcuts" onClose={onClose} wide>
+      <div className="guide-grid">
+        <section className="guide-section">
+          <h3>LaTeX editor</h3>
+          <ul className="guide-list">
+            <li><kbd>Ctrl</kbd>+<kbd>S</kbd> or <kbd>Ctrl</kbd>+<kbd>Enter</kbd> — Quick 1-pass compile of the open <code>.tex</code> file</li>
+            <li><kbd>Ctrl</kbd>+click PDF — SyncTeX jump between source line and PDF</li>
+            <li><kbd>Ctrl</kbd>+<kbd>V</kbd> screenshot — Auto-save to <code>images/</code> and insert a <code>figure</code></li>
+            <li>Hover <code>\ref</code>, <code>\cite</code>, images, or math — Live preview card in place</li>
+            <li><kbd>Ctrl</kbd>+<kbd>K</kbd> or <b>Fix with AI</b> on a compile error — Diff-reviewed AI fix</li>
+            <li><code>/</code> at line start — Insert tables, subfigures, theorems, slides, and equations</li>
+          </ul>
+        </section>
+        <section className="guide-section">
+          <h3>Vaults &amp; shared tools</h3>
+          <ul className="guide-list">
+            <li><kbd>Ctrl</kbd>+<kbd>O</kbd> — Quick switcher to jump to or create any note</li>
+            <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> — Accent-insensitive search across all files</li>
+            <li><code>[[</code> — Link notes (accent-insensitive) with live backlinks &amp; outline</li>
+            <li><b>Export to LaTeX</b> — Turn any vault note + images into a LaTeX project (icon in row or editor header)</li>
+            <li><b>History</b> — Bookmark snapshots, compare line diffs, and safely restore files or whole projects</li>
+            <li>Toolbar live word count — Tracks words, characters, and reading time</li>
+          </ul>
+        </section>
+      </div>
+      <div className="dialog-actions">
+        <button className="btn btn-primary" onClick={onClose}>Done</button>
       </div>
     </Modal>
   );
