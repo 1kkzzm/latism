@@ -104,6 +104,13 @@ export function compileProject(id: string, quick = false): Promise<CompileResult
  */
 const unsettledMark = (id: string) => path.join(buildDir(id), '.latism-unsettled');
 
+/**
+ * The project's file list at the last compile. latexmk does not count a source that disappeared
+ * (renamed or deleted) as a change, so it would keep the old PDF and report success; a different
+ * list forces a run instead.
+ */
+const fileListMark = (id: string) => path.join(buildDir(id), '.latism-files');
+
 async function runCompile(id: string, quick: boolean): Promise<CompileResult> {
   const started = Date.now();
   flushProject(id);
@@ -138,9 +145,12 @@ async function runCompile(id: string, quick: boolean): Promise<CompileResult> {
   // TeX writes .aux files for \include'd files next to them inside the output dir,
   // so the folder structure must exist there.
   await fs.mkdir(hostOut, { recursive: true });
-  for (const f of await listFiles(id)) {
+  const files = await listFiles(id);
+  for (const f of files) {
     if (f.type === 'folder') await fs.mkdir(path.join(hostOut, f.path), { recursive: true });
   }
+  const fileList = files.filter((f) => f.type !== 'folder').map((f) => f.path).sort().join('\n');
+  const filesChanged = (await fs.readFile(fileListMark(id), 'utf8').catch(() => null)) !== fileList;
 
   const jobName = path.basename(meta.mainFile, '.tex');
   const pdfPath = path.join(hostOut, `${jobName}.pdf`);
@@ -149,7 +159,7 @@ async function runCompile(id: string, quick: boolean): Promise<CompileResult> {
   const unsettled = existsSync(unsettledMark(id));
   // -e is our own setting, not the project's: the project's .latexmkrc files stay ignored (-norc).
   if (quick) args.unshift('-e', '$max_repeat=1');
-  if (unsettled) args.unshift('-g');
+  if (unsettled || filesChanged) args.unshift('-g');
 
   const { code, output, timedOut } = await runner.run(
     id,
@@ -188,6 +198,7 @@ async function runCompile(id: string, quick: boolean): Promise<CompileResult> {
   const settled = timedOut || !/needed too many passes|Maximum runs of \S+ reached/.test(output);
   if (settled) await fs.rm(unsettledMark(id), { force: true });
   else await fs.writeFile(unsettledMark(id), '');
+  await fs.writeFile(fileListMark(id), fileList);
 
   const hasErrors = entries.some((e) => e.level === 'error');
   const pdf = existsSync(pdfPath);
