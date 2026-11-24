@@ -1,5 +1,5 @@
 /**
- * The Latism tools for MCP: list, read, write, create, rename, delete and compile files of the projects
+ * The Latism tools for MCP: create projects and vaults; list, read, write, create, rename, delete and compile files of the projects
  * and vaults a user can open. Shared by the stdio server (index.ts, runs on the user's computer) and
  * the remote server built into Latism (server/src/mcp.ts); each supplies how to call the API as that user.
  */
@@ -138,6 +138,29 @@ export function registerTools(server: McpServer, api: LatismApi): void {
         const list = await getJson<Project[]>('/projects');
         if (!list.length) return 'No projects yet.';
         return list.map((p) => `${p.name} | id ${p.id} | ${kind(p)} | ${p.role}`).join('\n');
+      }),
+  );
+
+  register(
+    'create_project',
+    {
+      description:
+        'Create a Markdown vault or a LaTeX project, owned by you. A vault starts with a Welcome.md note; a LaTeX ' +
+        'project starts from a template: "blank" (one main.tex), "report" (thesis with chapters and bibliography) ' +
+        'or "slide" (Beamer presentation). Returns its id for the other tools.',
+      inputSchema: {
+        name: z.string().min(1).max(120).describe('Name of the new vault or project'),
+        kind: z.enum(['vault', 'latex']).describe('"vault" for Markdown notes, "latex" for a LaTeX project'),
+        template: z.enum(['blank', 'report', 'slide']).optional().describe('LaTeX template (default "blank"); ignored for a vault'),
+      },
+    },
+    ({ name, kind: k, template }) =>
+      run(async () => {
+        const p = await sendJson<Project>('POST', '/projects', {
+          name: name.trim(),
+          template: k === 'vault' ? 'vault' : (template ?? 'blank'),
+        });
+        return `Created the ${kind(p) === 'vault' ? 'vault' : 'LaTeX project'} "${p.name}" (id ${p.id}). Open it: ${editorUrl(api.site, p)}`;
       }),
   );
 

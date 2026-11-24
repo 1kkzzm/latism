@@ -10,6 +10,7 @@ Tools:
 | Tool | What it does |
 | --- | --- |
 | `list_projects` | Your projects and vaults: name, id, kind (`latex` / `vault`), your role |
+| `create_project(name, kind, template?)` | Creates a vault (`kind: vault`) or a LaTeX project from a template (`blank`, `report`, `slide`) |
 | `list_files(project)` | Files and folders of a project |
 | `read_file(project, path)` | Content of a text file, including unsaved live edits |
 | `write_file(project, path, content)` | Replaces a text file's content (live edit), or creates the file |
