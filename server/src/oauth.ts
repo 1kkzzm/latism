@@ -1,0 +1,334 @@
+/**
+ * OAuth 2.1 for the remote MCP server, so Claude (a "custom connector") and other MCP clients can
+ * connect to Latism with a URL and a sign-in, as the MCP authorization spec describes.
+ *
+ * - Clients register themselves (dynamic client registration) and use PKCE (S256); there are no
+ *   client secrets.
+ * - The authorize page lives under /api, so Cloudflare Access signs the person in with Google first;
+ *   they then allow the client on a consent page. Everything else (/oauth/token, /oauth/register,
+ *   the metadata and /mcp itself) is outside Access, because the client calls it from its own server.
+ * - Access tokens last an hour, refresh tokens 60 days and change on every use. Only hashes of tokens
+ *   are stored (data/oauth.json); codes live in memory for a minute and work once.
+ */
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { Request } from 'express';
+import { ADMIN_EMAILS, DATA_DIR } from './config.js';
+import type { Identity } from './auth.js';
+
+const ACCESS_TTL_S = 60 * 60;
+const REFRESH_TTL_S = 60 * 24 * 60 * 60;
+const CODE_TTL_MS = 60_000;
+const MAX_CLIENTS = 1000;
+/** Clients that never got a token are forgotten after a day, others 60 days after their last use. */
+const UNUSED_CLIENT_MS = 24 * 60 * 60 * 1000;
+const IDLE_CLIENT_MS = 60 * 24 * 60 * 60 * 1000;
+
+interface Client {
+  name: string;
+  redirectUris: string[];
+  createdAt: number;
+  usedAt: number | null;
+}
+interface Grant {
+  kind: 'access' | 'refresh';
+  email: string | null;
+  client: string;
+  /** Unix ms. */
+  expires: number;
+}
+interface Store {
+  clients: Record<string, Client>;
+  tokens: Record<string, Grant>;
+}
+interface Code {
+  client: string;
+  redirectUri: string;
+  challenge: string;
+  email: string | null;
+  expires: number;
+}
+
+export class OAuthError extends Error {
+  constructor(readonly code: string, message: string, readonly status = 400) {
+    super(message);
+  }
+}
+
+// ------------------------------------------------------------ storage
+
+const FILE = path.join(DATA_DIR, 'oauth.json');
+const store: Store = load();
+const codes = new Map<string, Code>();
+let saving: Promise<void> = Promise.resolve();
+
+function load(): Store {
+  try {
+    if (existsSync(FILE)) {
+      const s = JSON.parse(readFileSync(FILE, 'utf8')) as Store;
+      return { clients: s.clients ?? {}, tokens: s.tokens ?? {} };
+    }
+  } catch (err) {
+    console.error('[oauth] Could not read oauth.json, starting empty:', err);
+  }
+  return { clients: {}, tokens: {} };
+}
+
+/** Drops what has expired, then writes the store atomically (one write at a time). */
+function save(): Promise<void> {
+  const now = Date.now();
+  for (const [hash, g] of Object.entries(store.tokens)) if (g.expires < now) delete store.tokens[hash];
+  for (const [id, c] of Object.entries(store.clients)) {
+    const idle = c.usedAt === null ? now - c.createdAt > UNUSED_CLIENT_MS : now - c.usedAt > IDLE_CLIENT_MS;
+    if (idle && !Object.values(store.tokens).some((g) => g.client === id)) delete store.clients[id];
+  }
+  const data = JSON.stringify(store);
+  saving = saving.then(async () => {
+    try {
+      await fs.mkdir(DATA_DIR, { recursive: true });
+      const tmp = `${FILE}.${process.pid}.tmp`;
+      await fs.writeFile(tmp, data, { mode: 0o600 });
+      await fs.rename(tmp, FILE);
+    } catch (err) {
+      console.error('[oauth] Could not save oauth.json:', err);
+    }
+  });
+  return saving;
+}
+
+const random = (bytes = 32) => randomBytes(bytes).toString('base64url');
+const sha256 = (s: string) => createHash('sha256').update(s).digest('base64url');
+
+// ------------------------------------------------------------ addresses
+
+/** The site's address as the request reached it (behind the tunnel: https://<host>). */
+export function siteOrigin(req: Request): string {
+  const host = /^[a-z0-9.-]+(:\d+)?$/i.test(req.get('host') ?? '') ? req.get('host')! : 'localhost';
+  const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
+  return `${local ? 'http' : 'https'}://${host}`;
+}
+
+export const mcpResource = (req: Request) => `${siteOrigin(req)}/mcp`;
+
+export function protectedResourceMetadata(req: Request) {
+  const origin = siteOrigin(req);
+  return {
+    resource: `${origin}/mcp`,
+    authorization_servers: [origin],
+    bearer_methods_supported: ['header'],
+    resource_name: 'Latism',
+  };
+}
+
+export function authorizationServerMetadata(req: Request) {
+  const origin = siteOrigin(req);
+  return {
+    issuer: origin,
+    authorization_endpoint: `${origin}/api/oauth/authorize`,
+    token_endpoint: `${origin}/oauth/token`,
+    registration_endpoint: `${origin}/oauth/register`,
+    response_types_supported: ['code'],
+    grant_types_supported: ['authorization_code', 'refresh_token'],
+    code_challenge_methods_supported: ['S256'],
+    token_endpoint_auth_methods_supported: ['none'],
+  };
+}
+
+// ------------------------------------------------------------ registration
+
+/** https anywhere, or http only back to this computer (desktop and command-line clients). */
+function validRedirect(uri: unknown): uri is string {
+  if (typeof uri !== 'string' || uri.length > 2000) return false;
+  try {
+    const u = new URL(uri);
+    if (u.hash) return false;
+    if (u.protocol === 'https:') return true;
+    return u.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export async function registerClient(body: unknown) {
+  const b = (body ?? {}) as Record<string, unknown>;
+  const uris = b.redirect_uris;
+  if (!Array.isArray(uris) || uris.length === 0 || uris.length > 10 || !uris.every(validRedirect)) {
+    throw new OAuthError('invalid_redirect_uri', 'redirect_uris must list https addresses (or http on localhost)');
+  }
+  if (b.token_endpoint_auth_method !== undefined && b.token_endpoint_auth_method !== 'none') {
+    throw new OAuthError('invalid_client_metadata', 'Only public clients (token_endpoint_auth_method "none") are supported');
+  }
+  if (Object.keys(store.clients).length >= MAX_CLIENTS) await save();
+  if (Object.keys(store.clients).length >= MAX_CLIENTS) {
+    throw new OAuthError('temporarily_unavailable', 'Too many registered clients, try again later', 503);
+  }
+  const name = typeof b.client_name === 'string' && b.client_name.trim() ? b.client_name.trim().slice(0, 80) : 'An MCP client';
+  const id = random(16);
+  const now = Date.now();
+  store.clients[id] = { name, redirectUris: uris as string[], createdAt: now, usedAt: null };
+  await save();
+  return {
+    client_id: id,
+    client_id_issued_at: Math.floor(now / 1000),
+    client_name: name,
+    redirect_uris: uris,
+    token_endpoint_auth_method: 'none',
+    grant_types: ['authorization_code', 'refresh_token'],
+    response_types: ['code'],
+  };
+}
+
+// ------------------------------------------------------------ authorization
+
+export interface AuthorizeRequest {
+  clientId: string;
+  clientName: string;
+  redirectUri: string;
+  state: string | null;
+  challenge: string;
+}
+
+const str = (v: unknown) => (typeof v === 'string' ? v : '');
+
+/**
+ * Checks an authorization request. Errors about the client or its redirect address are shown on the
+ * page (never redirected to an address we cannot trust); the rest go back to the client.
+ */
+export function checkAuthorize(q: Record<string, unknown>, req: Request): AuthorizeRequest {
+  const clientId = str(q.client_id);
+  const client = store.clients[clientId];
+  if (!client) throw new OAuthError('invalid_client', 'This app is not registered with Latism. Add the connector again.');
+  const redirectUri = str(q.redirect_uri) || (client.redirectUris.length === 1 ? client.redirectUris[0] : '');
+  if (!client.redirectUris.includes(redirectUri)) {
+    throw new OAuthError('invalid_request', 'The return address does not match the one this app registered.');
+  }
+  const back = (code: string, message: string) => Object.assign(new OAuthError(code, message), { redirectUri, state: str(q.state) || null });
+  if (str(q.response_type) !== 'code') throw back('unsupported_response_type', 'Only response_type=code is supported');
+  const challenge = str(q.code_challenge);
+  if (str(q.code_challenge_method) !== 'S256' || !/^[\w-]{43,128}$/.test(challenge)) {
+    throw back('invalid_request', 'PKCE with code_challenge_method=S256 is required');
+  }
+  const resource = str(q.resource);
+  if (resource && resource.replace(/\/+$/, '') !== mcpResource(req) && resource.replace(/\/+$/, '') !== siteOrigin(req)) {
+    throw back('invalid_target', 'Unknown resource');
+  }
+  return { clientId, clientName: client.name, redirectUri, state: str(q.state) || null, challenge };
+}
+
+/** After the person allowed it: a one-time code for the client to exchange. */
+export function issueCode(a: AuthorizeRequest, user: Identity): string {
+  const now = Date.now();
+  for (const [c, v] of codes) if (v.expires < now) codes.delete(c);
+  const code = random();
+  codes.set(code, { client: a.clientId, redirectUri: a.redirectUri, challenge: a.challenge, email: user.email, expires: now + CODE_TTL_MS });
+  return code;
+}
+
+export function redirectWith(uri: string, params: Record<string, string | null>): string {
+  const u = new URL(uri);
+  for (const [k, v] of Object.entries(params)) if (v !== null) u.searchParams.set(k, v);
+  return u.toString();
+}
+
+// ------------------------------------------------------------ tokens
+
+async function issueTokens(client: string, email: string | null) {
+  const now = Date.now();
+  const access = random();
+  const refresh = random();
+  store.tokens[sha256(access)] = { kind: 'access', email, client, expires: now + ACCESS_TTL_S * 1000 };
+  store.tokens[sha256(refresh)] = { kind: 'refresh', email, client, expires: now + REFRESH_TTL_S * 1000 };
+  const c = store.clients[client];
+  if (c) c.usedAt = now;
+  await save();
+  return { access_token: access, token_type: 'Bearer', expires_in: ACCESS_TTL_S, refresh_token: refresh };
+}
+
+export async function exchangeToken(body: Record<string, unknown>) {
+  const grant = str(body.grant_type);
+  const clientId = str(body.client_id);
+  if (grant === 'authorization_code') {
+    const code = codes.get(str(body.code));
+    codes.delete(str(body.code)); // one use, even when the rest is wrong
+    if (!code || code.expires < Date.now()) throw new OAuthError('invalid_grant', 'The code is invalid or has expired');
+    if (clientId && clientId !== code.client) throw new OAuthError('invalid_grant', 'The code was issued to another client');
+    if (str(body.redirect_uri) && str(body.redirect_uri) !== code.redirectUri) {
+      throw new OAuthError('invalid_grant', 'redirect_uri does not match');
+    }
+    if (sha256(str(body.code_verifier)) !== code.challenge) throw new OAuthError('invalid_grant', 'PKCE verification failed');
+    if (!store.clients[code.client]) throw new OAuthError('invalid_client', 'Unknown client', 401);
+    return issueTokens(code.client, code.email);
+  }
+  if (grant === 'refresh_token') {
+    const hash = sha256(str(body.refresh_token));
+    const g = store.tokens[hash];
+    if (!g || g.kind !== 'refresh' || g.expires < Date.now()) throw new OAuthError('invalid_grant', 'The refresh token is invalid or has expired');
+    if (clientId && clientId !== g.client) throw new OAuthError('invalid_grant', 'The refresh token was issued to another client');
+    delete store.tokens[hash]; // refresh tokens change on every use
+    return issueTokens(g.client, g.email);
+  }
+  throw new OAuthError('unsupported_grant_type', 'grant_type must be authorization_code or refresh_token');
+}
+
+/** The person behind a bearer token for /mcp, or null. Admin rights come from the current settings. */
+export function identityForToken(token: string): Identity | null {
+  const g = store.tokens[sha256(token)];
+  if (!g || g.kind !== 'access' || g.expires < Date.now()) return null;
+  return { email: g.email, admin: g.email === null ? true : ADMIN_EMAILS.has(g.email) };
+}
+
+// ------------------------------------------------------------ consent page
+
+const esc = (s: string) =>
+  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+/** The page that asks the signed-in person to allow (or not) the client. */
+export function consentPage(a: AuthorizeRequest, user: Identity): string {
+  const who = user.email ? esc(user.email) : 'this server';
+  const host = esc(new URL(a.redirectUri).host);
+  const hidden = (name: string, value: string | null) =>
+    value === null ? '' : `<input type="hidden" name="${name}" value="${esc(value)}">`;
+  return page(
+    'Allow access',
+    `<h1>Allow ${esc(a.clientName)} to use Latism?</h1>
+    <p>It will be able to list, read, edit, rename and delete files, and compile, in the projects and vaults
+    ${who} can open, with the same permissions.</p>
+    <p class="note">Signed in as ${who}. After this you return to ${host}.</p>
+    <form method="post" action="/api/oauth/authorize">
+      ${hidden('client_id', a.clientId)}${hidden('redirect_uri', a.redirectUri)}${hidden('state', a.state)}
+      ${hidden('code_challenge', a.challenge)}${hidden('code_challenge_method', 'S256')}${hidden('response_type', 'code')}
+      <button class="primary" name="decision" value="allow" autofocus>Allow</button>
+      <button name="decision" value="deny">Cancel</button>
+    </form>`,
+  );
+}
+
+export function errorPage(message: string): string {
+  return page('Cannot connect', `<h1>Cannot connect</h1><p>${esc(message)}</p>`);
+}
+
+function page(title: string, body: string): string {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(title)} – Latism</title>
+<style>
+  @font-face { font-family: LM; src: url(/fonts/latin-modern-roman-400.otf); }
+  @font-face { font-family: LMCaps; src: url(/fonts/latin-modern-roman-caps-400.otf); }
+  html { color-scheme: light; }
+  body { margin: 0; min-height: 100vh; display: flex; justify-content: center; align-items: flex-start; padding: 48px 16px; box-sizing: border-box; background: #e6e7e2; color: #16181d; font: 16px/1.55 system-ui, sans-serif; }
+  main { width: min(100%, 540px); background: #fff; box-shadow: 0 0 0 1px #d2d3ce; padding: 40px 48px 36px; box-sizing: border-box; }
+  header { padding-bottom: 6px; border-bottom: 1px solid #16181d; font: 16px LMCaps, serif; letter-spacing: .04em; text-transform: lowercase; }
+  h1 { margin: 40px 0 14px; font: 400 28px/1.2 LM, serif; text-wrap: balance; }
+  p { margin: 0 0 12px; text-wrap: pretty; }
+  .note { color: #565a62; font-size: 14px; }
+  form { display: flex; gap: 10px; margin-top: 28px; }
+  button { height: 40px; padding: 0 20px; border: 1px solid #c9cac4; border-radius: 4px; background: #fff; color: #16181d; font: inherit; cursor: pointer; }
+  button.primary { background: #2f4fb3; border-color: #2f4fb3; color: #fff; }
+  button.primary:hover { background: #26419a; }
+  button:focus-visible { outline: 2px solid #2f4fb3; outline-offset: 2px; }
+  @media (max-width: 520px) { body { padding: 12px 8px; } main { padding: 28px 22px; } form { flex-direction: column; } }
+</style></head>
+<body><main><header>Latism</header>${body}</main></body></html>`;
+}

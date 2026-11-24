@@ -23,8 +23,9 @@ A self-hosted web app for writing and compiling LaTeX (similar to Overleaf), wit
 - **AI assistant** (optional): rewrites the selected lines or the whole file following an instruction (tidy the
   formatting, convert notes to LaTeX, fix the compile errors, translate...) and shows a diff to apply or discard.
   It runs [omp](https://github.com/can1357/oh-my-pi) with any model it supports, e.g. Gemini with a free key.
-- **Agents on your computer**: an [MCP server](mcp/README.md) lets Claude Code, Claude Desktop or another MCP
-  client read, edit and compile your projects and vaults on the server directly, with your own permissions.
+- **AI agents**: an [MCP server](mcp/README.md) at `/mcp` (sign-in by OAuth, so Claude adds it as a custom connector
+  by URL) lets Claude or another MCP client read, edit and compile your projects and vaults directly, with your
+  own permissions. It can also run on your computer.
 
 Shortcuts: `Ctrl+S` / `Ctrl+Enter` compile · `Ctrl+B` bold · `Ctrl+I` italic · `Ctrl+U` underline ·
 `Ctrl+/` toggle comment · `Ctrl+F` search · `Ctrl+Space` completion · `Ctrl+K` assistant.

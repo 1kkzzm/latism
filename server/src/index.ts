@@ -20,6 +20,11 @@ import {
 } from './collab.js';
 import { broadcast, closeChannel, createEventServer, disconnectUser as disconnectEvents } from './events.js';
 import { relinkAfterMove } from './relink.js';
+import { handleMcp } from './mcp.js';
+import {
+  OAuthError, authorizationServerMetadata, checkAuthorize, consentPage, errorPage, exchangeToken, issueCode,
+  protectedResourceMetadata, redirectWith, registerClient, siteOrigin, type AuthorizeRequest,
+} from './oauth.js';
 import {
   checkTexInstallation, clearBuild, compileProject, outputPdfPath, synctexForward,
   synctexReverse,
@@ -109,6 +114,52 @@ api.get('/me', async (_req, res) => {
 
 // The home page's "Sign in" link. Cloudflare Access guards /api, so it signs the person in first and
 // then lets them through to here, and they go back to the page they were on.
+// ------------------------------------------------------------ OAuth for the remote MCP server (see oauth.ts)
+
+/** The consent page may only post to us, and only be followed by a redirect to the client. */
+function sendOAuthPage(res: Response, html: string, redirectUri?: string) {
+  const back = redirectUri ? ` ${new URL(redirectUri).origin}` : '';
+  res.set({
+    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; form-action 'self'${back}; frame-ancestors 'none'; base-uri 'none'`,
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+  });
+  res.type('html').send(html);
+}
+
+/** Problems with the client itself are shown here; the rest are sent back to the client. */
+function oauthFailure(res: Response, err: unknown) {
+  if (!(err instanceof OAuthError)) throw err;
+  const back = err as OAuthError & { redirectUri?: string; state?: string | null };
+  if (back.redirectUri) return res.redirect(redirectWith(back.redirectUri, { error: err.code, error_description: err.message, state: back.state ?? null }));
+  res.status(400);
+  sendOAuthPage(res, errorPage(err.message));
+}
+
+// Behind Access: the person is signed in by the time this runs.
+api.get('/oauth/authorize', (req, res) => {
+  let a: AuthorizeRequest;
+  try {
+    a = checkAuthorize(req.query, req);
+  } catch (err) {
+    return oauthFailure(res, err);
+  }
+  sendOAuthPage(res, consentPage(a, userOf(res)), a.redirectUri);
+});
+
+api.post('/oauth/authorize', express.urlencoded({ extended: false, limit: '16kb' }), (req, res) => {
+  let a: AuthorizeRequest;
+  try {
+    a = checkAuthorize(req.body ?? {}, req);
+  } catch (err) {
+    return oauthFailure(res, err);
+  }
+  if (req.body?.decision !== 'allow') {
+    return res.redirect(redirectWith(a.redirectUri, { error: 'access_denied', error_description: 'The request was declined', state: a.state }));
+  }
+  res.redirect(redirectWith(a.redirectUri, { code: issueCode(a, userOf(res)), state: a.state }));
+});
+
 // Cloudflare Access treats /api as the application's address and may land people there after sign-in.
 api.get('/', (_req, res) => res.redirect('/'));
 
@@ -464,6 +515,22 @@ api.get('/projects/:id/synctex/reverse', async (req, res) => {
   res.json(result);
 });
 
+// Outside Access: MCP clients call these from their own servers. /mcp checks its own bearer tokens.
+app.get(['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp'], (req, res) =>
+  res.json(protectedResourceMetadata(req)),
+);
+app.get(
+  ['/.well-known/oauth-authorization-server', '/.well-known/oauth-authorization-server/mcp', '/.well-known/openid-configuration'],
+  (req, res) => res.json(authorizationServerMetadata(req)),
+);
+app.post('/oauth/register', async (req, res) => {
+  res.set('Cache-Control', 'no-store').status(201).json(await registerClient(req.body));
+});
+app.post('/oauth/token', express.urlencoded({ extended: false, limit: '16kb' }), async (req, res) => {
+  res.set({ 'Cache-Control': 'no-store', Pragma: 'no-cache' }).json(await exchangeToken(req.body ?? {}));
+});
+app.all('/mcp', handleMcp);
+
 app.use('/api', api);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API not found' }));
 
@@ -493,6 +560,7 @@ if (existsSync(CLIENT_DIST)) {
 
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+  if (err instanceof OAuthError) return res.status(err.status).json({ error: err.code, error_description: err.message });
   if (err instanceof multer.MulterError) return res.status(400).json({ error: `Upload error: ${err.message}` });
   console.error(err);
   res.status(500).json({ error: 'Server error' });

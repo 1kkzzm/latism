@@ -20,6 +20,25 @@ Tools:
 
 `project` is a project id or its exact name.
 
+## Connect by URL (easiest)
+
+Latism runs the same tools as a remote MCP server at `https://latism.1kkzzm.com/mcp`, with its own sign-in
+(OAuth): nothing to install.
+
+- **Claude (web, desktop or mobile):** *Settings → Connectors → Add custom connector*, name `Latism`, URL
+  `https://latism.1kkzzm.com/mcp`, then **Connect**. Sign in with Google and press **Allow**.
+- **Claude Code:**
+
+  ```powershell
+  claude mcp add --transport http latism https://latism.1kkzzm.com/mcp
+  ```
+
+  Then type `/mcp` in Claude Code, pick `latism` and choose *Authenticate*.
+
+The sign-in lasts 60 days of use; reconnect from the same place if it ever stops working.
+
+The sections below run the server on your own computer instead (`node`, signed in with `cloudflared`).
+
 ## Install without this repository (Windows, PowerShell)
 
 The site serves the whole server as one file, so anyone with a Latism account can set it up. Needs

@@ -7,7 +7,7 @@
  * that reaches the server some other way (LAN, a misconfigured tunnel) cannot pretend to be
  * someone else.
  */
-import { createPublicKey, verify, type KeyObject } from 'node:crypto';
+import { createPublicKey, randomBytes, timingSafeEqual, verify, type KeyObject } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { ACCESS_AUD, ACCESS_CERTS_URL, ACCESS_TEAM_DOMAIN, ADMIN_EMAILS } from './config.js';
 import type { ProjectMeta } from './projects.js';
@@ -23,6 +23,25 @@ export interface Identity {
 
 /** Without Access everyone is treated as an administrator: the original single-team behaviour. */
 const OPEN: Identity = { email: null, admin: true };
+
+/**
+ * Requests this server makes to its own API on someone's behalf (the remote MCP server, after that
+ * person signed in through OAuth) carry this key. It is made at start-up and never leaves the process.
+ */
+const INTERNAL_KEY = Buffer.from(randomBytes(32).toString('base64url'));
+export const internalHeaders = (email: string | null): Record<string, string> => ({
+  'x-latism-internal': INTERNAL_KEY.toString(),
+  ...(email ? { 'x-latism-user': email } : {}),
+});
+
+function internalIdentity(req: IncomingMessage): Identity | null {
+  const key = req.headers['x-latism-internal'];
+  if (typeof key !== 'string') return null;
+  const given = Buffer.from(key);
+  if (given.length !== INTERNAL_KEY.length || !timingSafeEqual(given, INTERNAL_KEY)) return null;
+  const email = normalizeEmail(req.headers['x-latism-user']);
+  return email ? { email, admin: ADMIN_EMAILS.has(email) } : null;
+}
 
 export type Role = 'owner' | 'editor' | 'viewer' | 'admin';
 export type ShareRole = 'editor' | 'viewer';
@@ -145,6 +164,8 @@ function tokenFrom(req: IncomingMessage): string | null {
 /** Works for both Express requests and raw WebSocket upgrade requests. Null means "not signed in". */
 export async function authenticate(req: IncomingMessage): Promise<Identity | null> {
   if (AUTH_MODE === 'none') return OPEN;
+  const internal = internalIdentity(req);
+  if (internal) return internal;
   const token = tokenFrom(req);
   const email = token ? await verifyAccessToken(token) : null;
   return email ? { email, admin: ADMIN_EMAILS.has(email) } : null;
