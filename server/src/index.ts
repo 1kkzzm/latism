@@ -12,7 +12,8 @@ import {
   AI_MAX_CHARS, assistantBusy, assistantVersion, preambleOf, runAssistant, type AssistEvent, type AssistRequest,
 } from './ai.js';
 import {
-  AUTH_MODE, authenticate, canEdit, canManage, normalizeEmail, roleFor, type Identity, type Role, type ShareRole,
+  AUTH_MODE, authenticate, canEdit, canManage, finishGoogleLogin, finishLogout, normalizeEmail, roleFor,
+  startGoogleLogin, type Identity, type Role, type ShareRole,
 } from './auth.js';
 import {
   CLOSE_RECONNECT, closeForDelete, closeForMove, createCollabServer, disconnectUser as disconnectEditor, flushAll,
@@ -71,15 +72,52 @@ function sameOrigin(req: import('node:http').IncomingMessage): boolean {
   }
 }
 
+/**
+ * A page of the app to send someone back to after a sign-in: "/", "/vaults", "/project/<id>" or
+ * "/vault/<id>" (an older "#/…" form is accepted too). Anything else, such as another site, is "/".
+ */
+export function appPath(next: unknown): string {
+  const p = typeof next === 'string' ? next.replace(/^#/, '') : '';
+  return /^\/(?:(?:project|vault)\/[a-z0-9]{12}|vaults)?$/.test(p) ? p : '/';
+}
+
+/** Safe same-site destination after Google OAuth: an app page, or an in-progress MCP OAuth authorize URL. */
+function returnPath(next: unknown): string {
+  if (typeof next === 'string' && /^\/api\/oauth\/authorize(?:\?[A-Za-z0-9_.!~*'()%;/?:@&=+$,#-]+)?$/.test(next) && !next.startsWith('//')) {
+    return next;
+  }
+  return appPath(next);
+}
+
 api.use((req, _res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin(req)) throw new HttpError(403, 'Cross-site request refused');
   next();
 });
 
+// Public first-party Google OAuth endpoints (must run before the 401 session check below).
+if (AUTH_MODE === 'google') {
+  api.get(['/login', '/auth/google'], async (req, res) => {
+    const dest = returnPath(req.query.next);
+    if (await authenticate(req)) return res.redirect(dest);
+    startGoogleLogin(req, res, siteOrigin, dest);
+  });
+  api.get('/auth/google/callback', (req, res) => finishGoogleLogin(req, res, siteOrigin));
+  api.post('/auth/logout', (req, res) => finishLogout(req, res));
+  api.get('/auth/logout', (req, res) => finishLogout(req, res));
+} else {
+  api.get('/auth/logout', (_req, res) => res.redirect(AUTH_MODE === 'access' ? '/cdn-cgi/access/logout' : '/'));
+}
+
 // Every API call needs a signed-in user (always true when sign-in is off).
 api.use(async (req, res, next) => {
   const user = await authenticate(req);
-  if (!user) throw new HttpError(401, 'Your sign-in has expired. Reload the page to sign in again.');
+  if (!user) {
+    // An AI connector opening /api/oauth/authorize in the browser should sign in with Google first, then continue.
+    if (AUTH_MODE === 'google' && req.method === 'GET' && req.path === '/oauth/authorize') {
+      return res.redirect(`/api/login?next=${encodeURIComponent(req.originalUrl)}`);
+    }
+    throw new HttpError(401, 'Your sign-in has expired. Reload the page to sign in again.');
+  }
   res.locals.user = user;
   next();
 });
@@ -170,19 +208,10 @@ api.delete('/oauth/apps/:client', async (req, res) => {
   res.status(204).end();
 });
 
-/**
- * A page of the app to send someone back to after a sign-in: "/", "/vaults", "/project/<id>" or
- * "/vault/<id>" (an older "#/…" form is accepted too). Anything else, such as another site, is "/".
- */
-export function appPath(next: unknown): string {
-  const p = typeof next === 'string' ? next.replace(/^#/, '') : '';
-  return /^\/(?:(?:project|vault)\/[a-z0-9]{12}|vaults)?$/.test(p) ? p : '/';
-}
-
 // Cloudflare Access treats /api as the application's address and may land people there after sign-in.
 api.get('/', (_req, res) => res.redirect('/'));
 
-api.get('/login', (req, res) => res.redirect(appPath(req.query.next)));
+api.get('/login', (req, res) => res.redirect(returnPath(req.query.next)));
 
 api.get('/info', async (_req, res) => {
   // LAN addresses are only useful (and only shown) when the app is not behind sign-in.
@@ -676,11 +705,13 @@ server.listen(PORT, HOST, async () => {
         : `Compilation: unavailable until the sandbox is ready (${problem})`,
   );
   console.log(
-    AUTH_MODE === 'access'
-      ? `Sign-in: Cloudflare Access (${ACCESS_TEAM_DOMAIN}), admins: ${[...ADMIN_EMAILS].join(', ') || '(none set)'}`
-      : 'Sign-in: off. Anyone who can reach this server can open every project.',
+    AUTH_MODE === 'google'
+      ? `Sign-in: Google OAuth, admins: ${[...ADMIN_EMAILS].join(', ') || '(none set)'}`
+      : AUTH_MODE === 'access'
+        ? `Sign-in: Cloudflare Access (${ACCESS_TEAM_DOMAIN}), admins: ${[...ADMIN_EMAILS].join(', ') || '(none set)'}`
+        : 'Sign-in: off. Anyone who can reach this server can open every project.',
   );
-  if (AUTH_MODE === 'access' && runner?.kind === 'local') {
+  if (AUTH_MODE !== 'none' && runner?.kind === 'local') {
     console.warn(
       'WARNING: compilation is not sandboxed. A signed-in user can make TeX read files outside their project,' +
         ' including other projects. Start Docker and run `npm run sandbox:pull` to isolate compiles.',

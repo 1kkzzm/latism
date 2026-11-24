@@ -24,9 +24,28 @@ export const COMPILE_TIMEOUT_MS = Number(process.env.COMPILE_TIMEOUT_MS ?? 180_0
 export const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 /**
- * Cloudflare Access sign-in. When both are set, every request must carry a valid Access token
- * and users only see their own projects and the ones shared with them. When unset, the app is
- * open to anyone who can reach it (LAN use).
+ * Direct Google OAuth 2.0 sign-in. When GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set,
+ * Latism signs people in with Google directly and issues its own HttpOnly session cookie
+ * (taking precedence over Cloudflare Access).
+ */
+export const GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID ?? '').trim();
+export const GOOGLE_CLIENT_SECRET = (process.env.GOOGLE_CLIENT_SECRET ?? '').trim();
+/** Overridden only in tests. */
+export const GOOGLE_AUTH_URL = process.env.GOOGLE_AUTH_URL || 'https://accounts.google.com/o/oauth2/v2/auth';
+export const GOOGLE_TOKEN_URL = process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token';
+export const GOOGLE_USERINFO_URL = process.env.GOOGLE_USERINFO_URL || 'https://openidconnect.googleapis.com/v1/userinfo';
+/** Optional sign-in allowlist (comma-separated emails or domains). Empty allows any verified Google account. */
+export const ALLOWED_EMAILS = new Set(
+  (process.env.ALLOWED_EMAILS ?? '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean),
+);
+export const ALLOWED_DOMAINS = new Set(
+  (process.env.ALLOWED_DOMAINS ?? '').split(',').map((d) => d.trim().toLowerCase().replace(/^@/, '')).filter(Boolean),
+);
+
+/**
+ * Cloudflare Access sign-in (optional alternative). When set without Google OAuth credentials,
+ * every request must carry a valid Access token. When both Google OAuth and Access are unset,
+ * the app is open to anyone who can reach it (LAN use).
  */
 export const ACCESS_TEAM_DOMAIN = (process.env.ACCESS_TEAM_DOMAIN ?? '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
 export const ACCESS_AUD = process.env.ACCESS_AUD ?? '';

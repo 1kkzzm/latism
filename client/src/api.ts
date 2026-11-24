@@ -26,10 +26,12 @@ export type ShareRole = 'editor' | 'viewer';
 export const canManage = (role: Role | undefined) => role === undefined || role === 'owner' || role === 'admin';
 export const canEdit = (role: Role | undefined) => role !== 'viewer';
 
+export type AuthMode = 'google' | 'access' | 'none';
+
 export interface Session {
   email: string | null;
   admin: boolean;
-  auth: 'access' | 'none';
+  auth: AuthMode;
   /** The AI assistant is set up on the server and this person may use it. */
   ai?: boolean;
   /** May start projects: an admin, or someone a project has been shared with. */

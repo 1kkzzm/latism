@@ -901,7 +901,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
 
       {githubOpen && <GitHubDialog project={project} onClose={() => setGithubOpen(false)} onChanged={() => void loadProject()} />}
       {shareOpen &&
-        (session.auth === 'access' ? (
+        (session.auth !== 'none' ? (
           <ShareByEmailDialog
             projectId={projectId}
             role={project.role}

@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { Session } from './api';
+import type { AuthMode, Session } from './api';
 
 /** Who is signed in (loaded once by <App> before any page renders). */
 export const SessionContext = createContext<Session>({ email: null, admin: true, auth: 'none' });
@@ -16,8 +16,17 @@ export function nameFromEmail(email: string): string {
     .slice(0, 40);
 }
 
-/** Cloudflare Access ends the session at this path and shows its sign-in page again. */
-export const SIGN_OUT_URL = '/cdn-cgi/access/logout';
+export const signOutUrl = (auth: AuthMode) =>
+  auth === 'google' ? '/api/auth/logout' : '/cdn-cgi/access/logout';
 
-/** Signs in through Cloudflare Access (it guards /api), then comes back to the page we are on. */
+export async function signOut(auth: AuthMode): Promise<void> {
+  if (auth === 'google') {
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    location.replace('/');
+    return;
+  }
+  location.assign('/cdn-cgi/access/logout');
+}
+
+/** Signs in with Google (or Cloudflare Access when configured), then returns to the current page. */
 export const signInUrl = () => `/api/login${location.pathname.length > 1 ? `?next=${encodeURIComponent(location.pathname)}` : ''}`;

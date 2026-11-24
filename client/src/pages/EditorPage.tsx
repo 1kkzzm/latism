@@ -919,7 +919,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
       {searchOpen && <SearchDialog projectId={projectId} kind="latex" onOpen={openFile} onClose={() => setSearchOpen(false)} />}
       {githubOpen && <GitHubDialog project={project} onClose={() => setGithubOpen(false)} onChanged={() => void loadProject()} />}
       {shareOpen &&
-        (session.auth === 'access' ? (
+        (session.auth !== 'none' ? (
           <ShareByEmailDialog
             projectId={projectId}
             role={project.role}

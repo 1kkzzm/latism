@@ -1,19 +1,29 @@
 /**
- * Identity from Cloudflare Access.
- *
- * Access sits in front of the tunnel and signs every request it lets through with a JWT
- * (header `Cf-Access-Jwt-Assertion`, cookie `CF_Authorization`). We verify that signature
- * against the team's public keys instead of trusting the plain email header, so a request
- * that reaches the server some other way (LAN, a misconfigured tunnel) cannot pretend to be
- * someone else.
+ * Identity & sign-in:
+ * - `'google'`: Direct first-party Google OAuth 2.0 (Authorization Code + PKCE S256 + browser-bound
+ *   state) with hashed server-side sessions (`data/sessions.json`) and `__Host-` HttpOnly cookies.
+ * - `'access'`: Cloudflare Access JWT verification against the team's public keys.
+ * - `'none'`: Open access for local / LAN single-team use.
  */
-import { createPublicKey, randomBytes, timingSafeEqual, verify, type KeyObject } from 'node:crypto';
+import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify, type KeyObject } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import fs from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
-import { ACCESS_AUD, ACCESS_CERTS_URL, ACCESS_TEAM_DOMAIN, ADMIN_EMAILS } from './config.js';
-import type { ProjectMeta } from './projects.js';
+import path from 'node:path';
+import type { Request, Response } from 'express';
+import {
+  ACCESS_AUD, ACCESS_CERTS_URL, ACCESS_TEAM_DOMAIN, ADMIN_EMAILS, ALLOWED_DOMAINS, ALLOWED_EMAILS, DATA_DIR,
+  GOOGLE_AUTH_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_TOKEN_URL, GOOGLE_USERINFO_URL,
+} from './config.js';
+import { HttpError, type ProjectMeta } from './projects.js';
 
-export type AuthMode = 'access' | 'none';
-export const AUTH_MODE: AuthMode = ACCESS_TEAM_DOMAIN && ACCESS_AUD ? 'access' : 'none';
+export type AuthMode = 'google' | 'access' | 'none';
+export const AUTH_MODE: AuthMode =
+  GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET
+    ? 'google'
+    : ACCESS_TEAM_DOMAIN && ACCESS_AUD
+      ? 'access'
+      : 'none';
 
 export interface Identity {
   /** Signed-in email; null when sign-in is not configured. */
@@ -21,7 +31,7 @@ export interface Identity {
   admin: boolean;
 }
 
-/** Without Access everyone is treated as an administrator: the original single-team behaviour. */
+/** Without sign-in everyone is treated as an administrator: the original single-team behaviour. */
 const OPEN: Identity = { email: null, admin: true };
 
 /**
@@ -60,7 +70,361 @@ export const canEdit = (role: Role | null) => role !== null && role !== 'viewer'
 /** Owners and admins can delete a project and change who it is shared with. */
 export const canManage = (role: Role | null) => role === 'owner' || role === 'admin';
 
-// ------------------------------------------------------------ signing keys
+export function allowedEmail(email: string): boolean {
+  if (ADMIN_EMAILS.has(email)) return true;
+  if (ALLOWED_EMAILS.size === 0 && ALLOWED_DOMAINS.size === 0) return true;
+  if (ALLOWED_EMAILS.has(email)) return true;
+  const domain = email.split('@')[1] ?? '';
+  return ALLOWED_DOMAINS.has(domain);
+}
+
+// ------------------------------------------------------------ first-party sessions & Google OAuth
+
+const SESSION_TTL_S = 30 * 24 * 60 * 60;
+const SESSION_TTL_MS = SESSION_TTL_S * 1000;
+const SESSION_RENEW_MS = 6 * 60 * 60 * 1000;
+const MAX_USER_SESSIONS = 20;
+const LOGIN_STATE_TTL_MS = 10 * 60 * 1000;
+const MAX_PENDING_LOGINS = 500;
+
+interface StoredSession {
+  email: string;
+  createdAt: number;
+  lastSeenAt: number;
+  expiresAt: number;
+}
+
+interface PendingLogin {
+  nonceHash: string;
+  verifier: string;
+  next: string;
+  expires: number;
+}
+
+const sha256 = (s: string) => createHash('sha256').update(s).digest('base64url');
+
+function safeEqual(a: string, b: string): boolean {
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ba.length === bb.length && timingSafeEqual(ba, bb);
+}
+
+const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
+const sessions: Record<string, StoredSession> = (() => {
+  try {
+    if (existsSync(SESSIONS_FILE)) {
+      const parsed = JSON.parse(readFileSync(SESSIONS_FILE, 'utf8')) as { sessions?: Record<string, StoredSession> };
+      return parsed.sessions ?? {};
+    }
+  } catch (err) {
+    console.error('[auth] Could not read sessions.json, starting empty:', err);
+  }
+  return {};
+})();
+
+let savingSessions: Promise<void> = Promise.resolve();
+function saveSessions(): Promise<void> {
+  const now = Date.now();
+  for (const [hash, s] of Object.entries(sessions)) {
+    if (!s || s.expiresAt <= now) delete sessions[hash];
+  }
+  const data = JSON.stringify({ sessions });
+  savingSessions = savingSessions.then(async () => {
+    try {
+      await fs.mkdir(DATA_DIR, { recursive: true });
+      const tmp = `${SESSIONS_FILE}.${process.pid}.tmp`;
+      await fs.writeFile(tmp, data, { mode: 0o600 });
+      await fs.rename(tmp, SESSIONS_FILE);
+    } catch (err) {
+      console.error('[auth] Could not save sessions.json:', err);
+    }
+  });
+  return savingSessions;
+}
+
+function isLocalHost(req: IncomingMessage): boolean {
+  const host = typeof req.headers.host === 'string' ? req.headers.host : '';
+  return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host);
+}
+
+// On HTTPS we use the RFC 6265bis `__Host-` prefix (Secure, Path=/, no Domain), so sibling
+// subdomains on the same parent domain can never read or overwrite Latism's cookies.
+const sessionCookieName = (req: IncomingMessage) => (isLocalHost(req) ? 'latism_session' : '__Host-latism_session');
+const oauthCookieName = (req: IncomingMessage) => (isLocalHost(req) ? 'latism_oauth' : '__Host-latism_oauth');
+
+function cookieFrom(req: IncomingMessage, name: string): string | null {
+  const header = req.headers.cookie;
+  if (!header) return null;
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    if (part.slice(0, eq).trim() !== name) continue;
+    try {
+      return decodeURIComponent(part.slice(eq + 1).trim());
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function formatCookie(name: string, value: string, maxAge: number, secure: boolean): string {
+  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`;
+}
+
+async function createSession(email: string): Promise<string> {
+  const now = Date.now();
+  const token = randomBytes(32).toString('base64url');
+  const mine = Object.entries(sessions)
+    .filter(([, s]) => s.email === email && s.expiresAt > now)
+    .sort((a, b) => b[1].lastSeenAt - a[1].lastSeenAt);
+  for (const [oldHash] of mine.slice(MAX_USER_SESSIONS - 1)) delete sessions[oldHash];
+  sessions[sha256(token)] = {
+    email,
+    createdAt: now,
+    lastSeenAt: now,
+    expiresAt: now + SESSION_TTL_MS,
+  };
+  await saveSessions();
+  return token;
+}
+
+function sessionIdentity(req: IncomingMessage): Identity | null {
+  const raw = cookieFrom(req, sessionCookieName(req));
+  if (!raw) return null;
+  const hash = sha256(raw);
+  const s = sessions[hash];
+  const now = Date.now();
+  if (!s || s.expiresAt <= now || !allowedEmail(s.email)) {
+    if (s) {
+      delete sessions[hash];
+      void saveSessions();
+    }
+    return null;
+  }
+  if (now - s.lastSeenAt > SESSION_RENEW_MS) {
+    s.lastSeenAt = now;
+    s.expiresAt = now + SESSION_TTL_MS;
+    void saveSessions();
+  }
+  return { email: s.email, admin: ADMIN_EMAILS.has(s.email) };
+}
+
+const pendingLogins = new Map<string, PendingLogin>();
+const authBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function clientKey(req: IncomingMessage): string {
+  const sock = req.socket.remoteAddress ?? '';
+  const loopback = sock === '127.0.0.1' || sock === '::1' || sock === '::ffff:127.0.0.1';
+  if (loopback) {
+    const cf = req.headers['cf-connecting-ip'];
+    if (typeof cf === 'string' && cf.trim()) return cf.trim();
+    return 'loopback';
+  }
+  return sock || 'unknown';
+}
+
+function checkAuthRateLimit(req: IncomingMessage): void {
+  const now = Date.now();
+  if (authBuckets.size > 2000) {
+    for (const [k, b] of authBuckets) if (b.resetAt <= now) authBuckets.delete(k);
+  }
+  const key = clientKey(req);
+  const limit = key === 'loopback' ? 120 : 30;
+  const windowMs = 5 * 60 * 1000;
+  let b = authBuckets.get(key);
+  if (!b || b.resetAt <= now) {
+    b = { count: 0, resetAt: now + windowMs };
+    authBuckets.set(key, b);
+  }
+  b.count += 1;
+  if (b.count > limit) throw new HttpError(429, 'Too many sign-in attempts. Wait a minute and try again.');
+}
+
+const escapeHtml = (s: string) =>
+  s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+
+function sendAuthErrorPage(res: Response, status: number, title: string, detail: string) {
+  res
+    .status(status)
+    .set({
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+      'Cache-Control': 'no-store',
+    })
+    .type('html')
+    .send(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(title)} — Latism</title>
+<style>
+  :root { color-scheme: light dark; --bg: #edeae4; --sheet: #faf9f7; --ink: #1b1917; --muted: #65605a; --line: #dcd7ce; --accent: #2d5a45; --accent-ink: #fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141312; --sheet: #1d1b19; --ink: #ece8e1; --muted: #9c958c; --line: #302d29; --accent: #3d7a5e; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--ink); font: 15px/1.55 system-ui, -apple-system, sans-serif; }
+  main { max-width: 420px; width: 100%; background: var(--sheet); border: 1px solid var(--line); border-radius: 10px; padding: 28px; box-shadow: 0 12px 32px rgba(0,0,0,.08); }
+  h1 { margin: 0 0 8px; font-size: 20px; }
+  p { margin: 0 0 20px; color: var(--muted); }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  a { display: inline-flex; align-items: center; padding: 8px 14px; border-radius: 7px; text-decoration: none; font-weight: 600; font-size: 14px; border: 1px solid var(--line); color: var(--ink); }
+  a.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+</style>
+</head>
+<body>
+  <main>
+    <h1>${escapeHtml(title)}</h1>
+    <p>${escapeHtml(detail)}</p>
+    <div class="actions">
+      <a class="primary" href="/api/login">Sign in with Google</a>
+      <a href="/">Back to Latism</a>
+    </div>
+  </main>
+</body>
+</html>`);
+}
+
+export function startGoogleLogin(req: Request, res: Response, siteOrigin: (r: Request) => string, nextUrl: string): void {
+  checkAuthRateLimit(req);
+  const now = Date.now();
+  for (const [k, p] of pendingLogins) if (p.expires <= now) pendingLogins.delete(k);
+  while (pendingLogins.size >= MAX_PENDING_LOGINS) {
+    const oldest = pendingLogins.keys().next().value;
+    if (!oldest) break;
+    pendingLogins.delete(oldest);
+  }
+  const state = randomBytes(24).toString('base64url');
+  const nonce = randomBytes(24).toString('base64url');
+  const verifier = randomBytes(32).toString('base64url');
+  pendingLogins.set(state, {
+    nonceHash: sha256(nonce),
+    verifier,
+    next: nextUrl,
+    expires: now + LOGIN_STATE_TTL_MS,
+  });
+  const secure = !isLocalHost(req);
+  res.append('Set-Cookie', formatCookie(oauthCookieName(req), nonce, 600, secure));
+  res.set('Cache-Control', 'no-store');
+  const params = new URLSearchParams({
+    client_id: GOOGLE_CLIENT_ID,
+    redirect_uri: `${siteOrigin(req)}/api/auth/google/callback`,
+    response_type: 'code',
+    scope: 'openid email profile',
+    state,
+    code_challenge: sha256(verifier),
+    code_challenge_method: 'S256',
+    prompt: 'select_account',
+  });
+  res.redirect(`${GOOGLE_AUTH_URL}?${params}`);
+}
+
+export async function finishGoogleLogin(req: Request, res: Response, siteOrigin: (r: Request) => string): Promise<void> {
+  checkAuthRateLimit(req);
+  const secure = !isLocalHost(req);
+  const nonce = cookieFrom(req, oauthCookieName(req));
+  res.append('Set-Cookie', formatCookie(oauthCookieName(req), '', 0, secure));
+
+  const state = typeof req.query.state === 'string' ? req.query.state : '';
+  const pending = pendingLogins.get(state);
+  pendingLogins.delete(state);
+  if (!pending || pending.expires <= Date.now() || !nonce || !safeEqual(sha256(nonce), pending.nonceHash)) {
+    sendAuthErrorPage(res, 400, 'Sign-in expired', 'This sign-in link has already been used or timed out. Try signing in again.');
+    return;
+  }
+  if (req.query.error) {
+    res.set('Cache-Control', 'no-store').redirect(pending.next.startsWith('/api/oauth/authorize') ? '/' : pending.next);
+    return;
+  }
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  if (!code) {
+    sendAuthErrorPage(res, 400, 'Could not sign in', 'Google did not return an authorization code.');
+    return;
+  }
+
+  let accessToken: string | undefined;
+  try {
+    const tokenRes = await fetch(GOOGLE_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      body: new URLSearchParams({
+        client_id: GOOGLE_CLIENT_ID,
+        client_secret: GOOGLE_CLIENT_SECRET,
+        code,
+        code_verifier: pending.verifier,
+        grant_type: 'authorization_code',
+        redirect_uri: `${siteOrigin(req)}/api/auth/google/callback`,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = (await tokenRes.json().catch(() => ({}))) as { access_token?: string; error_description?: string };
+    if (!tokenRes.ok || typeof body.access_token !== 'string') {
+      console.error('[auth] Google token exchange failed:', tokenRes.status, body.error_description ?? '');
+      sendAuthErrorPage(res, 502, 'Could not sign in with Google', 'Google refused the sign-in code. Try signing in again.');
+      return;
+    }
+    accessToken = body.access_token;
+  } catch (err) {
+    console.error('[auth] Google token request failed:', err);
+    sendAuthErrorPage(res, 502, 'Could not reach Google', 'Check the server connection and try signing in again.');
+    return;
+  }
+
+  let email: string | null = null;
+  let verified = false;
+  try {
+    const infoRes = await fetch(GOOGLE_USERINFO_URL, {
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const info = (await infoRes.json().catch(() => ({}))) as { email?: unknown; email_verified?: unknown };
+    if (!infoRes.ok) {
+      sendAuthErrorPage(res, 502, 'Could not read Google profile', 'Google did not return your account email.');
+      return;
+    }
+    email = normalizeEmail(info.email);
+    verified = info.email_verified === true;
+  } catch (err) {
+    console.error('[auth] Google userinfo request failed:', err);
+    sendAuthErrorPage(res, 502, 'Could not reach Google', 'Check the server connection and try signing in again.');
+    return;
+  }
+
+  if (!email || !verified) {
+    sendAuthErrorPage(res, 403, 'Verified email required', 'Your Google account must have a verified email address to sign in.');
+    return;
+  }
+  if (!allowedEmail(email)) {
+    sendAuthErrorPage(res, 403, 'Access restricted', `${email} is not on the allowed list for this Latism server.`);
+    return;
+  }
+
+  const sessionToken = await createSession(email);
+  res.append('Set-Cookie', formatCookie(sessionCookieName(req), sessionToken, SESSION_TTL_S, secure));
+  res.set('Cache-Control', 'no-store').redirect(pending.next);
+}
+
+export async function finishLogout(req: Request, res: Response): Promise<void> {
+  if (req.method === 'GET' && req.headers['sec-fetch-site'] === 'cross-site') {
+    res.set('Cache-Control', 'no-store').redirect('/');
+    return;
+  }
+  const raw = cookieFrom(req, sessionCookieName(req));
+  if (raw) {
+    const hash = sha256(raw);
+    if (sessions[hash]) {
+      delete sessions[hash];
+      await saveSessions();
+    }
+  }
+  res.append('Set-Cookie', formatCookie(sessionCookieName(req), '', 0, !isLocalHost(req)));
+  res.set('Cache-Control', 'no-store');
+  if (req.method === 'POST') res.status(204).end();
+  else res.redirect('/');
+}
+
+// ------------------------------------------------------------ Cloudflare Access signing keys
 
 let keys = new Map<string, KeyObject>();
 let fetchedAt = 0;
@@ -108,7 +472,7 @@ async function keyFor(kid: string): Promise<KeyObject | undefined> {
   return keys.get(kid);
 }
 
-// ------------------------------------------------------------ tokens
+// ------------------------------------------------------------ Access tokens
 
 const b64json = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
 
@@ -135,7 +499,6 @@ export async function verifyAccessToken(token: string): Promise<string | null> {
     const now = Date.now() / 1000;
     const aud: unknown[] = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
     if (!aud.includes(ACCESS_AUD) || claims.iss !== `https://${ACCESS_TEAM_DOMAIN}`) {
-      // Signed by our team but meant for something else: almost always a settings mistake.
       warnOnce(`[auth] Refused an Access token for aud ${JSON.stringify(claims.aud)} from ${claims.iss}: check ACCESS_AUD and ACCESS_TEAM_DOMAIN`);
       return null;
     }
@@ -166,6 +529,7 @@ export async function authenticate(req: IncomingMessage): Promise<Identity | nul
   if (AUTH_MODE === 'none') return OPEN;
   const internal = internalIdentity(req);
   if (internal) return internal;
+  if (AUTH_MODE === 'google') return sessionIdentity(req);
   const token = tokenFrom(req);
   const email = token ? await verifyAccessToken(token) : null;
   return email ? { email, admin: ADMIN_EMAILS.has(email) } : null;

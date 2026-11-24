@@ -19,10 +19,10 @@ const API = `${BASE}/api`;
 const LOCAL = /^(localhost|127(\.\d+){3}|\[::1\])$/i.test(new URL(BASE).hostname);
 
 const LOGIN = LOCAL
-  ? `${BASE} asks for sign-in. A server on this computer only works with sign-in off (no ACCESS_TEAM_DOMAIN / ACCESS_AUD).`
-  : `Not signed in to Latism. Run this once in a terminal, sign in in the browser, then try again:\n` +
-    `  cloudflared access login ${API}\n` +
-    `(Install cloudflared first if needed: winget install Cloudflare.cloudflared)`;
+  ? `${BASE} asks for sign-in. Use the HTTP MCP connector (${BASE}/mcp) via "Connect AI" in Latism, or run a local server with sign-in off.`
+  : `Not signed in to Latism. Recommended: connect your AI client directly to ${BASE}/mcp with OAuth ("Connect AI" in Latism).\n` +
+    `If this server uses Cloudflare Access instead, run:\n` +
+    `  cloudflared access login ${API}`;
 
 
 // ------------------------------------------------------------ HTTP

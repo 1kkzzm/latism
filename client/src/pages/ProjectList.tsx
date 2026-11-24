@@ -6,7 +6,7 @@ import { ConnectAiDialog } from '../components/ConnectAi';
 import { ImportGitHubDialog } from '../components/GitHub';
 import { Icon } from '../components/Icon';
 import { AppearanceToggle, Wordmark } from '../components/Marks';
-import { SIGN_OUT_URL, useSession } from '../session';
+import { signOut, signOutUrl, useSession } from '../session';
 import { foldText } from '../vault/links';
 
 const ENGINE_LABEL = { pdflatex: 'pdfLaTeX', xelatex: 'XeLaTeX', lualatex: 'LuaLaTeX' } as const;
@@ -134,7 +134,17 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
         {session.email && (
           <div className="account">
             <span className="account-email" title="Signed in">{session.email}</span>
-            <a className="account-signout" href={SIGN_OUT_URL}>Sign out</a>
+            <a
+              className="account-signout"
+              href={signOutUrl(session.auth)}
+              onClick={(e) => {
+                if (session.auth !== 'google' || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                void signOut(session.auth);
+              }}
+            >
+              Sign out
+            </a>
           </div>
         )}
         <div className="list-actions">
@@ -252,7 +262,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
                     </span>
                   )}
                   {p.role === 'admin' && p.owner && <span className="project-sub">Owned by {p.owner}</span>}
-                  {session.auth === 'access' && !p.owner && (
+                  {session.auth !== 'none' && !p.owner && (
                     <span className="project-sub">
                       No owner yet
                       {session.admin && (
