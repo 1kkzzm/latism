@@ -12,7 +12,7 @@ const dirOf = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) :
 const MAX_NOTE_CHARS = 2 * 1024 * 1024;
 
 /** The same rules as the client's resolveLink: closest folder wins, then the shortest path. */
-function resolveLink(target: string, files: string[], from: string): string | null {
+export function resolveLink(target: string, files: string[], from: string): string | null {
   const t = target.trim().replace(/^\.\//, '').replace(/^\/+/, '');
   if (!t) return null;
   const lower = t.toLowerCase();

@@ -51,6 +51,10 @@ function activity(method: string, route: string, body: unknown): { projectId: st
   if (method === 'POST' && rest === '/rename') return { projectId, action: 'moving', path: str(b.to) };
   if (method === 'DELETE' && rest === '/files') return { projectId, action: 'deleting', path: str(new URLSearchParams(query.slice(1)).get('path')) };
   if (method === 'POST' && rest === '/compile') return { projectId, action: 'compiling', path: null };
+  if (method === 'GET' && rest === '/search') return { projectId, action: 'searching', path: null };
+  if (method === 'GET' && rest === '/backlinks') {
+    return { projectId, action: 'looking up links to', path: str(new URLSearchParams(query.slice(1)).get('note')) };
+  }
   return null;
 }
 

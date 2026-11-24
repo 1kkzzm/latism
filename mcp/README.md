@@ -16,6 +16,8 @@ Tools:
 | `create_folder(project, path)` | Creates a folder |
 | `rename(project, from, to)` | Renames or moves a file or folder (in a vault, links follow the note) |
 | `delete_file(project, path)` | Deletes a file or folder |
+| `search(project, query)` | Finds text in every file (case and accents ignored): matching file names, then `path:line` |
+| `backlinks(project, note)` | In a vault, the notes that link to a note, with the line of each link |
 | `compile(project)` | Compiles a LaTeX project; returns the status, time, errors and warnings, and the PDF address |
 
 `project` is a project id or its exact name.

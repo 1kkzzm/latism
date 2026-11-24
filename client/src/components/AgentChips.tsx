@@ -18,6 +18,8 @@ const DONE: Record<string, string> = {
   deleting: 'deleted',
   compiling: 'compiled',
   'looking through the files': 'looked through the files',
+  searching: 'searched',
+  'looking up links to': 'looked up links to',
 };
 
 /** 0:07, 1:42, 12:05 */

@@ -259,6 +259,56 @@ export function registerTools(server: McpServer, api: LatismApi): void {
       }),
   );
 
+  register(
+    'search',
+    {
+      description:
+        'Search the text of every file in a project or vault, ignoring case and accents. Returns the matching ' +
+        'files by name, then each matching line as path:line. Use it to find notes or passages before reading them.',
+      inputSchema: {
+        project,
+        query: z.string().describe('Text to find, e.g. "gradient descent"'),
+        limit: z.number().int().min(1).max(200).optional().describe('Most lines to return (default 50)'),
+      },
+    },
+    ({ project, query, limit }) =>
+      run(async () => {
+        const p = await findProject(project);
+        const q = new URLSearchParams({ q: query, limit: String(limit ?? 50) });
+        const r = await getJson<{ files: string[]; matches: { path: string; line: number; text: string }[]; more: boolean }>(
+          `/projects/${p.id}/search?${q}`,
+        );
+        if (!r.files.length && !r.matches.length) return `Nothing in ${p.name} matches "${query}".`;
+        const out: string[] = [];
+        if (r.files.length) out.push(`Files named like "${query}":`, ...r.files.map((f) => `  ${f}`));
+        if (r.matches.length) {
+          out.push(`Lines (${r.matches.length}${r.more ? '+' : ''}):`, ...r.matches.map((m) => `  ${m.path}:${m.line}: ${m.text}`));
+        }
+        if (r.more) out.push('More lines match: search for something narrower, or raise limit.');
+        return out.join('\n');
+      }),
+  );
+
+  register(
+    'backlinks',
+    {
+      description:
+        'List the notes in a vault that link to a note ([[wikilinks]] and Markdown links), with the line of each link.',
+      inputSchema: { project, note: z.string().describe('The note, by path ("ideas/Plan.md") or by name as in [[Plan]]') },
+    },
+    ({ project, note }) =>
+      run(async () => {
+        const p = await findProject(project);
+        if (kind(p) !== 'vault') throw new ApiError(`${p.name} is a LaTeX project; backlinks are for vaults.`);
+        const r = await getJson<{ note: string; links: { source: string; line: number; text: string }[] }>(
+          `/projects/${p.id}/backlinks?${new URLSearchParams({ note })}`,
+        );
+        if (!r.links.length) return `No note links to ${r.note}.`;
+        const sources = new Set(r.links.map((l) => l.source)).size;
+        return [`${sources} note(s) link to ${r.note}:`, ...r.links.map((l) => `  ${l.source}:${l.line}: ${l.text}`)].join('\n');
+      }),
+  );
+
   const MAX_ENTRIES = 30;
   const STATUS: Record<CompileResult['status'], string> = {
     success: 'success',

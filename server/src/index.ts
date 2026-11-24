@@ -20,6 +20,7 @@ import {
 } from './collab.js';
 import { broadcast, closeChannel, createEventServer, disconnectUser as disconnectEvents } from './events.js';
 import { relinkAfterMove } from './relink.js';
+import { backlinksTo, searchProject } from './search.js';
 import { handleMcp } from './mcp.js';
 import {
   OAuthError, authorizationServerMetadata, checkAuthorize, consentPage, errorPage, exchangeToken, issueCode,
@@ -393,6 +394,20 @@ api.get('/projects/:id/links', async (req, res) => {
   if (kindOf(await getProject(id(req))) !== 'vault') throw new HttpError(400, 'Only vaults have note links');
   flushProject(id(req));
   res.json(await collectLinks(id(req)));
+});
+
+// Text search across a project or vault (case and accents ignored).
+api.get('/projects/:id/search', async (req, res) => {
+  flushProject(id(req));
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+  res.json(await searchProject(id(req), String(req.query.q ?? ''), limit));
+});
+
+// The notes that link to one note.
+api.get('/projects/:id/backlinks', async (req, res) => {
+  if (kindOf(await getProject(id(req))) !== 'vault') throw new HttpError(400, 'Only vaults have note links');
+  flushProject(id(req));
+  res.json(await backlinksTo(id(req), String(req.query.note ?? '')));
 });
 
 /** Compiling, SyncTeX and the assistant are for LaTeX projects; a vault has nothing to compile. */
