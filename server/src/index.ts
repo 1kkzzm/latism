@@ -122,7 +122,8 @@ function sendOAuthPage(res: Response, html: string, redirectUri?: string) {
   res.set({
     'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; form-action 'self'${back}; frame-ancestors 'none'; base-uri 'none'`,
     'Cache-Control': 'no-store',
-    'Referrer-Policy': 'no-referrer',
+    // same-origin, not no-referrer: with no-referrer browsers post the form with "Origin: null", which the cross-site check refuses.
+    'Referrer-Policy': 'same-origin',
   });
   res.type('html').send(html);
 }
