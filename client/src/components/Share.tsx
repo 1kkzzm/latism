@@ -44,7 +44,7 @@ export function ShareByEmailDialog({
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const manage = canManage(role);
-  const link = `${location.origin}/#/${route}/${projectId}`;
+  const link = `${location.origin}/${route}/${projectId}`;
 
   useEffect(() => {
     api.members(projectId).then(setData).catch((e: Error) => setError(e.message));
@@ -195,7 +195,7 @@ export function ShareDialog({
   }, []);
 
   const port = location.port ? `:${location.port}` : '';
-  const hash = `#/${route}/${projectId}`;
+  const hash = `${route}/${projectId}`;
   const links = [
     `${location.protocol}//${location.host}/${hash}`,
     ...addresses.filter((a) => !location.host.startsWith(a)).map((a) => `${location.protocol}//${a}${port}/${hash}`),

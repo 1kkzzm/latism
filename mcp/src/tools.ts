@@ -66,7 +66,7 @@ const kind = (p: { kind?: string }) => (p.kind === 'vault' ? 'vault' : 'latex');
 /** Project-relative path as the server expects it ("chapters/intro.tex"). */
 const clean = (p: string) => p.trim().replace(/\\/g, '/').replace(/^\/+/, '');
 const encodePath = (p: string) => clean(p).split('/').map(encodeURIComponent).join('/');
-const editorUrl = (site: string, p: Project) => `${site}/#/${kind(p) === 'vault' ? 'vault' : 'project'}/${p.id}`;
+const editorUrl = (site: string, p: Project) => `${site}/${kind(p) === 'vault' ? 'vault' : 'project'}/${p.id}`;
 
 function size(bytes = 0): string {
   if (bytes < 1024) return `${bytes} B`;

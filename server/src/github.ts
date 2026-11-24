@@ -386,6 +386,8 @@ interface Deps {
   roleOf: (res: Response) => Role;
   mayCreate: (user: Identity) => Promise<boolean>;
   siteOrigin: (req: Request) => string;
+  /** A page of the app to come back to (never another site). */
+  appPath: (next: unknown) => string;
 }
 
 /** OAuth states waiting for GitHub to send the person back. */
@@ -403,7 +405,7 @@ export function githubRoutes(api: Router, d: Deps): void {
     const now = Date.now();
     for (const [s, p] of pending) if (p.expires < now) pending.delete(s);
     const state = randomBytes(24).toString('base64url');
-    const next = typeof req.query.next === 'string' && /^#\/[\w/-]*$/.test(req.query.next) ? req.query.next : '#/';
+    const next = d.appPath(req.query.next);
     pending.set(state, { key: keyOf(d.userOf(res)), next, expires: now + 10 * 60_000 });
     const q = new URLSearchParams({
       client_id: GITHUB_CLIENT_ID,
@@ -421,7 +423,7 @@ export function githubRoutes(api: Router, d: Deps): void {
     pending.delete(state);
     const user = d.userOf(res);
     if (!p || p.expires < Date.now() || p.key !== keyOf(user)) throw new HttpError(400, 'This GitHub sign-in has expired. Try Connect GitHub again.');
-    if (req.query.error) return res.redirect(`/${p.next}`);
+    if (req.query.error) return res.redirect(p.next);
     const r = await fetch(`${GITHUB_WEB}/login/oauth/access_token`, {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'Latism' },
@@ -439,7 +441,7 @@ export function githubRoutes(api: Router, d: Deps): void {
     ).json()) as { login: string; id: number; name: string | null };
     accounts[keyOf(user)] = { token: t.access_token, login: me.login, id: me.id, name: me.name };
     await saveAccounts();
-    res.redirect(`/${p.next}`);
+    res.redirect(p.next);
   });
 
   api.delete('/github', async (_req, res) => {

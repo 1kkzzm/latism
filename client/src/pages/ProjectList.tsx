@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { navigate } from '../router';
 import { api, canEdit, canManage, kindOf, zipUrl, type ProjectKind, type ProjectMeta, type TemplateInfo } from '../api';
 import { Modal, useDialog } from '../components/Dialog';
 import { ConnectAiDialog } from '../components/ConnectAi';
@@ -18,11 +19,11 @@ function relativeTime(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US');
 }
 
-/** The two sections of the list: LaTeX projects ("#/") and vaults of Markdown notes ("#/vaults"). */
+/** The two sections of the list: LaTeX projects ("/") and vaults of Markdown notes ("/vaults"). */
 const SECTION = {
   latex: {
     tab: 'LaTeX',
-    route: '#/',
+    route: '/',
     open: 'project',
     noun: 'project',
     blurb: 'Write and compile LaTeX, collaborate in real time.',
@@ -30,7 +31,7 @@ const SECTION = {
   },
   vault: {
     tab: 'Vaults',
-    route: '#/vaults',
+    route: '/vaults',
     open: 'vault',
     noun: 'vault',
     blurb: 'Markdown notes that link to each other, edited together in real time.',
@@ -38,7 +39,7 @@ const SECTION = {
   },
 } as const;
 
-export const openUrl = (p: { id: string; kind?: ProjectKind }) => `#/${SECTION[kindOf(p)].open}/${p.id}`;
+export const openUrl = (p: { id: string; kind?: ProjectKind }) => `/${SECTION[kindOf(p)].open}/${p.id}`;
 
 export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   const sec = SECTION[section];
@@ -63,7 +64,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
     api.info().then((i) => setTexInfo(i.tex)).catch(() => setTexInfo(null));
   }, []);
 
-  const open = (p: ProjectMeta) => (location.hash = openUrl(p));
+  const open = (p: ProjectMeta) => navigate(openUrl(p));
 
   const importZip = async (file: File) => {
     try {
@@ -302,7 +303,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
           onClose={() => setFromGithub(false)}
           onImported={(p) => {
             setFromGithub(false);
-            location.hash = openUrl(p);
+            navigate(openUrl(p));
           }}
         />
       )}

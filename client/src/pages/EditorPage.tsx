@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { navigate } from '../router';
 import {
   api, canEdit, isImageFile, isTextFile, pdfDownloadUrl, pdfUrl, rawUrl, zipUrl,
   type CompileResult, type Engine, type FileEntry, type ProjectMeta,
@@ -156,7 +157,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
     try {
       const p = await api.project(projectId);
       if (p.kind === 'vault') {
-        location.replace(`#/vault/${projectId}`);
+        navigate(`/vault/${projectId}`, { replace: true });
         return null;
       }
       setProject(p);
@@ -293,7 +294,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
         case 'project-deleted':
           dialog
             .confirm({ title: 'Project deleted', message: 'The owner deleted this project.', confirmLabel: 'Back to projects' })
-            .then(() => (location.hash = '#/'));
+            .then(() => navigate('/'));
           break;
         case 'access-removed':
           dialog
@@ -302,7 +303,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
               message: 'The owner removed you from this project.',
               confirmLabel: 'Back to projects',
             })
-            .then(() => (location.hash = '#/'));
+            .then(() => navigate('/'));
           break;
         case 'renamed': {
           const cur = activeRef.current;
@@ -503,7 +504,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
       <div className="center-page">
         <h2>Could not open the project</h2>
         <p className="muted">{loadError}</p>
-        <a className="btn btn-primary" href="#/">← Back to projects</a>
+        <a className="btn btn-primary" href="/">← Back to projects</a>
       </div>
     );
   }
@@ -541,7 +542,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
   return (
     <div className="editor-page">
       <header className="topbar">
-        <a className="brand" href="#/" aria-label="All projects" title="All projects">
+        <a className="brand" href="/" aria-label="All projects" title="All projects">
           <Wordmark />
         </a>
         {editable ? (

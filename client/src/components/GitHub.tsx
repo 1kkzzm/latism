@@ -45,7 +45,7 @@ function Account({ status, onDisconnect }: { status: GithubStatus; onDisconnect:
     return (
       <>
         <p className="dialog-message">Connect your GitHub account to push to a repository and pull changes made there.</p>
-        <a className="btn btn-primary" href={api.githubConnectUrl(location.hash || '#/')}>
+        <a className="btn btn-primary" href={api.githubConnectUrl(location.pathname)}>
           <Icon name="github" />
           Connect GitHub
         </a>

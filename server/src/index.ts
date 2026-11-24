@@ -170,14 +170,19 @@ api.delete('/oauth/apps/:client', async (req, res) => {
   res.status(204).end();
 });
 
+/**
+ * A page of the app to send someone back to after a sign-in: "/", "/vaults", "/project/<id>" or
+ * "/vault/<id>" (an older "#/…" form is accepted too). Anything else, such as another site, is "/".
+ */
+export function appPath(next: unknown): string {
+  const p = typeof next === 'string' ? next.replace(/^#/, '') : '';
+  return /^\/(?:(?:project|vault)\/[a-z0-9]{12}|vaults)?$/.test(p) ? p : '/';
+}
+
 // Cloudflare Access treats /api as the application's address and may land people there after sign-in.
 api.get('/', (_req, res) => res.redirect('/'));
 
-api.get('/login', (req, res) => {
-  const next =
-    typeof req.query.next === 'string' && /^#\/((project|vault)\/[a-z0-9]{12}|vaults)?$/.test(req.query.next) ? req.query.next : '';
-  res.redirect(`/${next}`);
-});
+api.get('/login', (req, res) => res.redirect(appPath(req.query.next)));
 
 api.get('/info', async (_req, res) => {
   // LAN addresses are only useful (and only shown) when the app is not behind sign-in.
@@ -578,7 +583,7 @@ api.get('/projects/:id/synctex/reverse', async (req, res) => {
 });
 
 // GitHub sync: connecting accounts, creating, pushing, pulling and importing repositories.
-githubRoutes(api, { userOf, roleOf, mayCreate, siteOrigin });
+githubRoutes(api, { userOf, roleOf, mayCreate, siteOrigin, appPath });
 
 // Outside Access: MCP clients call these from their own servers. /mcp checks its own bearer tokens.
 app.get(['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp'], (req, res) =>

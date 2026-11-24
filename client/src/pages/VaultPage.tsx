@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { navigate } from '../router';
 import { api, canEdit, rawUrl, type FileEntry, type NoteLink, type ProjectMeta } from '../api';
 import { useDialog } from '../components/Dialog';
 import { FileTree } from '../components/FileTree';
@@ -123,7 +124,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
     try {
       const p = await api.project(projectId);
       if (p.kind !== 'vault') {
-        location.replace(`#/project/${projectId}`);
+        navigate(`/project/${projectId}`, { replace: true });
         return;
       }
       setProject(p);
@@ -304,12 +305,12 @@ export function VaultPage({ projectId }: { projectId: string }) {
         case 'project-deleted':
           dialog
             .confirm({ title: 'Vault deleted', message: 'The owner deleted this vault.', confirmLabel: 'Back to vaults' })
-            .then(() => (location.hash = '#/vaults'));
+            .then(() => navigate('/vaults'));
           break;
         case 'access-removed':
           dialog
             .confirm({ title: 'You no longer have access', message: 'The owner removed you from this vault.', confirmLabel: 'Back to vaults' })
-            .then(() => (location.hash = '#/vaults'));
+            .then(() => navigate('/vaults'));
           break;
         case 'renamed': {
           const cur = activeRef.current;
@@ -481,7 +482,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
       <div className="center-page">
         <h2>Could not open this vault</h2>
         <p className="muted">{loadError}</p>
-        <a className="btn" href="#/vaults">Back to vaults</a>
+        <a className="btn" href="/vaults">Back to vaults</a>
       </div>
     );
   }
@@ -497,7 +498,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
   return (
     <div className="vault">
       <nav className="ribbon" aria-label="Vault">
-        <a className="ribbon-home" href="#/vaults" aria-label="All vaults" title="All vaults">
+        <a className="ribbon-home" href="/vaults" aria-label="All vaults" title="All vaults">
           <img src="/favicon.svg" alt="" width={28} height={28} />
         </a>
         <button className="ribbon-btn" onClick={() => setSwitcher(true)} aria-label="Open a note (Ctrl+O)" title="Open a note (Ctrl+O)">

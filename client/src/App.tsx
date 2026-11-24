@@ -1,24 +1,29 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { api, type Session } from './api';
 import { DialogProvider } from './components/Dialog';
-import { EditorPage } from './pages/EditorPage';
 import { Landing } from './pages/Landing';
-import { ProjectList } from './pages/ProjectList';
+import { useRoute } from './router';
 import { SessionContext, nameFromEmail } from './session';
 import { setUserName, useUser } from './user';
 
-// The vault workspace (Markdown, KaTeX, highlighting) loads only when a vault is opened.
-const VaultPage = lazy(() => import('./pages/VaultPage').then((m) => ({ default: m.VaultPage })));
+// Each page loads its own code: the LaTeX editor (CodeMirror, pdf.js, Yjs) and the vault workspace
+// (Markdown, KaTeX, highlighting) are big, the list and the home page are not.
+const loadEditor = () => import('./pages/EditorPage');
+const loadVault = () => import('./pages/VaultPage');
+const EditorPage = lazy(() => loadEditor().then((m) => ({ default: m.EditorPage })));
+const VaultPage = lazy(() => loadVault().then((m) => ({ default: m.VaultPage })));
+const ProjectList = lazy(() => import('./pages/ProjectList').then((m) => ({ default: m.ProjectList })));
 
-/** Hash routes: "#/" lists projects, "#/vaults" lists vaults, "#/project/<id>" and "#/vault/<id>" open them. */
-function useRoute(): string {
-  const [hash, setHash] = useState(location.hash);
+/** Once a page is up, fetch the editors in the background, so opening a project or vault is instant. */
+function usePrefetch(ready: boolean) {
   useEffect(() => {
-    const onChange = () => setHash(location.hash);
-    window.addEventListener('hashchange', onChange);
-    return () => window.removeEventListener('hashchange', onChange);
-  }, []);
-  return hash.replace(/^#/, '') || '/';
+    if (!ready) return;
+    const idle = window.requestIdleCallback ?? ((f: () => void) => window.setTimeout(f, 1500));
+    idle(() => {
+      void loadEditor();
+      void loadVault();
+    });
+  }, [ready]);
 }
 
 export function App() {
@@ -51,21 +56,26 @@ export function App() {
   }
   if (session === undefined) return null;
   if (session === null) return <Landing />;
+  return <Signedin session={session} route={route} />;
+}
+
+function Signedin({ session, route }: { session: Session; route: string }) {
+  usePrefetch(true);
 
   const project = route.match(/^\/project\/([a-z0-9]+)/)?.[1];
   const vault = route.match(/^\/vault\/([a-z0-9]+)/)?.[1];
   return (
     <SessionContext.Provider value={session}>
       <DialogProvider>
-        {project ? (
-          <EditorPage key={project} projectId={project} />
-        ) : vault ? (
-          <Suspense fallback={null}>
+        <Suspense fallback={null}>
+          {project ? (
+            <EditorPage key={project} projectId={project} />
+          ) : vault ? (
             <VaultPage key={vault} projectId={vault} />
-          </Suspense>
-        ) : (
-          <ProjectList section={route === '/vaults' ? 'vault' : 'latex'} />
-        )}
+          ) : (
+            <ProjectList section={route === '/vaults' ? 'vault' : 'latex'} />
+          )}
+        </Suspense>
       </DialogProvider>
     </SessionContext.Provider>
   );
