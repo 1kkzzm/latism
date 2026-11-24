@@ -458,14 +458,21 @@ if (existsSync(CLIENT_DIST)) {
   app.use('/assets', express.static(path.join(CLIENT_DIST, 'assets'), { immutable: true, maxAge: '1y' }));
   app.use(
     express.static(CLIENT_DIST, {
+      index: false, // the page itself comes from the route below
       maxAge: '7d',
       setHeaders: (res, file) => file.endsWith('.html') && res.setHeader('Cache-Control', 'no-cache'),
     }),
   );
-  app.get('/{*splat}', (req, res) =>
+  // Link previews need absolute URLs (og:image), so the page carries the address it was asked for.
+  const page = await fs.readFile(path.join(CLIENT_DIST, 'index.html'), 'utf8');
+  app.get('/{*splat}', (req, res) => {
     // A missing hashed file (from an older release) must not come back as the HTML page.
-    req.path.startsWith('/assets/') ? res.status(404).end() : res.sendFile(path.join(CLIENT_DIST, 'index.html')),
-  );
+    if (req.path.startsWith('/assets/')) return res.status(404).end();
+    const host = /^[a-z0-9.-]+(:\d+)?$/i.test(req.get('host') ?? '') ? req.get('host')! : 'localhost';
+    const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
+    res.setHeader('Cache-Control', 'no-cache');
+    res.type('html').send(page.replaceAll('__ORIGIN__', `${local ? 'http' : 'https'}://${host}`));
+  });
 }
 
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
