@@ -92,7 +92,30 @@ api.use('/projects/:id', async (req, res, next) => {
   next();
 });
 
-api.get('/me', async (_req, res) => res.json({ ...userOf(res), auth: AUTH_MODE, ai: (await assistantVersion()) !== null }));
+/**
+ * Who may start projects of their own (and so compile them and use the assistant): admins, and anyone a
+ * project has been shared with. Access may let any Google account sign in; this keeps strangers to an
+ * empty list until an owner shares a project with them.
+ */
+async function mayCreate(user: Identity): Promise<boolean> {
+  if (user.admin) return true;
+  const email = user.email;
+  if (!email) return false;
+  return (await listProjects()).some((p) => p.members?.includes(email) || p.viewers?.includes(email));
+}
+const INVITE_ONLY = 'This Latism server is invite-only: you can start projects once someone shares a project with you.';
+
+api.get('/me', async (_req, res) => {
+  const canCreate = await mayCreate(userOf(res));
+  res.json({ ...userOf(res), auth: AUTH_MODE, canCreate, ai: canCreate && (await assistantVersion()) !== null });
+});
+
+// The home page's "Sign in" link. Cloudflare Access guards /api, so it signs the person in first and
+// then lets them through to here, and they go back to the page they were on.
+api.get('/login', (req, res) => {
+  const next = typeof req.query.next === 'string' && /^#\/(project\/[a-z0-9]{12})?$/.test(req.query.next) ? req.query.next : '';
+  res.redirect(`/${next}`);
+});
 
 api.get('/info', async (_req, res) => {
   // LAN addresses are only useful (and only shown) when the app is not behind sign-in.
@@ -119,10 +142,12 @@ api.get('/projects', async (_req, res) => {
 });
 
 api.post('/projects', async (req, res) => {
+  if (!(await mayCreate(userOf(res)))) throw new HttpError(403, INVITE_ONLY);
   res.status(201).json(await createProject(String(req.body?.name ?? ''), req.body?.template, userOf(res).email));
 });
 
 api.post('/projects/import', upload.single('file'), async (req, res) => {
+  if (!(await mayCreate(userOf(res)))) throw new HttpError(403, INVITE_ONLY);
   if (!req.file) throw new HttpError(400, 'No .zip file selected');
   let zip: AdmZip;
   try {
@@ -161,6 +186,7 @@ api.delete('/projects/:id', async (req, res) => {
 });
 
 api.post('/projects/:id/duplicate', async (req, res) => {
+  if (!(await mayCreate(userOf(res)))) throw new HttpError(403, INVITE_ONLY);
   flushProject(id(req));
   res.status(201).json(await duplicateProject(id(req), userOf(res).email));
 });
@@ -327,6 +353,7 @@ const lineRange = (v: unknown): AssistRequest['lines'] => {
 /** Streams the assistant's progress as server-sent events; the last one is "done" or "error". */
 api.post('/projects/:id/ai', async (req, res) => {
   if (!(await assistantVersion())) throw new HttpError(404, 'The assistant is not set up on this server');
+  if (!(await mayCreate(userOf(res)))) throw new HttpError(403, INVITE_ONLY);
   const { file, text, instruction, lines, errors } = req.body ?? {};
   const rel = normalizeRel(String(file ?? ''));
   if (typeof instruction !== 'string' || !instruction.trim()) throw new HttpError(400, 'Describe what the assistant should do');
@@ -444,7 +471,10 @@ server.on('upgrade', (req, socket, head) => {
   // Same rules as the API. The handshake is not complete yet, so the client cannot send
   // anything while this check runs. Any failure closes the socket; it never reaches the process.
   (async () => {
-    const pathname = (req.url ?? '').split('?')[0];
+    // The sockets live under /api with every other private endpoint, so Cloudflare Access only has to
+    // guard /api and the home page stays public. /collab and /events still work for older clients.
+    req.url = (req.url ?? '').replace(/^\/api(?=\/(collab|events)\/)/, '');
+    const pathname = req.url.split('?')[0];
     const target = pathname.startsWith('/collab/') ? collab : pathname.startsWith('/events/') ? events : null;
     if (!target) return socket.destroy();
     if (!sameOrigin(req)) return rejectUpgrade(socket, 403, 'Forbidden');

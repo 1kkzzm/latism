@@ -52,7 +52,7 @@ export function useProjectEvents(
     let attempts = 0;
 
     const connect = () => {
-      const sock = new WebSocket(wsUrl(`/events/${projectId}`));
+      const sock = new WebSocket(wsUrl(`/api/events/${projectId}`));
       ws.current = sock;
       sock.onopen = () => {
         attempts = 0;

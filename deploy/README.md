@@ -40,8 +40,12 @@ runs in the Docker sandbox. Tested on Ubuntu 24.04 (ARM and x86).
        service: http://127.0.0.1:3001
      - service: http_status:404
    ```
-5. In the Cloudflare Zero Trust dashboard, add a self-hosted Access application for the same hostname with a
-   policy that allows your email and your friends'. Put its **AUD tag** in `ACCESS_AUD`, your team domain
+5. In the Cloudflare Zero Trust dashboard, add a self-hosted Access application for the same hostname with the
+   path `api` (the home page stays public) and an *Allow* policy: *Everyone* is fine, since Latism only lets
+   admins and people a project is shared with start projects, or list emails to stop strangers earlier. For Google
+   sign-in, add Google under *Integrations → Identity providers* (OAuth client redirect URI:
+   `https://<team>.cloudflareaccess.com/cdn-cgi/access/callback`), pick it as the application's only login
+   method and turn on *Instant Auth*. Put its **AUD tag** in `ACCESS_AUD`, your team domain
    (`<team>.cloudflareaccess.com`) in `ACCESS_TEAM_DOMAIN` and your email in `ADMIN_EMAILS`, in
    `/etc/latism/latism.env`, then `sudo systemctl restart latism`. The log must say `Sign-in: Cloudflare Access`.
 6. Only then start the tunnel: `sudo cloudflared service install`. Before Access is set up, anyone reaching the

@@ -88,6 +88,8 @@ export function ProjectList() {
   };
 
   const filtered = (projects ?? []).filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()));
+  // Signed in but not invited yet: nothing to start, only what gets shared later.
+  const canCreate = session.canCreate !== false;
 
   return (
     <div className="list-page">
@@ -106,25 +108,29 @@ export function ProjectList() {
         )}
         <div className="list-actions">
           <AppearanceToggle className="btn btn-icon" />
-          <button className="btn" onClick={() => zipInput.current?.click()} title="For example a .zip downloaded from Overleaf">
-            <Icon name="upload" />
-            Import .zip
-          </button>
-          <input
-            ref={zipInput}
-            type="file"
-            accept=".zip"
-            hidden
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) importZip(f);
-              e.target.value = '';
-            }}
-          />
-          <button className="btn btn-primary" onClick={() => setCreating(true)}>
-            <Icon name="plus" />
-            New project
-          </button>
+          {canCreate && (
+            <>
+              <button className="btn" onClick={() => zipInput.current?.click()} title="For example a .zip downloaded from Overleaf">
+                <Icon name="upload" />
+                Import .zip
+              </button>
+              <input
+                ref={zipInput}
+                type="file"
+                accept=".zip"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) importZip(f);
+                  e.target.value = '';
+                }}
+              />
+              <button className="btn btn-primary" onClick={() => setCreating(true)}>
+                <Icon name="plus" />
+                New project
+              </button>
+            </>
+          )}
         </div>
       </header>
 
@@ -157,7 +163,7 @@ export function ProjectList() {
           </label>
         )}
         {projects === null && <p className="muted">Loading…</p>}
-        {projects?.length === 0 && (
+        {projects?.length === 0 && canCreate && (
           <div className="empty-state">
             <h2>No projects yet</h2>
             <p className="muted">Create your first project from a template, or import a .zip (for example from Overleaf).</p>
@@ -165,6 +171,15 @@ export function ProjectList() {
               <Icon name="plus" />
               Create project
             </button>
+          </div>
+        )}
+        {projects?.length === 0 && !canCreate && (
+          <div className="empty-state">
+            <h2>Nothing shared with you yet</h2>
+            <p className="muted">
+              This Latism server is invite-only. When someone shares a project with {session.email ?? 'your email'}, it
+              appears here, and you can start projects of your own.
+            </p>
           </div>
         )}
         {projects && projects.length > 0 && filtered.length === 0 && (

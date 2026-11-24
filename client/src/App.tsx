@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, type Session } from './api';
 import { DialogProvider } from './components/Dialog';
 import { EditorPage } from './pages/EditorPage';
+import { Landing } from './pages/Landing';
 import { ProjectList } from './pages/ProjectList';
 import { SessionContext, nameFromEmail } from './session';
 import { setUserName, useUser } from './user';
@@ -20,7 +21,8 @@ function useRoute(): string {
 export function App() {
   const route = useRoute();
   const user = useUser();
-  const [session, setSession] = useState<Session | null>(null);
+  // undefined while loading; null when nobody is signed in.
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -28,7 +30,7 @@ export function App() {
       .me()
       .then((s) => {
         // Signed-in users get their name from their email instead of being asked for one.
-        if (s.email && !user.name) setUserName(nameFromEmail(s.email));
+        if (s?.email && !user.name) setUserName(nameFromEmail(s.email));
         setSession(s);
       })
       .catch((e: Error) => setError(e.message));
@@ -44,7 +46,8 @@ export function App() {
       </div>
     );
   }
-  if (!session) return null;
+  if (session === undefined) return null;
+  if (session === null) return <Landing />;
 
   const project = route.match(/^\/project\/([a-z0-9]+)/)?.[1];
   return (

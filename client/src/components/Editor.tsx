@@ -93,7 +93,7 @@ export function Editor(props: Props) {
     const ydoc = new Y.Doc();
     const ytext = ydoc.getText('content');
     const room = `${props.projectId}/${encodeURIComponent(props.filePath)}`;
-    const provider = new WebsocketProvider(wsUrl('/collab'), room, ydoc, { disableBc: true });
+    const provider = new WebsocketProvider(wsUrl('/api/collab'), room, ydoc, { disableBc: true });
     const undoManager = new Y.UndoManager(ytext);
 
     provider.awareness.setLocalStateField('user', {

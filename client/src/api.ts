@@ -23,8 +23,10 @@ export interface Session {
   email: string | null;
   admin: boolean;
   auth: 'access' | 'none';
-  /** The AI assistant is set up on the server. */
+  /** The AI assistant is set up on the server and this person may use it. */
   ai?: boolean;
+  /** May start projects: an admin, or someone a project has been shared with. */
+  canCreate?: boolean;
 }
 
 export interface AssistInput {
@@ -97,8 +99,12 @@ async function errorOf(res: Response): Promise<Error> {
   return new Error(message);
 }
 
+/** Cloudflare Access answers for /api with a redirect to its sign-in page when the session has ended. */
+const signedOut = (res: Response) => res.type === 'opaqueredirect';
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await fetch(url, { redirect: 'manual', ...init });
+  if (signedOut(res)) throw new Error('Your sign-in has expired. Reload the page to sign in again.');
   if (!res.ok) throw await errorOf(res);
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
@@ -113,7 +119,13 @@ const json = (method: string, body: unknown): RequestInit => ({
 const p = (id: string) => `/api/projects/${id}`;
 
 export const api = {
-  me: () => request<Session>('/api/me'),
+  /** Who is signed in; null when sign-in is required and nobody is (the home page is shown). */
+  me: async (): Promise<Session | null> => {
+    const res = await fetch('/api/me', { redirect: 'manual' });
+    if (signedOut(res) || res.status === 401) return null;
+    if (!res.ok) throw await errorOf(res);
+    return res.json();
+  },
   info: () => request<{ addresses: string[]; port: number; tex: string | null }>('/api/info'),
   templates: () => request<TemplateInfo[]>('/api/templates'),
   projects: () => request<ProjectMeta[]>('/api/projects'),
@@ -162,7 +174,8 @@ export const api = {
 
   /** Runs the AI assistant, reporting its progress until a "done" or "error" event. */
   assist: async (id: string, input: AssistInput, onEvent: (e: AssistEvent) => void, signal: AbortSignal) => {
-    const res = await fetch(`${p(id)}/ai`, { ...json('POST', input), signal });
+    const res = await fetch(`${p(id)}/ai`, { ...json('POST', input), signal, redirect: 'manual' });
+    if (signedOut(res)) throw new Error('Your sign-in has expired. Reload the page to sign in again.');
     if (!res.ok) throw await errorOf(res);
     const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = '';

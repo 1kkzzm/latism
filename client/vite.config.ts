@@ -9,9 +9,8 @@ export default defineConfig({
     host: true, // reachable from other machines on the LAN
     port: 5173,
     proxy: {
-      '/api': backend,
-      '/collab': { target: backend.replace(/^http/, 'ws'), ws: true },
-      '/events': { target: backend.replace(/^http/, 'ws'), ws: true },
+      // HTTP and the collaboration sockets (/api/collab, /api/events).
+      '/api': { target: backend, ws: true },
     },
   },
 });

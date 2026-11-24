@@ -62,7 +62,9 @@ Click **Share** in the editor.
   Without sign-in, anyone who can reach the server can open and edit every project.
 - **Over the Internet**: use Cloudflare Tunnel + Cloudflare Access (below). Everyone signs in with their email,
   sees only their own projects and the ones shared with them, and the owner adds people by email in **Share**,
-  as **Can edit** or **Can view** (read-only: no typing, compiling or file changes).
+  as **Can edit** or **Can view** (read-only: no typing, compiling or file changes). The server is invite-only:
+  only admins (`ADMIN_EMAILS`) and people a project has been shared with can start projects or use the
+  assistant; anyone else who signs in sees an empty list until someone shares a project with them.
 
 > Compilation runs with `shell-escape` disabled and ignores any `.latexmkrc` inside projects. Run it in the
 > **Docker sandbox** (below) before sharing over the Internet: without it, a document can make TeX read files
@@ -101,8 +103,12 @@ the steps below are the same on any machine.
    (Or create it in the Zero Trust dashboard under *Networks → Tunnels*, with a public hostname pointing to
    `http://localhost:3001`, and run the connector command it gives you. That also installs it as a Windows service.)
 3. **Put Access in front.** In the Zero Trust dashboard: *Access → Applications → Add → Self-hosted*, domain
-   `latex.example.com`. Add a policy *Allow* with *Include → Emails* listing you and your friends
-   (or *Emails ending in* for a whole school domain). Login methods: *One-time PIN* works with any email.
+   `latex.example.com` with the path `api`: everything private (projects, files, live editing) is under `/api`,
+   and the home page stays public with a *Sign in* button. Add a policy *Allow*: *Include → Everyone* is enough,
+   because Latism itself is invite-only (inviting someone is sharing a project with them), or *Include → Emails*
+   to also stop strangers at Cloudflare (then add each person there too). Login methods: Google (add it under
+   *Integrations → Identity providers*) or *One-time PIN*, which works with any email; with a single method,
+   turn on *Instant Auth* so people go straight to it.
 4. **Connect the app to Access.** Copy the application's **Audience (AUD) tag** into `ACCESS_AUD` and your team
    domain (`<team>.cloudflareaccess.com`, under *Settings → Custom Pages*) into `ACCESS_TEAM_DOMAIN`. Restart
    `npm start`; the log should say `Sign-in: Cloudflare Access`.

@@ -18,3 +18,6 @@ export function nameFromEmail(email: string): string {
 
 /** Cloudflare Access ends the session at this path and shows its sign-in page again. */
 export const SIGN_OUT_URL = '/cdn-cgi/access/logout';
+
+/** Signs in through Cloudflare Access (it guards /api), then comes back to the page we are on. */
+export const signInUrl = () => `/api/login${location.hash.length > 2 ? `?next=${encodeURIComponent(location.hash)}` : ''}`;
