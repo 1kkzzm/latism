@@ -29,6 +29,11 @@ export interface CompileResult {
   output: string;
   engine: Engine;
   mainFile: string;
+  /**
+   * False when a quick compile stopped before references, citations and the table of contents
+   * caught up: a full compile will finish the document.
+   */
+  settled: boolean;
 }
 
 let isMiKTeX: boolean | null = null;
@@ -79,16 +84,27 @@ async function latexmkArgs(runner: TexRunner, engine: Engine, outDir: string, ma
 
 const running = new Map<string, Promise<CompileResult>>();
 
-/** Compiles a project. Concurrent requests for the same project share one run. */
-export function compileProject(id: string): Promise<CompileResult> {
+/**
+ * Compiles a project. Concurrent requests for the same project share one run.
+ *
+ * A quick compile runs TeX once (plus BibTeX when needed) instead of until the document settles,
+ * so a change shows in a couple of seconds; references may lag one run behind until a full compile.
+ */
+export function compileProject(id: string, quick = false): Promise<CompileResult> {
   const existing = running.get(id);
   if (existing) return existing;
-  const job = runCompile(id).finally(() => running.delete(id));
+  const job = runCompile(id, quick).finally(() => running.delete(id));
   running.set(id, job);
   return job;
 }
 
-async function runCompile(id: string): Promise<CompileResult> {
+/**
+ * Marks a build that stopped before it settled. latexmk does not remember that itself: without the
+ * mark, the next run would find nothing changed and leave the references unresolved.
+ */
+const unsettledMark = (id: string) => path.join(buildDir(id), '.latism-unsettled');
+
+async function runCompile(id: string, quick: boolean): Promise<CompileResult> {
   const started = Date.now();
   flushProject(id);
   const meta = await getProject(id);
@@ -100,6 +116,7 @@ async function runCompile(id: string): Promise<CompileResult> {
     buildId: String(started),
     engine: meta.engine,
     mainFile: meta.mainFile,
+    settled: true,
   };
 
   if (!existsSync(mainAbs)) {
@@ -129,6 +146,10 @@ async function runCompile(id: string): Promise<CompileResult> {
   const pdfPath = path.join(hostOut, `${jobName}.pdf`);
   const logPath = path.join(hostOut, `${jobName}.log`);
   const args = await latexmkArgs(runner, meta.engine, out, meta.mainFile);
+  const unsettled = existsSync(unsettledMark(id));
+  // -e is our own setting, not the project's: the project's .latexmkrc files stay ignored (-norc).
+  if (quick) args.unshift('-e', '$max_repeat=1');
+  if (unsettled) args.unshift('-g');
 
   const { code, output, timedOut } = await runner.run(
     id,
@@ -163,10 +184,16 @@ async function runCompile(id: string): Promise<CompileResult> {
     entries.unshift({ level: 'error', message: `Compilation timed out (${COMPILE_TIMEOUT_MS / 1000}s)`, file: null, line: null, content: '' });
   }
 
+  // Told by latexmk's message, not its exit code: it also exits with 12 for any BibTeX complaint.
+  const settled = timedOut || !/needed too many passes|Maximum runs of \S+ reached/.test(output);
+  if (settled) await fs.rm(unsettledMark(id), { force: true });
+  else await fs.writeFile(unsettledMark(id), '');
+
   const hasErrors = entries.some((e) => e.level === 'error');
   const pdf = existsSync(pdfPath);
   return {
     ...base,
+    settled,
     status: timedOut ? 'timeout' : !pdf ? 'failure' : hasErrors ? 'error' : 'success',
     pdf,
     durationMs: Date.now() - started,

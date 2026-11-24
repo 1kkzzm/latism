@@ -92,6 +92,8 @@ export interface CompileResult {
   entries: CompileEntry[];
   log: string;
   output: string;
+  /** False when a quick compile left references to catch up; a full compile finishes them. */
+  settled?: boolean;
 }
 
 export interface SyncTexPosition {
@@ -178,7 +180,7 @@ export const api = {
   links: (id: string) => request<Record<string, NoteLink[]>>(`${p(id)}/links`),
   symbols: (id: string) => request<{ labels: string[]; citations: string[] }>(`${p(id)}/symbols`),
 
-  compile: (id: string, by: string) => request<CompileResult>(`${p(id)}/compile`, json('POST', { by })),
+  compile: (id: string, by: string, quick = false) => request<CompileResult>(`${p(id)}/compile`, json('POST', { by, quick })),
   clearCache: (id: string) => request<void>(`${p(id)}/clear-cache`, { method: 'POST' }),
   forward: (id: string, file: string, line: number, column: number) =>
     request<SyncTexPosition[]>(

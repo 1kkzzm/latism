@@ -335,7 +335,7 @@ api.post('/projects/:id/compile', async (req, res) => {
   await latexOnly(req);
   const by = userOf(res).email ?? clientName(req);
   broadcast(id(req), { type: 'compiling', by });
-  const result = await compileProject(id(req));
+  const result = await compileProject(id(req), req.body?.quick === true);
   broadcast(id(req), { type: 'compiled', by, buildId: result.buildId, status: result.status });
   res.json(result);
 });

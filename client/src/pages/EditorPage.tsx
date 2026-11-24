@@ -196,47 +196,75 @@ export function EditorPage({ projectId }: { projectId: string }) {
   // ------------------------------------------------------------ compile
 
   const compilingRef = useRef(false);
+  /** A compile asked for while one runs: it runs next, so no edit is left out of the PDF. */
+  const queuedRef = useRef<'quick' | 'full' | null>(null);
   const editable = canEdit(project?.role);
-  const compile = useCallback(async () => {
-    if (compilingRef.current || !editable) return;
-    compilingRef.current = true;
-    setCompiling(displayName(user));
-    try {
-      const r = await api.compile(projectId, displayName(user));
-      setResult(r);
-      if (r.pdf) {
-        setHasPdf(true);
-        setBuildId(r.buildId);
+  /**
+   * Quick compiles (Auto, Ctrl+S) run TeX once so the PDF updates fast. When that leaves references
+   * or citations behind, a full compile follows right away and the PDF settles a moment later.
+   * The Compile button always compiles fully.
+   */
+  const runCompile = useCallback(
+    async (quick: boolean) => {
+      if (!editable) return;
+      if (compilingRef.current) {
+        if (queuedRef.current !== 'full') queuedRef.current = quick ? 'quick' : 'full';
+        return;
       }
-      if (r.status === 'failure' || r.status === 'timeout') setShowLog(true);
-      refreshSymbols();
-    } catch (err) {
-      fail(err);
-    } finally {
-      compilingRef.current = false;
-      setCompiling(null);
-    }
-  }, [projectId, user, fail, refreshSymbols, editable]);
+      compilingRef.current = true;
+      setCompiling(displayName(user));
+      let next: 'quick' | 'full' | null = null;
+      try {
+        const r = await api.compile(projectId, displayName(user), quick);
+        setResult(r);
+        if (r.pdf) {
+          setHasPdf(true);
+          setBuildId(r.buildId);
+        }
+        if (r.status === 'failure' || r.status === 'timeout') setShowLog(true);
+        refreshSymbols();
+        // Only after a quick compile: a full one that still has not settled is not retried.
+        if (quick && r.settled === false && r.status !== 'timeout') next = 'full';
+      } catch (err) {
+        fail(err);
+      } finally {
+        compilingRef.current = false;
+        setCompiling(null);
+      }
+      // A full compile wins over a quick one: it covers the queued edit and settles the document.
+      const queued = queuedRef.current;
+      queuedRef.current = null;
+      next = queued === 'full' || next === 'full' ? 'full' : queued;
+      if (next) void runCompileRef.current(next === 'quick');
+    },
+    [projectId, user, fail, refreshSymbols, editable],
+  );
+  const runCompileRef = useRef(runCompile);
+  runCompileRef.current = runCompile;
+  const compile = useCallback(() => runCompile(false), [runCompile]);
+  const quickCompile = useCallback(() => runCompile(true), [runCompile]);
 
   const autoTimer = useRef<number | undefined>(undefined);
   const onLocalEdit = useCallback(() => {
     if (!autoCompile) return;
     window.clearTimeout(autoTimer.current);
-    autoTimer.current = window.setTimeout(compile, AUTO_COMPILE_DELAY);
-  }, [autoCompile, compile]);
+    autoTimer.current = window.setTimeout(quickCompile, AUTO_COMPILE_DELAY);
+  }, [autoCompile, quickCompile]);
   useEffect(() => () => window.clearTimeout(autoTimer.current), []);
 
   // Ctrl+S anywhere on the page compiles instead of "save page as".
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'Enter')) {
+        // The editor handles its own Ctrl+S (and prevents the default): compile once, not twice.
+        if (e.defaultPrevented) return;
         e.preventDefault();
-        compile();
+        quickCompile();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [compile]);
+  }, [quickCompile]);
 
   // ------------------------------------------------------------ collaboration events
 
@@ -664,7 +692,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
               diagnostics={diagnostics}
               jump={jump}
               symbols={getSymbols}
-              onCompile={compile}
+              onCompile={quickCompile}
               onLocalEdit={onLocalEdit}
               onText={setText}
               onCursor={(line, column) => setCursor({ line, column })}
