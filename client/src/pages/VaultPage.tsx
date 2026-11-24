@@ -434,6 +434,8 @@ export function VaultPage({ projectId }: { projectId: string }) {
         const rel = activeRef.current ? resolveRelative(href, activeRef.current) : null;
         return rel && pathsRef.current.includes(rel) ? rel : null;
       },
+      render: (md: string) =>
+        renderNote(md, { path: activeRef.current ?? '', resolve, files: new Set(pathsRef.current), assetUrl: (p) => rawUrl(projectId, p) }),
     }),
     [resolve, projectId],
   );

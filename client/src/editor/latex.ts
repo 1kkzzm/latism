@@ -7,6 +7,7 @@ import { stex } from '@codemirror/legacy-modes/mode/stex';
 import {
   autocompletion, snippetCompletion, type Completion, type CompletionContext, type CompletionResult,
 } from '@codemirror/autocomplete';
+import { latexTemplates, slashTemplates } from './templates';
 import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
 import { keymap, type EditorView } from '@codemirror/view';
 
@@ -177,7 +178,7 @@ export function latexCompletion(getSymbols: () => ProjectSymbols): Extension {
     return { from: cmd.from, options: commandCompletions, validFor: /^\\[a-zA-Z]*$/ };
   };
 
-  return autocompletion({ override: [source], activateOnTyping: true, icons: true });
+  return autocompletion({ override: [source, slashTemplates(latexTemplates)], activateOnTyping: true, icons: true });
 }
 
 // ------------------------------------------------------------------ formatting commands

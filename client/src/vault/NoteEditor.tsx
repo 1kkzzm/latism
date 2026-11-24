@@ -12,6 +12,7 @@ import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, t
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { tags } from '@lezer/highlight';
 import { wsUrl } from '../api';
+import { noteTemplates, slashTemplates } from '../editor/templates';
 import { displayName, type LocalUser } from '../user';
 import { isImage, isNote, noteName } from './links';
 import { livePreview, refreshPreview, type LinkClick, type LivePreviewOptions } from './livePreview';
@@ -143,10 +144,11 @@ export function NoteEditor(props: Props) {
             resolve: (t) => cb.current.preview.resolve(t),
             assetUrl: (p) => cb.current.preview.assetUrl(p),
             relativeAsset: (h) => cb.current.preview.relativeAsset(h),
+            render: (md) => cb.current.preview.render(md),
           },
           (link) => cb.current.onOpenLink(link),
         ),
-        autocompletion({ override: [linkCompletion], icons: false }),
+        autocompletion({ override: [linkCompletion, slashTemplates(noteTemplates)], icons: false }),
         keymap.of([
           ...yUndoManagerKeymap,
           ...closeBracketsKeymap,

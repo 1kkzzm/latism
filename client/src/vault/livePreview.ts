@@ -16,6 +16,8 @@ export interface LivePreviewOptions {
   assetUrl: (path: string) => string;
   /** An image path from ![](...) relative to the open note, or null when it is not in the vault. */
   relativeAsset: (href: string) => string | null;
+  /** Sanitized HTML for a piece of Markdown (tables). */
+  render: (markdown: string) => string;
 }
 
 // ------------------------------------------------------------ widgets
@@ -48,6 +50,25 @@ class MathWidget extends WidgetType {
     const el = document.createElement(this.display ? 'div' : 'span');
     el.className = this.display ? 'cm-md-math-block' : 'cm-md-math';
     katex.render(this.tex, el, { displayMode: this.display, throwOnError: false, trust: false });
+    return el;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
+class TableWidget extends WidgetType {
+  constructor(readonly source: string, readonly render: (markdown: string) => string) {
+    super();
+  }
+  eq(other: TableWidget) {
+    return other.source === this.source;
+  }
+  toDOM() {
+    const el = document.createElement('div');
+    el.className = 'cm-md-table';
+    // Sanitized by the same DOMPurify pass as the reading view.
+    el.innerHTML = this.render(this.source);
     return el;
   }
   ignoreEvent() {
@@ -138,18 +159,30 @@ function build(state: EditorState, opts: LivePreviewOptions): DecorationSet {
   const tree = syntaxTree(state);
 
   // 1. Code is left alone by everything below.
+  // Tables the cursor is not in show as tables, and are left alone too.
   const code: { from: number; to: number }[] = [];
+  const tables: { from: number; to: number }[] = [];
   tree.iterate({
     enter: (node) => {
       if (CODE_NODES.has(node.name)) {
         code.push({ from: node.from, to: node.to });
         return false;
       }
+      if (node.name === 'Table') {
+        const from = doc.lineAt(node.from).from;
+        const to = doc.lineAt(node.to).to;
+        if (!isActive(from, to)) {
+          tables.push({ from, to });
+          code.push({ from, to });
+          out.push(Decoration.replace({ widget: new TableWidget(doc.sliceString(from, to), opts.render), block: true }).range(from, to));
+        }
+        return false;
+      }
     },
   });
 
   // 2. Math ($...$, $$...$$) and [[links]], found in the text.
-  const taken: { from: number; to: number }[] = [];
+  const taken: { from: number; to: number }[] = [...tables];
   const text = doc.toString();
   for (let n = 1; n <= doc.lines; n++) {
     const line = doc.line(n);
