@@ -1,1 +1,6 @@
-{ "name": "Report / Thesis", "description": "Title page, table of contents, chapters, figures, tables, code listings and bibliography. Times New Roman 13pt with common university margins.", "mainFile": "main.tex", "engine": "xelatex" }
+{
+  "name": "Report",
+  "description": "Simple multi-section report with title page, table of contents, figure, bibliography and guide.",
+  "mainFile": "main.tex",
+  "engine": "pdflatex"
+}

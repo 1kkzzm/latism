@@ -1,1 +1,6 @@
-{ "name": "Presentation (Beamer)", "description": "Slides for a project defense or report presentation.", "mainFile": "main.tex", "engine": "pdflatex" }
+{
+  "name": "Presentation (Beamer)",
+  "description": "Clean 16:9 slide deck with bullet lists, two-column layout, math and a quick guide.",
+  "mainFile": "main.tex",
+  "engine": "pdflatex"
+}

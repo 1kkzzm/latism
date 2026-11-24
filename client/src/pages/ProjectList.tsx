@@ -351,7 +351,7 @@ function NewProjectDialog({
 }) {
   const [name, setName] = useState('');
   const vault = kind === 'vault';
-  const [template, setTemplate] = useState(templates.find((t) => t.id === 'report')?.id ?? templates[0]?.id ?? (vault ? 'vault' : 'blank'));
+  const [template, setTemplate] = useState(templates[0]?.id ?? (vault ? 'vault' : 'blank'));
   const [busy, setBusy] = useState(false);
 
   const submit = () => {

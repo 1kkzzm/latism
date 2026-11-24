@@ -1,6 +1,6 @@
-A second note, linked from [[Welcome]]. Open **Backlinks** to see where it is mentioned.
+Linked from [[Welcome]]. Look at the **Backlinks** tab on the right to see the exact line where this note is mentioned.
 
-## Next
-
-- Rename this note by editing its title above.
-- Drop an image into the file list, then embed it with `![[image.png]]`.
+## Scratchpad
+- [ ] Draft outline & key questions
+- [ ] Collect references and formulas
+- [ ] Drop diagrams into the file tree and embed them with `![[diagram.png]]`

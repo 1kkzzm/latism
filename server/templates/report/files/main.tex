@@ -1,74 +1,57 @@
-% Report / thesis template — compile with XeLaTeX.
-\documentclass[fontsize=13pt,paper=a4,oneside,headings=normal,DIV=12]{scrreprt}
-
-% ---------- Language & fonts ----------
-\usepackage{lmodern} % math fonts that scale to any size
-\usepackage{fontspec}
-\usepackage[english]{babel} % e.g. [vietnamese] for a Vietnamese report
-\IfFontExistsTF{Times New Roman}
-  {\setmainfont{Times New Roman}}
-  {\setmainfont{TeX Gyre Termes}} % fallback when Times New Roman is not installed
-
-% ---------- Page layout ----------
+% Simple multi-file report template.
+% Tip: for Vietnamese text, change [english] to [vietnamese] in babel below.
+% Tip: if your university requires Times New Roman, switch the compiler menu to XeLaTeX
+%      and add: \usepackage{fontspec} \setmainfont{Times New Roman}
+\documentclass[12pt,a4paper]{report}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\usepackage{lmodern}
 \usepackage[left=3cm,right=2cm,top=2.5cm,bottom=2.5cm]{geometry}
 \usepackage{setspace}
 \onehalfspacing
-\setlength{\parindent}{1cm}
-\setlength{\parskip}{6pt}
-\usepackage{indentfirst}
-\addtokomafont{disposition}{\rmfamily} % chapter/section titles in the main font
-\usepackage[headsepline]{scrlayer-scrpage}
-\clearpairofpagestyles
-\automark{chapter}
-\ohead{\small\leftmark}
-\cfoot*{\pagemark}
 
-% ---------- Common packages ----------
-\usepackage{amsmath,amssymb,amsthm}
+\usepackage{amsmath,amssymb}
 \usepackage{graphicx}
 \graphicspath{{images/}}
-\usepackage{booktabs,tabularx,multirow}
-\usepackage{caption,subcaption}
-\usepackage{float}
-\usepackage{xcolor}
-\usepackage{listings}
-\lstset{
-  basicstyle=\ttfamily\small, numbers=left, numberstyle=\tiny\color{gray},
-  frame=single, breaklines=true, keywordstyle=\color{blue}\bfseries,
-  commentstyle=\color{teal}, stringstyle=\color{orange!70!black}, showstringspaces=false
-}
+\usepackage{booktabs}
 \usepackage[hidelinks]{hyperref}
 
-\newtheorem{definition}{Definition}[chapter]
-\newtheorem{theorem}{Theorem}[chapter]
-
-% ---------- Report details ----------
 \newcommand{\university}{UNIVERSITY NAME}
-\newcommand{\faculty}{FACULTY OF COMPUTER SCIENCE}
-\newcommand{\reporttype}{PROJECT REPORT}
-\newcommand{\reporttitle}{YOUR PROJECT TITLE}
-\newcommand{\supervisor}{Dr. Jane Doe}
-\newcommand{\student}{John Smith -- Student ID: 20200001}
-\newcommand{\placeanddate}{City, \today}
+\newcommand{\faculty}{FACULTY / DEPARTMENT}
+\newcommand{\reporttitle}{Project Report Title}
+\newcommand{\authorname}{Student Name — ID: 20240001}
+\newcommand{\supervisor}{Supervisor Name}
 
 \begin{document}
 
-\input{chapters/title-page}
+% ---------- Title page ----------
+\begin{titlepage}
+  \centering
+  {\large\bfseries \university \par}
+  \vspace{0.2cm}
+  {\normalsize \faculty \par}
+  \vspace{1.2cm}
+  \includegraphics[width=0.22\linewidth]{logo}\par
+  \vspace{1.5cm}
+  {\LARGE\bfseries \reporttitle \par}
+  \vfill
+  \begin{tabular}{ll}
+    \textbf{Author:}     & \authorname \\[4pt]
+    \textbf{Supervisor:} & \supervisor \\
+  \end{tabular}
+  \vfill
+  {\today\par}
+\end{titlepage}
 
-\pagenumbering{roman}
-\input{chapters/acknowledgements}
 \tableofcontents
-\listoffigures
-\listoftables
 \clearpage
-\pagenumbering{arabic}
 
-\include{chapters/introduction}
-\include{chapters/design}
-\include{chapters/conclusion}
+% ---------- Chapters (kept in chapters/ so big reports stay tidy) ----------
+\input{chapters/intro}
 
+% ---------- Bibliography (edit references.bib; type \cite{ to autocomplete) ----------
 \bibliographystyle{plain}
-\addcontentsline{toc}{chapter}{References}
 \bibliography{references}
 
 \end{document}

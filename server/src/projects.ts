@@ -410,26 +410,31 @@ export async function deleteEntry(id: string, rel: string): Promise<string> {
   return norm;
 }
 
-/** Collects \label keys and bibliography keys across the project for autocompletion. */
-export async function collectSymbols(id: string): Promise<{ labels: string[]; citations: string[] }> {
+/** Collects \label keys, bibliography keys and custom macros across the project for autocompletion. */
+export async function collectSymbols(id: string): Promise<{ labels: string[]; citations: string[]; commands: string[] }> {
   const files = (await listFiles(id)).filter((f) => f.type === 'file');
   const labels = new Set<string>();
   const citations = new Set<string>();
+  const commands = new Set<string>();
   for (const f of files) {
     const lower = f.path.toLowerCase();
-    if (!lower.endsWith('.tex') && !lower.endsWith('.bib')) continue;
+    const isTexLike = lower.endsWith('.tex') || lower.endsWith('.sty') || lower.endsWith('.cls');
+    if (!isTexLike && !lower.endsWith('.bib')) continue;
     if ((f.size ?? 0) > 5 * 1024 * 1024) continue;
     const text = await fs.readFile(path.join(filesRoot(id), f.path), 'utf8');
-    if (lower.endsWith('.tex')) {
+    if (isTexLike) {
       for (const m of text.matchAll(/\\label\{([^}]+)\}/g)) labels.add(m[1]);
       for (const m of text.matchAll(/\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}/g)) citations.add(m[1]);
+      for (const m of text.matchAll(/\\(?:newcommand|renewcommand|providecommand|DeclareMathOperator)\*?\{\\([a-zA-Z]+)\}/g)) {
+        commands.add(m[1]);
+      }
     } else {
       for (const m of text.matchAll(/@\w+\s*\{\s*([^,\s]+)\s*,/g)) {
         if (!/^(string|preamble|comment)$/i.test(m[0].slice(1).split(/[\s{]/)[0])) citations.add(m[1]);
       }
     }
   }
-  return { labels: [...labels].sort(), citations: [...citations].sort() };
+  return { labels: [...labels].sort(), citations: [...citations].sort(), commands: [...commands].sort() };
 }
 
 export interface NoteLink {

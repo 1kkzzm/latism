@@ -1,13 +1,18 @@
-\documentclass[aspectratio=169]{beamer}
+\documentclass[aspectratio=169,11pt]{beamer}
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
+% Tip: change [english] to [vietnamese] when writing slides in Vietnamese.
 \usepackage[english]{babel}
-\usetheme{Madrid}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
 
-\title[Project title]{Presentation Title}
-\subtitle{Project defense}
-\author[J. Smith]{John Smith \and Jane Doe}
-\institute[Univ.]{University Name \\ Faculty of Computer Science}
+\usetheme{Madrid}
+\setbeamertemplate{navigation symbols}{} % cleaner bottom corner
+
+\title[Short Title]{Presentation Title}
+\subtitle{Subtitle or Course Name}
+\author{Your Name}
+\institute{University / Team}
 \date{\today}
 
 \begin{document}
@@ -16,39 +21,51 @@
   \titlepage
 \end{frame}
 
-\begin{frame}{Outline}
-  \tableofcontents
-\end{frame}
-
-\section{Problem}
-\begin{frame}{Problem statement}
+\section{Quick Guide}
+\begin{frame}{Editing Slides in Latism}
   \begin{itemize}
-    \item<1-> Context of the problem
-    \item<2-> Limitations of existing approaches
-    \item<3-> Goals of this work
+    \item \textbf{New slide:} Type \texttt{/Slide} on a new line (or \texttt{\textbackslash begin\{frame\}\{Title\}}) to add a slide.
+    \item \textbf{Fast preview:} Press \textbf{Ctrl+S} for a 1-second compile; \textbf{Ctrl+click} any slide in the PDF to jump right to its code.
+    \item \textbf{AI Assistant:} Select a slide and press \textbf{Ctrl+K} to ask AI to condense bullets, format tables, or fix errors.
   \end{itemize}
 \end{frame}
 
-\section{Method}
-\begin{frame}{Proposed method}
-  \begin{columns}
-    \column{0.5\textwidth}
-      \begin{block}{Main idea}
-        A short description of the idea.
+\section{Main Content}
+\begin{frame}{Two-Column Layout \& Math}
+  \begin{columns}[T]
+    \column{0.52\textwidth}
+      \begin{block}{Key Idea}
+        Pair short bullet points on the left with a formula, table, or figure on the right.
       \end{block}
-    \column{0.5\textwidth}
+      \begin{itemize}
+        \item Keep each slide focused on one message
+        \item Use \texttt{\textbackslash alert\{text\}} to \alert{highlight} key terms
+      \end{itemize}
+
+    \column{0.44\textwidth}
       \begin{equation*}
-        f(x) = \sum_{i=1}^{n} w_i x_i + b
+        \hat{y} = \sigma\!\left(\sum_{i=1}^{d} w_i x_i + b\right)
       \end{equation*}
+      \centering
+      \begin{tabular}{lc}
+        \toprule
+        \textbf{Model} & \textbf{Acc.} \\
+        \midrule
+        Baseline & 89.2\% \\
+        Ours     & \textbf{94.6\%} \\
+        \bottomrule
+      \end{tabular}
   \end{columns}
 \end{frame}
 
-\section{Conclusion}
-\begin{frame}{Conclusion}
-  \begin{alertblock}{Contributions}
-    Summary of the results.
-  \end{alertblock}
-  \centering\Large Thank you for your attention!
+\section{Summary}
+\begin{frame}{Summary}
+  \begin{itemize}
+    \item Main takeaway 1
+    \item Main takeaway 2
+  \end{itemize}
+  \vspace{0.6cm}
+  \centering\Large \textbf{Thank you! Questions?}
 \end{frame}
 
 \end{document}

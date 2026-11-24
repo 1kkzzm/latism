@@ -1,1 +1,6 @@
-{ "name": "Blank document", "description": "A minimal main.tex to start from.", "mainFile": "main.tex", "engine": "pdflatex" }
+{
+  "name": "Starter Document",
+  "description": "Clean single-file article with a quick guide to Latism, math, tables and shortcuts.",
+  "mainFile": "main.tex",
+  "engine": "pdflatex"
+}

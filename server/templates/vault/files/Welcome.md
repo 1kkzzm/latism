@@ -1,26 +1,36 @@
-This vault is a folder of Markdown notes. Formatting shows in place as you type; move the cursor onto a line to see its Markdown.
+Welcome to your **Vault** — a collaborative folder of linked Markdown notes. Notes format live as you type; click any line to edit its raw Markdown, or press `Ctrl+E` to switch between **Editing** and **Reading** mode.
 
-## Linking notes
+> **Quick Navigation**
+> - `Ctrl+O` — Jump to or create any note by name
+> - `Ctrl+Shift+F` — Search text across every note (ignores Vietnamese accents)
+> - `[[` — Link to another note, such as [[Ideas]] (accent-insensitive autocomplete!)
+> - `/` at the start of a line — Insert a checklist, table, math block, or code block
 
-- Type `[[` to link to another note, for example [[Ideas]]. Click a link to open it; a link to a note that does not exist yet creates it.
-- **Backlinks** on the right list the notes that link here, and **Outline** lists this note's headings.
-- Type `/` at the start of a line to insert a table, an equation, a code block and more.
-- Press `Ctrl+O` to jump to any note by name, and `Ctrl+E` to switch between editing and reading.
+## 1. Linking & Backlinks
+- Click [[Ideas]] to open that note. Linking to a note name that does not exist yet (like `[[Meeting Notes]]`) creates it when clicked.
+- Check the **Backlinks** & **Outline** panel on the right to see every note that references the current note and jump between headings.
+- Rename or move any note in the left sidebar — wikilinks across the vault update automatically.
 
-## Writing
+## 2. Formatting & Shortcuts
+Use `Ctrl+B` for **bold**, `Ctrl+I` for *italic*, `Ctrl+Shift+X` for ~~strikethrough~~, `Ctrl+K` for [links](https://latism.1kkzzm.com), or inline `code`.
 
-Text can be *italic*, **bold**, ~~struck~~ or `code`. Math is typeset with KaTeX: $e^{i\pi} + 1 = 0$, and on its own lines
+- [x] Create a vault
+- [ ] Try typing `/` on a blank line
+- [ ] Share this vault with teammates via the **Share** button
+
+## 3. Math, Tables & Code
+Inline math uses single dollars ($e^{i\pi} + 1 = 0$), and display equations use `$$`:
 
 $$
-\int_0^1 x^2 \, dx = \frac{1}{3}
+\nabla \cdot \mathbf{E} = \frac{\rho}{\varepsilon_0}
 $$
 
-- [x] Make a vault
-- [ ] Write the first note
+| Feature | How to use |
+| --- | --- |
+| Embed an image | Drag image into sidebar, then type `![[image.png]]` |
+| Connect AI (MCP) | Click **Connect AI** on the home screen for Claude / ChatGPT / Codex |
 
 ```python
-def greet(name):
-    return f"Hello, {name}"
+def hello(name: str) -> str:
+    return f"Hello, {name}!"
 ```
-
-> Everyone you share the vault with edits the same notes at the same time.

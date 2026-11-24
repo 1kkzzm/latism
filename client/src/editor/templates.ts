@@ -17,29 +17,62 @@ export interface Template {
 export const latexTemplates: Template[] = [
   {
     label: 'Table',
-    body: '\\begin{table}[htbp]\n\t\\centering\n\t\\caption{${Caption}}\n\t\\label{tab:${label}}\n\t\\begin{tabular}{lcc}\n\t\t\\hline\n\t\t${Header} & Header & Header \\\\\n\t\t\\hline\n\t\t & & \\\\\n\t\t & & \\\\\n\t\t\\hline\n\t\\end{tabular}\n\\end{table}\n',
+    body: '\\begin{table}[htbp]\n  \\centering\n  \\caption{${Caption}}\n  \\label{tab:${label}}\n  \\begin{tabular}{lcc}\n    \\toprule\n    ${Header} & Header & Header \\\\\n    \\midrule\n     & & \\\\\n     & & \\\\\n    \\bottomrule\n  \\end{tabular}\n\\end{table}\n',
+    packages: ['booktabs'],
   },
   {
     label: 'Figure',
-    body: '\\begin{figure}[htbp]\n\t\\centering\n\t\\includegraphics[width=0.8\\linewidth]{${file}}\n\t\\caption{${Caption}}\n\t\\label{fig:${label}}\n\\end{figure}\n',
+    body: '\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{${file}}\n  \\caption{${Caption}}\n  \\label{fig:${label}}\n\\end{figure}\n',
     packages: ['graphicx'],
   },
-  { label: 'Equation', detail: 'numbered', body: '\\begin{equation}\n\t${}\n\t\\label{eq:${label}}\n\\end{equation}\n' },
-  { label: 'Equation, unnumbered', body: '\\[\n\t${}\n\\]\n' },
+  {
+    label: 'Subfigures',
+    detail: 'side by side',
+    body: '\\begin{figure}[htbp]\n  \\centering\n  \\begin{subfigure}[b]{0.48\\linewidth}\n    \\centering\n    \\includegraphics[width=\\linewidth]{${left_file}}\n    \\caption{${First}}\n  \\end{subfigure}\\hfill\n  \\begin{subfigure}[b]{0.48\\linewidth}\n    \\centering\n    \\includegraphics[width=\\linewidth]{${right_file}}\n    \\caption{${Second}}\n  \\end{subfigure}\n  \\caption{${Overall caption}}\n  \\label{fig:${label}}\n\\end{figure}\n',
+    packages: ['graphicx', 'subcaption'],
+  },
+  { label: 'Equation', detail: 'numbered', body: '\\begin{equation}\n  ${}\n  \\label{eq:${label}}\n\\end{equation}\n' },
+  { label: 'Equation, unnumbered', body: '\\[\n  ${}\n\\]\n' },
   {
     label: 'Aligned equations',
-    body: '\\begin{align}\n\t${a} &= ${b} \\\\\n\t &= ${c}\n\\end{align}\n',
+    body: '\\begin{align}\n  ${a} &= ${b} \\\\\n   &= ${c}\n\\end{align}\n',
     packages: ['amsmath'],
   },
   {
     label: 'Cases',
-    body: '\\begin{equation}\n\t${f(x)} = \\begin{cases}\n\t\t${a} & \\text{if } ${x > 0} \\\\\n\t\t${b} & \\text{otherwise}\n\t\\end{cases}\n\\end{equation}\n',
+    body: '\\begin{equation}\n  ${f(x)} = \\begin{cases}\n    ${a} & \\text{if } ${x > 0} \\\\\n    ${b} & \\text{otherwise}\n  \\end{cases}\n\\end{equation}\n',
     packages: ['amsmath'],
   },
   {
     label: 'Matrix',
-    body: '\\begin{equation}\n\t${A} = \\begin{pmatrix}\n\t\t${a} & ${b} \\\\\n\t\t${c} & ${d}\n\t\\end{pmatrix}\n\\end{equation}\n',
+    body: '\\begin{equation}\n  ${A} = \\begin{pmatrix}\n    ${a} & ${b} \\\\\n    ${c} & ${d}\n  \\end{pmatrix}\n\\end{equation}\n',
     packages: ['amsmath'],
+  },
+  { label: 'Bulleted list', body: '\\begin{itemize}\n  \\item ${}\n  \\item \n\\end{itemize}\n' },
+  { label: 'Numbered list', body: '\\begin{enumerate}\n  \\item ${}\n  \\item \n\\end{enumerate}\n' },
+  {
+    label: 'Two columns',
+    body: '\\noindent\n\\begin{minipage}[t]{0.48\\linewidth}\n  ${Left}\n\\end{minipage}\\hfill\n\\begin{minipage}[t]{0.48\\linewidth}\n  ${Right}\n\\end{minipage}\n',
+  },
+  {
+    label: 'Theorem',
+    body: '\\begin{theorem}[${Name}]\n  ${Statement}\n\\end{theorem}\n',
+    packages: ['amsthm'],
+  },
+  {
+    label: 'Definition',
+    body: '\\begin{definition}[${Term}]\n  ${Meaning}\n\\end{definition}\n',
+    packages: ['amsthm'],
+  },
+  {
+    label: 'Slide frame',
+    detail: 'Beamer',
+    body: '\\begin{frame}{${Slide title}}\n  \\begin{itemize}\n    \\item ${First point}\n    \\item \n  \\end{itemize}\n\\end{frame}\n',
+  },
+  {
+    label: 'Code listing',
+    body: '\\begin{lstlisting}[language=${Python}]\n${}\n\\end{lstlisting}\n',
+    packages: ['listings'],
   },
   {
     label: 'Header & footer',
@@ -47,18 +80,7 @@ export const latexTemplates: Template[] = [
     packages: ['fancyhdr'],
   },
   { label: 'Title block', body: '\\title{${Title}}\n\\author{${Author}}\n\\date{\\today}\n\\maketitle\n' },
-  { label: 'Abstract', body: '\\begin{abstract}\n\t${}\n\\end{abstract}\n' },
-  { label: 'Bulleted list', body: '\\begin{itemize}\n\t\\item ${}\n\t\\item \n\\end{itemize}\n' },
-  { label: 'Numbered list', body: '\\begin{enumerate}\n\t\\item ${}\n\t\\item \n\\end{enumerate}\n' },
-  {
-    label: 'Two columns',
-    body: '\\noindent\n\\begin{minipage}[t]{0.48\\linewidth}\n\t${Left}\n\\end{minipage}\\hfill\n\\begin{minipage}[t]{0.48\\linewidth}\n\t${Right}\n\\end{minipage}\n',
-  },
-  {
-    label: 'Code listing',
-    body: '\\begin{lstlisting}[language=${Python}]\n${}\n\\end{lstlisting}\n',
-    packages: ['listings'],
-  },
+  { label: 'Abstract', body: '\\begin{abstract}\n  ${}\n\\end{abstract}\n' },
   { label: 'Footnote', body: '\\footnote{${}}' },
   { label: 'Link', body: '\\href{${https://}}{${text}}', packages: ['hyperref'] },
 ];
@@ -69,14 +91,19 @@ const today = () => {
 };
 
 export const noteTemplates = (): Template[] => [
+  { label: 'Task list', detail: 'checklist', body: '- [ ] ${}\n- [ ] \n' },
   { label: 'Table', body: '| ${Column} | Column | Column |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n' },
+  { label: 'Callout', detail: 'note box', body: '> **${Note}:** ${}\n' },
   { label: 'Equation', detail: 'math block', body: '$$\n${}\n$$\n' },
   { label: 'Aligned equations', body: '$$\n\\begin{aligned}\n${a} &= ${b} \\\\\n &= ${c}\n\\end{aligned}\n$$\n' },
   { label: 'Code block', body: '```${python}\n${}\n```\n' },
-  { label: 'Task list', body: '- [ ] ${}\n- [ ] \n' },
+  { label: 'Link to note', detail: '[[wikilink]]', body: '[[${}]]' },
+  { label: 'Image', detail: '![[embed]]', body: '![[${}]]' },
+  { label: 'Heading 1', body: '# ${}' },
+  { label: 'Heading 2', body: '## ${}' },
+  { label: 'Heading 3', body: '### ${}' },
   { label: 'Quote', body: '> ${}' },
   { label: 'Divider', body: '---\n' },
-  { label: 'Image', body: '![[${}]]' },
   { label: "Today's date", detail: today(), body: today() },
 ];
 

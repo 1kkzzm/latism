@@ -1,6 +1,6 @@
 {
   "name": "Vault",
-  "description": "Linked Markdown notes.",
+  "description": "Folder of linked Markdown notes with live preview, KaTeX math and a quick guide.",
   "mainFile": "Welcome.md",
   "engine": "pdflatex",
   "kind": "vault"

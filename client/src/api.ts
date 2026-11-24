@@ -227,7 +227,7 @@ export const api = {
   deleteFile: (id: string, path: string) =>
     request<void>(`${p(id)}/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
   links: (id: string) => request<Record<string, NoteLink[]>>(`${p(id)}/links`),
-  symbols: (id: string) => request<{ labels: string[]; citations: string[] }>(`${p(id)}/symbols`),
+  symbols: (id: string) => request<{ labels: string[]; citations: string[]; commands?: string[] }>(`${p(id)}/symbols`),
   search: (id: string, query: string, limit = 80) =>
     request<SearchResult>(`${p(id)}/search?${new URLSearchParams({ q: query, limit: String(limit) })}`),
 

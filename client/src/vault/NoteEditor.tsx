@@ -133,32 +133,41 @@ export const NoteEditor = memo(function NoteEditor(props: Props) {
     });
     provider.on('closed', () => cb.current.onStatus('gone'));
 
+    const fold = (s: string) =>
+      s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase();
+
     const linkCompletion = (ctx: CompletionContext) => {
       const m = ctx.matchBefore(/!?\[\[[^[\]\n|#]*$/);
       if (!m) return null;
       const embed = m.text.startsWith('!');
       const from = m.from + (embed ? 3 : 2);
+      const query = fold(ctx.state.sliceDoc(from, ctx.pos).trim());
       const all = cb.current.files();
       const names = new Map<string, number>();
       for (const f of all) names.set(noteName(f).toLowerCase(), (names.get(noteName(f).toLowerCase()) ?? 0) + 1);
       const closed = ctx.state.sliceDoc(ctx.pos, ctx.pos + 2) === ']]';
       return {
         from,
-        filter: true,
+        filter: false,
         options: all
           .filter((f) => (embed ? isNote(f) || isImage(f) : isNote(f)))
-          .map((f) => {
+          .flatMap((f) => {
             const unique = names.get(noteName(f).toLowerCase()) === 1;
             const insert = unique ? noteName(f) : isNote(f) ? f.slice(0, -3) : f;
-            return {
+            const hay = fold(f);
+            const titleHay = fold(insert);
+            if (query && !hay.includes(query)) return [];
+            const boost = !query ? 0 : titleHay.startsWith(query) ? 20 : titleHay.includes(query) ? 10 : 0;
+            return [{
               label: insert,
               detail: f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : undefined,
+              boost,
               type: isNote(f) ? 'text' : 'variable',
               apply: (view: EditorView, _c: unknown, a: number, b: number) => {
                 const text = closed ? insert : `${insert}]]`;
                 view.dispatch({ changes: { from: a, to: b, insert: text }, selection: { anchor: a + text.length + (closed ? 2 : 0) } });
               },
-            };
+            }];
           }),
       };
     };

@@ -100,7 +100,11 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const [editorNonce, setEditorNonce] = useState(0);
   const editorHandle = useRef<EditorHandle | null>(null);
   const [assistTarget, setAssistTarget] = useState<EditTarget | null>(null);
-  const symbols = useRef({ labels: [] as string[], citations: [] as string[] });
+  const symbols = useRef<{ labels: string[]; citations: string[]; commands?: string[] }>({
+    labels: [],
+    citations: [],
+    commands: [],
+  });
 
   const [sidebarW, setSidebarW] = useStored('latex-studio:sidebar-w', 240);
   const [pdfRatio, setPdfRatio] = useStored('latex-studio:pdf-ratio', 0.5);
@@ -175,6 +179,11 @@ export function EditorPage({ projectId }: { projectId: string }) {
   useEffect(() => {
     if (outlineOpen) setText(latestTextRef.current);
   }, [outlineOpen]);
+
+  // Refresh \label, \cite and custom macro completions when switching files (e.g. after editing references.bib).
+  useEffect(() => {
+    if (activeFile) refreshSymbols();
+  }, [activeFile, refreshSymbols]);
 
   // ------------------------------------------------------------ compile
 

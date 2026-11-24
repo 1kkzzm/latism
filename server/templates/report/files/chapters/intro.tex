@@ -1,0 +1,39 @@
+\chapter{Introduction \& Quick Guide}
+\label{chap:intro}
+
+\section{Working with a Multi-File Report}
+This template keeps the setup in \texttt{main.tex}, chapters inside \texttt{chapters/}, images in \texttt{images/}, and bibliography entries in \texttt{references.bib}.
+
+\begin{itemize}
+  \item \textbf{Compile from any file:} Pressing \textbf{Ctrl+S} while editing a chapter fragment automatically compiles \texttt{main.tex}. If you create another standalone \texttt{.tex} file with its own \verb|\documentclass|, opening and compiling it builds its own PDF.
+  \item \textbf{Cross-references \& citations:} Type \verb|\ref{| to pick any \verb|\label| in the project (like Figure~\ref{fig:sample} or Table~\ref{tab:results}), and type \verb|\cite{| to pick entries from \texttt{references.bib}~\cite{knuth1984,lamport1994}.
+  \item \textbf{Insert blocks fast:} Type \texttt{/} on an empty line to insert tables, figures, subfigures, equations, or code blocks.
+\end{itemize}
+
+\section{Sample Figure, Equation \& Table}
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.22\linewidth]{logo}
+  \caption{Drop images into \texttt{images/} and reference them with \texttt{\textbackslash includegraphics}.}
+  \label{fig:sample}
+\end{figure}
+
+Equation~\eqref{eq:loss} shows a numbered equation:
+\begin{equation}
+  \mathcal{L}(\theta) = \frac{1}{n} \sum_{i=1}^{n} \bigl(f_\theta(x_i) - y_i\bigr)^2
+  \label{eq:loss}
+\end{equation}
+
+\begin{table}[htbp]
+  \centering
+  \caption{Comparison of methods}
+  \label{tab:results}
+  \begin{tabular}{lcc}
+    \toprule
+    \textbf{Method} & \textbf{Score (\%)} & \textbf{Time (s)} \\
+    \midrule
+    Baseline & 88.4 & 1.2 \\
+    \textbf{Proposed} & \textbf{93.1} & \textbf{0.9} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
