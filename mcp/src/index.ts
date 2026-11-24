@@ -42,15 +42,27 @@ let token: string | null | undefined;
 async function accessToken(refresh: boolean): Promise<string | null> {
   if (LOCAL) return null;
   if (token !== undefined && !refresh) return token;
-  try {
-    const { stdout } = await promisify(execFile)('cloudflared', ['access', 'token', `-app=${API}`], {
-      timeout: 15_000,
-      windowsHide: true,
-    });
-    const value = stdout.trim();
-    token = /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value) ? value : null;
-  } catch {
-    token = null; // cloudflared missing, or no stored token for this app
+  token = null; // cloudflared missing, or no stored token for this app
+  // Right after installing, apps started earlier do not have cloudflared on their PATH yet.
+  const candidates = ['cloudflared'];
+  if (process.platform === 'win32') {
+    candidates.push(
+      `${process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)'}\\cloudflared\\cloudflared.exe`,
+      `${process.env.ProgramFiles ?? 'C:\\Program Files'}\\cloudflared\\cloudflared.exe`,
+    );
+  }
+  for (const exe of candidates) {
+    try {
+      const { stdout } = await promisify(execFile)(exe, ['access', 'token', `-app=${API}`], {
+        timeout: 15_000,
+        windowsHide: true,
+      });
+      const value = stdout.trim();
+      token = /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value) ? value : null;
+      break;
+    } catch {
+      /* not here: try the next place */
+    }
   }
   return token;
 }
