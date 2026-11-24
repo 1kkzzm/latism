@@ -28,6 +28,18 @@ export interface AgentStatus {
   since: number;
   /** When the status last changed, in this browser's clock (ms). */
   at: number;
+  /** What it did last in this project, if anything. */
+  last: AgentDone | null;
+}
+
+export interface AgentDone {
+  action: string;
+  path: string | null;
+  /** When it started and ended, in this browser's clock (ms). */
+  since: number;
+  at: number;
+  /** False when it failed. */
+  ok: boolean;
 }
 
 export type ProjectEvent =
@@ -87,7 +99,14 @@ export function useProjectEvents(
           if (event.type === 'agents') {
             // Times come in the server's clock; shift them to ours.
             const skew = Date.now() - event.now;
-            setAgents(event.agents.map((a) => ({ ...a, since: a.since + skew, at: a.at + skew })));
+            setAgents(
+              event.agents.map((a) => ({
+                ...a,
+                since: a.since + skew,
+                at: a.at + skew,
+                last: a.last ? { ...a.last, since: a.last.since + skew, at: a.last.at + skew } : null,
+              })),
+            );
           }
           handler.current(event);
         } catch {

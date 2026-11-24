@@ -528,6 +528,11 @@ h1, h2 { margin: 0; }
 .view-header .agent-chip .agent-name, .view-header .agent-chip .agent-time { color: var(--text-2); }
 .view-header .agent-chip.active .agent-name, .view-header .agent-chip .agent-doing { color: var(--text); }
 .view-header .agent-spinner { color: var(--accent); }
+/* Done: the star rests and what was done last reads quieter than the work in progress. */
+.agent-spinner.done { color: var(--shell-text-2); }
+.agent-chip .agent-doing.done { color: var(--shell-text-2); }
+.agent-chip .agent-doing.done.failed { color: var(--danger); }
+.view-header .agent-spinner.done, .view-header .agent-chip .agent-doing.done { color: var(--text-2); }
 @media (max-width: 720px) { .agent-chip .agent-doing { display: none; } }
 .conn-dot { width: 7px; height: 7px; border-radius: 50%; margin-left: 8px; border: 1.5px solid var(--shell-text-2); }
 .conn-dot.on { background: var(--shell-text-2); }
@@ -667,14 +672,11 @@ h1, h2 { margin: 0; }
 .zoom-group { display: flex; align-items: center; gap: 2px; }
 .pdf-zoom { min-width: 44px; text-align: center; font-size: 12px; }
 .pdf-pages { min-width: 48px; text-align: right; padding-right: 4px; }
-.main-select { min-width: 0; max-width: 170px; }
 @container (max-width: 660px) {
   .pdf-pages { display: none; }
-  .main-select { max-width: 130px; }
 }
 @container (max-width: 480px) {
   .status-pill { display: none; }
-  .main-select { max-width: 104px; }
 }
 /* With Compile and the compiler here too, a phone-wide toolbar takes two rows rather than squeezing. */
 @container (max-width: 520px) {

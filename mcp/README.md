@@ -18,6 +18,7 @@ Tools:
 | `delete_file(project, path)` | Deletes a file or folder |
 | `search(project, query)` | Finds text in every file (case and accents ignored): matching file names, then `path:line` |
 | `backlinks(project, note)` | In a vault, the notes that link to a note, with the line of each link |
+| `set_compiler(project, compiler, main_file?)` | Chooses pdfLaTeX, XeLaTeX or LuaLaTeX, and optionally the main `.tex` file |
 | `compile(project)` | Compiles a LaTeX project; returns the status, time, errors and warnings, and the PDF address |
 
 `project` is a project id or its exact name.

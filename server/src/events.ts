@@ -45,6 +45,18 @@ export interface AgentStatus {
   since: number;
   /** Server time (ms) of the last change (start, or end of the action). */
   at: number;
+  /** What it did last in this project, if anything. */
+  last: AgentDone | null;
+}
+
+export interface AgentDone {
+  action: string;
+  path: string | null;
+  /** Server time (ms) it started and ended. */
+  since: number;
+  at: number;
+  /** False when Latism refused or the action failed. */
+  ok: boolean;
 }
 
 /** Agents are forgotten this long after their last action. */

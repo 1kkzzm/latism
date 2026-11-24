@@ -14,7 +14,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { ApiError, registerTools } from '../../mcp/src/tools.js';
 import { internalHeaders, roleFor, type Identity } from './auth.js';
 import { HOST, PORT } from './config.js';
-import { reportAgent } from './events.js';
+import { reportAgent, type AgentDone } from './events.js';
 import { identityForToken, siteOrigin } from './oauth.js';
 import { getProject, isProjectId } from './projects.js';
 
@@ -23,6 +23,10 @@ const API = `http://${HOST === '0.0.0.0' || HOST === '::' ? '127.0.0.1' : HOST}:
 
 /** The model each agent last named; agents do not always repeat it. */
 const models = new Map<string, string>();
+
+/** What each agent did last in each project ("<agent>/<project>"). */
+const lastDone = new Map<string, AgentDone>();
+const ENGINE_NAMES: Record<string, string> = { pdflatex: 'pdfLaTeX', xelatex: 'XeLaTeX', lualatex: 'LuaLaTeX' };
 
 interface Agent {
   id: string;
@@ -51,6 +55,10 @@ function activity(method: string, route: string, body: unknown): { projectId: st
   if (method === 'POST' && rest === '/rename') return { projectId, action: 'moving', path: str(b.to) };
   if (method === 'DELETE' && rest === '/files') return { projectId, action: 'deleting', path: str(new URLSearchParams(query.slice(1)).get('path')) };
   if (method === 'POST' && rest === '/compile') return { projectId, action: 'compiling', path: null };
+  if (method === 'PATCH' && rest === '') {
+    if (typeof b.engine === 'string') return { projectId, action: 'switching to', path: ENGINE_NAMES[b.engine] ?? b.engine };
+    if (typeof b.mainFile === 'string') return { projectId, action: 'setting the main file to', path: str(b.mainFile) };
+  }
   if (method === 'GET' && rest === '/search') return { projectId, action: 'searching', path: null };
   if (method === 'GET' && rest === '/backlinks') {
     return { projectId, action: 'looking up links to', path: str(new URLSearchParams(query.slice(1)).get('note')) };
@@ -61,12 +69,15 @@ function activity(method: string, route: string, body: unknown): { projectId: st
 /** One tool call: what it is doing in which project, shown while it runs and after it ends. */
 interface Call {
   agent: Agent;
-  current: { projectId: string; action: string; path: string | null; since: number } | null;
+  current: { projectId: string; action: string; path: string | null; since: number; failed?: boolean } | null;
 }
 
 function publish(call: Call, working: boolean) {
   const c = call.current;
   if (!c) return;
+  const key = `${call.agent.id}/${c.projectId}`;
+  const now = Date.now();
+  if (!working) lastDone.set(key, { action: c.action, path: c.path, since: c.since, at: now, ok: !c.failed });
   reportAgent(c.projectId, {
     id: call.agent.id,
     client: call.agent.client,
@@ -76,7 +87,8 @@ function publish(call: Call, working: boolean) {
     path: c.path,
     working,
     since: c.since,
-    at: Date.now(),
+    at: now,
+    last: lastDone.get(key) ?? null,
   });
 }
 
@@ -85,7 +97,9 @@ async function report(call: Call, method: string, route: string, body: unknown) 
   const act = activity(method, route, body);
   if (!act || !isProjectId(act.projectId)) return;
   try {
-    if (!roleFor(await getProject(act.projectId), call.agent.user)) return;
+    const project = await getProject(act.projectId);
+    if (!roleFor(project, call.agent.user)) return;
+    if (act.action === 'compiling') act.path = project.mainFile; // "Compiling main.tex"
   } catch {
     return; // no such project
   }
@@ -105,6 +119,7 @@ async function callApi(call: Call, method: string, route: string, body?: unknown
     redirect: 'manual',
   });
   if (res.ok) return res;
+  if (call.current) call.current.failed = true;
   const json = res.headers.get('content-type')?.includes('application/json') ?? false;
   const message = json ? ((await res.json()) as { error?: string }).error : undefined;
   throw new ApiError(message || `Latism answered HTTP ${res.status}`, res.status);

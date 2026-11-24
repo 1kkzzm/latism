@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Icon } from './Icon';
-import type { AgentStatus } from '../useProjectEvents';
+import type { AgentDone, AgentStatus } from '../useProjectEvents';
 
 /** An agent with nothing running is no longer shown this long after its last action (the server forgets it too). */
 const SHOWN_MS = 15 * 60_000;
@@ -24,22 +23,39 @@ function Spinner() {
   );
 }
 
+/** "editing" -> "edited", for what the agent has done. */
+const DONE: Record<string, string> = {
+  reading: 'read',
+  editing: 'edited',
+  creating: 'created',
+  'creating the folder': 'created the folder',
+  moving: 'moved',
+  deleting: 'deleted',
+  compiling: 'compiled',
+  'looking through the files': 'looked through the files',
+  searching: 'searched',
+  'looking up links to': 'looked up links to',
+  'switching to': 'switched to',
+  'setting the main file to': 'set the main file to',
+};
+
+const capital = (s: string) => `${s[0].toUpperCase()}${s.slice(1)}`;
+const what = (action: string, path: string | null) => `${action}${path ? ` ${base(path)}` : ''}`;
+
 /** "12s", "1m 5s", the way Claude Code counts. */
 function elapsed(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
-/** "editing" + "chapters/intro.tex" -> "Editing intro.tex…" */
-function doing(a: AgentStatus): string {
-  const text = `${a.action}${a.path ? ` ${base(a.path)}` : ''}`;
-  return `${text[0].toUpperCase()}${text.slice(1)}…`;
-}
+/** "Compiled main.tex", or "Compiling main.tex failed". */
+const doneText = (d: AgentDone) =>
+  d.ok ? capital(what(DONE[d.action] ?? d.action, d.path)) : `${capital(what(d.action, d.path))} failed`;
 
 /**
  * AI agents working in the project through Latism's MCP server, shown the way Claude Code shows its
- * own work: a turning star, what it is doing and for how long, only while it is doing it. Between
- * actions only the agent's name stays. The model is the one the agent names.
+ * own work: a turning star with what it is doing and for how long while it works, then what it did
+ * last ("Compiled main.tex"). The model is the one the agent names.
  */
 export function AgentChips({ agents }: { agents: AgentStatus[] }) {
   const [now, setNow] = useState(() => Date.now());
@@ -56,23 +72,29 @@ export function AgentChips({ agents }: { agents: AgentStatus[] }) {
   if (!shown.length) return null;
   return (
     <div className="agent-chips">
-      {shown.map((a) => {
-        const name = a.model ?? a.client;
-        const title =
-          `${a.client}${a.model ? ` · ${a.model}` : ''}${a.by ? `, agent of ${a.by}` : ''}` +
-          (a.working ? `\n${doing(a)} (${elapsed(now - a.since)})${a.path ? `\n${a.path}` : ''}` : '');
-        return (
-          <span key={a.id} className={`agent-chip ${a.working ? 'active' : ''}`} title={title}>
-            {a.working ? <Spinner /> : <Icon name="sparkle" size={13} />}
-            <span className="agent-name">{name}</span>
-            {a.working && (
-              <span className="agent-doing">
-                {doing(a)} <span className="agent-time">({elapsed(now - a.since)})</span>
-              </span>
-            )}
-          </span>
-        );
-      })}
+      {shown.map((a) => (
+        <span
+          key={a.id}
+          className={`agent-chip ${a.working ? 'active' : ''}`}
+          title={`${a.client}${a.model ? ` · ${a.model}` : ''}${a.by ? `, agent of ${a.by}` : ''}`}
+        >
+          {a.working ? (
+            <Spinner />
+          ) : (
+            <span className="agent-spinner done" aria-hidden="true">
+              ✻
+            </span>
+          )}
+          <span className="agent-name">{a.model ?? a.client}</span>
+          {a.working ? (
+            <span className="agent-doing">
+              {capital(what(a.action, a.path))}… <span className="agent-time">({elapsed(now - a.since)})</span>
+            </span>
+          ) : (
+            a.last && <span className={`agent-doing done ${a.last.ok ? '' : 'failed'}`}>{doneText(a.last)}</span>
+          )}
+        </span>
+      ))}
     </div>
   );
 }

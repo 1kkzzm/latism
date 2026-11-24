@@ -309,6 +309,32 @@ export function registerTools(server: McpServer, api: LatismApi): void {
       }),
   );
 
+  const ENGINES = { pdflatex: 'pdfLaTeX', xelatex: 'XeLaTeX', lualatex: 'LuaLaTeX' } as const;
+
+  register(
+    'set_compiler',
+    {
+      description:
+        'Choose how a LaTeX project compiles: the TeX engine (pdflatex; xelatex or lualatex for system fonts and ' +
+        'Unicode via fontspec), and optionally the main .tex file. Compile afterwards to see the result.',
+      inputSchema: {
+        project,
+        compiler: z.enum(['pdflatex', 'xelatex', 'lualatex']).describe('The TeX engine'),
+        main_file: z.string().optional().describe('The .tex file to compile, e.g. "thesis.tex" (unchanged if left out)'),
+      },
+    },
+    ({ project, compiler, main_file }) =>
+      run(async () => {
+        const p = await findProject(project);
+        if (kind(p) === 'vault') throw new ApiError(`${p.name} is a vault of Markdown notes; there is no compiler to set.`);
+        const r = await sendJson<{ engine: keyof typeof ENGINES; mainFile: string }>('PATCH', `/projects/${p.id}`, {
+          engine: compiler,
+          ...(main_file ? { mainFile: clean(main_file) } : {}),
+        });
+        return `${p.name} now compiles ${r.mainFile} with ${ENGINES[r.engine] ?? r.engine}.`;
+      }),
+  );
+
   const MAX_ENTRIES = 30;
   const STATUS: Record<CompileResult['status'], string> = {
     success: 'success',
