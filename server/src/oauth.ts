@@ -98,6 +98,12 @@ function save(): Promise<void> {
   return saving;
 }
 
+/**
+ * The app's name as people should read it. Clients often add the server's own name, as in
+ * "Claude Code (latism)": that part says nothing here, so it goes.
+ */
+const appName = (name: string) => name.replace(/\s*[([]\s*latism\s*[)\]]\s*$/i, '').trim() || name;
+
 const random = (bytes = 32) => randomBytes(bytes).toString('base64url');
 const sha256 = (s: string) => createHash('sha256').update(s).digest('base64url');
 
@@ -214,7 +220,7 @@ export function checkAuthorize(q: Record<string, unknown>, req: Request): Author
   if (resource && resource.replace(/\/+$/, '') !== mcpResource(req) && resource.replace(/\/+$/, '') !== siteOrigin(req)) {
     throw back('invalid_target', 'Unknown resource');
   }
-  return { clientId, clientName: client.name, redirectUri, state: str(q.state) || null, challenge };
+  return { clientId, clientName: appName(client.name), redirectUri, state: str(q.state) || null, challenge };
 }
 
 /** After the person allowed it: a one-time code for the client to exchange. */
@@ -282,7 +288,7 @@ export function identityForToken(token: string): { user: Identity; clientId: str
   return {
     user: { email: g.email, admin: g.email === null ? true : ADMIN_EMAILS.has(g.email) },
     clientId: g.client,
-    clientName: store.clients[g.client]?.name ?? 'An MCP client',
+    clientName: appName(store.clients[g.client]?.name ?? 'An MCP client'),
   };
 }
 
