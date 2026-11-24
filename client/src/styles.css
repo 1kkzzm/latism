@@ -514,18 +514,20 @@ h1, h2 { margin: 0; }
 /* Connection: a filled mark when live, a hollow ring (blinking) while reconnecting. */
 /* AI agents at work through the MCP server: in the dark top bar of the LaTeX editor, the light header of a vault. */
 .agent-chips { display: flex; gap: 6px; min-width: 0; overflow: hidden; }
-.agent-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; max-width: 320px; padding: 0 10px 0 8px; border: 1px solid var(--shell-line); border-radius: 13px; color: var(--shell-text-2); font-size: 12px; white-space: nowrap; min-width: 0; }
-.agent-chip svg { flex-shrink: 0; }
-.agent-chip .agent-name { color: var(--shell-text); font-weight: 600; }
-.agent-chip .agent-doing { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.agent-chip .agent-time { font-variant-numeric: tabular-nums; }
-.agent-chip.active svg { color: var(--shell-text); animation: agent-pulse 1.6s ease-in-out infinite; }
-@keyframes agent-pulse { 50% { opacity: 0.35; } }
-@media (prefers-reduced-motion: reduce) { .agent-chip.active svg { animation: none; } }
+.agent-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; max-width: 340px; padding: 0 10px 0 8px; border: 1px solid var(--shell-line); border-radius: 13px; color: var(--shell-text-2); font-size: 12px; white-space: nowrap; min-width: 0; }
+.agent-chip svg { flex-shrink: 0; opacity: 0.7; }
+/* Between actions only the name stays, quietly. */
+.agent-chip .agent-name { color: var(--shell-text-2); }
+.agent-chip.active .agent-name { color: var(--shell-text); font-weight: 600; }
+.agent-chip .agent-doing { color: var(--shell-text); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.agent-chip .agent-time { color: var(--shell-text-2); font-variant-numeric: tabular-nums; }
+/* A turning star while the agent works, as in Claude Code. */
+.agent-spinner { display: inline-block; width: 1em; flex-shrink: 0; text-align: center; font-size: 13px; line-height: 1; color: var(--shell-text); }
 .view-header .agent-chips { flex: 0 1 auto; max-width: 40%; margin: 0 6px; }
 .view-header .agent-chip { max-width: 100%; border-color: var(--line); color: var(--text-2); }
-.view-header .agent-chip .agent-name { color: var(--text); }
-.view-header .agent-chip.active svg { color: var(--accent); }
+.view-header .agent-chip .agent-name, .view-header .agent-chip .agent-time { color: var(--text-2); }
+.view-header .agent-chip.active .agent-name, .view-header .agent-chip .agent-doing { color: var(--text); }
+.view-header .agent-spinner { color: var(--accent); }
 @media (max-width: 720px) { .agent-chip .agent-doing { display: none; } }
 .conn-dot { width: 7px; height: 7px; border-radius: 50%; margin-left: 8px; border: 1.5px solid var(--shell-text-2); }
 .conn-dot.on { background: var(--shell-text-2); }
