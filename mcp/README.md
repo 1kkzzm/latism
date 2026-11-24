@@ -20,7 +20,22 @@ Tools:
 
 `project` is a project id or its exact name.
 
-## Install (Windows, PowerShell)
+## Install without this repository (Windows, PowerShell)
+
+The site serves the whole server as one file, so anyone with a Latism account can set it up. Needs
+[Node.js](https://nodejs.org) 20+ and Claude Code. In a new PowerShell window after installing `cloudflared`:
+
+```powershell
+winget install Cloudflare.cloudflared
+mkdir $HOME\latism-mcp -Force; Invoke-WebRequest https://latism.1kkzzm.com/latism-mcp.mjs -OutFile $HOME\latism-mcp\latism-mcp.mjs
+cloudflared access login https://latism.1kkzzm.com/api
+claude mcp add latism --scope user -- node "$HOME\latism-mcp\latism-mcp.mjs"
+```
+
+The browser opens at the third step: sign in with the Google account you use for Latism. Download the file
+again to update it.
+
+## Install from this repository (Windows, PowerShell)
 
 Needs [Node.js](https://nodejs.org) 20+ and `cloudflared`.
 
@@ -75,4 +90,5 @@ needs no token, e.g. for testing:
 claude mcp add latism-local --scope user -e LATISM_URL=http://localhost:3001 -- node C:\Users\you\latism\mcp\dist\index.js
 ```
 
-After changing `src\index.ts`, run `npm run build` again.
+After changing `src\index.ts`, run `npm run build` again, and `npm run bundle` to refresh the file the site
+serves (`client/public/latism-mcp.mjs`).
