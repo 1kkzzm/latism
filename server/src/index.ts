@@ -417,6 +417,35 @@ api.get('/projects/:id/backlinks', async (req, res) => {
   res.json(await backlinksTo(id(req), String(req.query.note ?? '')));
 });
 
+/** True for .tex source that starts a document of its own: a \documentclass line that is not a comment. */
+const isRootDocument = (text: string) => /^[^%\n]*\\documentclass/m.test(text.slice(0, 200_000));
+
+/**
+ * The document to compile when someone compiles from `rel`: the file itself if it is a document of
+ * its own, else the one document that brings it in with \input, \include or \subfile (a chapter), else
+ * null (keep the main file).
+ */
+async function documentFor(projectId: string, rel: string): Promise<string | null> {
+  if (!/\.tex$/i.test(rel)) return null;
+  const read = (p: string) => fs.readFile(resolveInProject(projectId, p).abs, 'utf8').catch(() => '');
+  if (isRootDocument(await read(rel))) return rel;
+  const chapter = rel.replace(/\.tex$/i, '');
+  const roots: string[] = [];
+  for (const f of await listFiles(projectId)) {
+    if (f.type !== 'file' || !/\.tex$/i.test(f.path) || f.path === rel || (f.size ?? 0) > 2 * 1024 * 1024) continue;
+    const text = await read(f.path);
+    if (!isRootDocument(text)) continue;
+    for (const m of text.matchAll(/^[^%\n]*\\(?:input|include|subfile)\s*\{([^}]+)\}/gm)) {
+      const named = m[1].trim().replace(/^\.\//, '').replace(/\.tex$/i, '');
+      if (named === chapter) {
+        roots.push(f.path);
+        break;
+      }
+    }
+  }
+  return roots.length === 1 ? roots[0] : null;
+}
+
 /** Compiling, SyncTeX and the assistant are for LaTeX projects; a vault has nothing to compile. */
 async function latexOnly(req: Request) {
   if (kindOf(await getProject(id(req))) === 'vault') throw new HttpError(400, 'This is a vault of Markdown notes, not a LaTeX project');
@@ -424,6 +453,15 @@ async function latexOnly(req: Request) {
 
 api.post('/projects/:id/compile', async (req, res) => {
   await latexOnly(req);
+  // Compiling from the open file compiles its document (see documentFor), which becomes the main file.
+  if (typeof req.body?.file === 'string') {
+    const meta = await getProject(id(req));
+    const doc = await documentFor(id(req), resolveInProject(id(req), req.body.file).rel);
+    if (doc && doc !== meta.mainFile) {
+      await updateProject(id(req), { mainFile: doc });
+      broadcast(id(req), { type: 'project' });
+    }
+  }
   const by = userOf(res).email ?? clientName(req);
   broadcast(id(req), { type: 'compiling', by });
   const result = await compileProject(id(req), req.body?.quick === true);

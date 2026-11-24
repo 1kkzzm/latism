@@ -197,6 +197,9 @@ export function EditorPage({ projectId }: { projectId: string }) {
   // ------------------------------------------------------------ compile
 
   const compilingRef = useRef(false);
+  /** The open file: compiling from a .tex document of its own compiles that document (see the server). */
+  const openNow = useRef(activeFile);
+  openNow.current = activeFile;
   /** A compile asked for while one runs: it runs next, so no edit is left out of the PDF. */
   const queuedRef = useRef<'quick' | 'full' | null>(null);
   const editable = canEdit(project?.role);
@@ -216,7 +219,8 @@ export function EditorPage({ projectId }: { projectId: string }) {
       setCompiling(displayName(user));
       let next: 'quick' | 'full' | null = null;
       try {
-        const r = await api.compile(projectId, displayName(user), quick);
+        const open = openNow.current;
+        const r = await api.compile(projectId, displayName(user), quick, open && /\.tex$/i.test(open) ? open : null);
         setResult(r);
         if (r.pdf) {
           setHasPdf(true);
@@ -487,7 +491,6 @@ export function EditorPage({ projectId }: { projectId: string }) {
     return worst;
   }, [result]);
   const warningCount = result?.entries.filter((e) => e.level === 'warning').length ?? 0;
-  const texFiles = files.filter((f) => f.type === 'file' && /\.tex$/i.test(f.path));
   const getSymbols = useCallback(
     () => ({ ...symbols.current, files: files.filter((f) => f.type === 'file').map((f) => f.path) }),
     [files],
@@ -757,19 +760,6 @@ export function EditorPage({ projectId }: { projectId: string }) {
                       result && !compiling && <span className={`status-pill status-${result.status}`}>{statusLabel}</span>
                     )}
                   </span>
-                  {editable && texFiles.length > 1 && (
-                    <select
-                      className="select select-small main-select"
-                      value={project.mainFile}
-                      onChange={(e) => updateProject({ mainFile: e.target.value })}
-                      aria-label="Main file to compile"
-                      title="Main file to compile"
-                    >
-                      {texFiles.map((f) => (
-                        <option key={f.path} value={f.path}>{f.path}</option>
-                      ))}
-                    </select>
-                  )}
                 </>
               }
             />
