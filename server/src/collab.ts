@@ -162,9 +162,9 @@ function removeState(projectId: string, prefix: string) {
   }
 }
 
-/** Turns `ytext` into `target` with a single replace of the changed middle part. */
-function applyTextDiff(ytext: Y.Text, target: string) {
-  const current = ytext.toString();
+/** The single replace of the changed middle part that turns `current` into `target`; null if equal. */
+function middleEdit(current: string, target: string): TextEdit | null {
+  if (current === target) return null;
   let start = 0;
   const max = Math.min(current.length, target.length);
   while (start < max && current.charCodeAt(start) === target.charCodeAt(start)) start++;
@@ -173,11 +173,16 @@ function applyTextDiff(ytext: Y.Text, target: string) {
     end < max - start &&
     current.charCodeAt(current.length - 1 - end) === target.charCodeAt(target.length - 1 - end)
   ) end++;
+  return { from: start, to: current.length - end, insert: target.slice(start, target.length - end) };
+}
+
+/** Turns `ytext` into `target` with a single replace of the changed middle part. */
+function applyTextDiff(ytext: Y.Text, target: string) {
+  const edit = middleEdit(ytext.toString(), target);
+  if (!edit) return;
   ytext.doc!.transact(() => {
-    const removed = current.length - start - end;
-    if (removed > 0) ytext.delete(start, removed);
-    const inserted = target.slice(start, target.length - end);
-    if (inserted) ytext.insert(start, inserted);
+    if (edit.to > edit.from) ytext.delete(edit.from, edit.to - edit.from);
+    if (edit.insert) ytext.insert(edit.from, edit.insert);
   });
 }
 
@@ -357,4 +362,12 @@ export function editText(projectId: string, filePath: string, compute: (text: st
   for (const e of desc(edits)) text = text.slice(0, e.from) + e.insert + text.slice(e.to);
   writeFileSync(abs, text);
   return true;
+}
+
+/** Replaces a text file's whole content as one edit of the part that changed. True if changed. */
+export function replaceText(projectId: string, filePath: string, content: string): boolean {
+  return editText(projectId, filePath, (text) => {
+    const edit = middleEdit(text, content);
+    return edit ? [edit] : [];
+  });
 }

@@ -16,7 +16,7 @@ import {
 } from './auth.js';
 import {
   CLOSE_RECONNECT, closeForDelete, closeForMove, createCollabServer, disconnectUser as disconnectEditor, flushAll,
-  flushProject,
+  flushProject, replaceText,
 } from './collab.js';
 import { broadcast, closeChannel, createEventServer, disconnectUser as disconnectEvents } from './events.js';
 import { relinkAfterMove } from './relink.js';
@@ -28,7 +28,7 @@ import { cleanupContainers, removeContainer, stopAllContainersSync, texRunner, w
 import {
   HttpError, collectLinks, collectSymbols, createEntry, kindOf, createProject, createProjectFromFiles, deleteEntry, deleteProject,
   duplicateProject, filesRoot, getProject, isProjectId, isTextFile, listFiles, listProjects, listTemplates,
-  normalizeRel, renameEntry, resolveInProject, setOwner, updateProject, updateSharing, writeFileData,
+  normalizeRel, renameEntry, resolveInProject, setOwner, touchProject, updateProject, updateSharing, writeFileData,
 } from './projects.js';
 
 const app = express();
@@ -263,6 +263,23 @@ api.post('/projects/:id/files', async (req, res) => {
   const created = await createEntry(id(req), rel, type === 'folder' ? 'folder' : 'file', String(content));
   broadcast(id(req), { type: 'tree' });
   res.status(201).json({ path: created });
+});
+
+/** Same cap as the JSON body limit above. */
+const MAX_TEXT_BYTES = 5 * 1024 * 1024;
+
+// Replaces the content of an existing text file as a normal edit, so anyone who has it open sees the
+// change live (an upload would close their editors instead). New files go through POST /files.
+api.put('/projects/:id/text', async (req, res) => {
+  const { path: rel, content } = req.body ?? {};
+  if (typeof content !== 'string') throw new HttpError(400, 'Missing content');
+  if (Buffer.byteLength(content) > MAX_TEXT_BYTES) throw new HttpError(413, 'That file is too large (at most 5 MB)');
+  const file = resolveInProject(id(req), String(rel ?? ''));
+  if (!(await fs.stat(file.abs).catch(() => null))?.isFile()) throw new HttpError(404, `"${file.rel}" not found`);
+  if (!isTextFile(file.rel)) throw new HttpError(400, `"${file.rel}" is not a text file`);
+  const changed = replaceText(id(req), file.rel, content);
+  if (changed) await touchProject(id(req));
+  res.json({ path: file.rel, changed });
 });
 
 api.post('/projects/:id/upload', upload.array('files', 200), async (req, res) => {
