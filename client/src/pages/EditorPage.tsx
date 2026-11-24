@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../router';
 import {
   api, canEdit, isImageFile, isTextFile, pdfDownloadUrl, pdfUrl, rawUrl, zipUrl,
-  type CompileResult, type Engine, type FileEntry, type ProjectMeta,
-  type SyncTexPosition,
+  type CitationDetail, type CompileEntry, type CompileResult, type Engine, type FileEntry,
+  type LabelDetail, type ProjectMeta, type SyncTexPosition,
 } from '../api';
 import { AssistantDialog } from '../components/Assistant';
 import { Editor, type EditTarget, type EditorHandle, type SyncStatus } from '../components/Editor';
@@ -21,6 +21,9 @@ import { AppearanceToggle, Slug, Wordmark, type Severity } from '../components/M
 import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
 import { AgentChips } from '../components/AgentChips';
 import { GitHubDialog } from '../components/GitHub';
+import { SnapshotsDialog } from '../components/Snapshots';
+import { uploadPastedImages } from '../editor/clipboard';
+import { countLatexWords } from '../wordCount';
 import { nameFromEmail, useSession } from '../session';
 import { displayName, setUserName, useUser } from '../user';
 
@@ -91,6 +94,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const [showLog, setShowLog] = useState(false);
 
   const [text, setText] = useState('');
+  const [wordStats, setWordStats] = useState({ words: 0, chars: 0 });
   /** Full cursor coordinates in a ref for SyncTeX; only line changes trigger a React render. */
   const cursorRef = useRef({ line: 1, column: 0 });
   const [cursorLine, setCursorLine] = useState(1);
@@ -100,7 +104,19 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const [editorNonce, setEditorNonce] = useState(0);
   const editorHandle = useRef<EditorHandle | null>(null);
   const [assistTarget, setAssistTarget] = useState<EditTarget | null>(null);
-  const symbols = useRef<{ labels: string[]; citations: string[]; commands?: string[] }>({
+  const [assistInit, setAssistInit] = useState<{
+    instruction?: string;
+    autoRun?: boolean;
+    extraErrors?: CompileEntry[];
+  } | null>(null);
+  const pendingFixRef = useRef<{ file: string; entry: CompileEntry } | null>(null);
+  const symbols = useRef<{
+    labels: string[];
+    citations: string[];
+    commands?: string[];
+    labelDetails?: Record<string, LabelDetail>;
+    citationDetails?: Record<string, CitationDetail>;
+  }>({
     labels: [],
     citations: [],
     commands: [],
@@ -115,6 +131,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
 
   const [shareOpen, setShareOpen] = useState(false);
   const [githubOpen, setGithubOpen] = useState(false);
+  const [snapshotsOpen, setSnapshotsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const body = useRef<HTMLDivElement>(null);
@@ -352,6 +369,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
 
   const handleText = useCallback((nextText: string) => {
     latestTextRef.current = nextText;
+    setWordStats(countLatexWords(nextText));
     if (outlineOpenRef.current) setText(nextText);
   }, []);
 
@@ -546,12 +564,73 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const canAssist = !!session.ai && editable && activeIsText && syncStatus === 'synced';
   const openAssistant = useCallback(() => {
     const target = editorHandle.current?.target();
-    if (target) setAssistTarget(target);
+    if (target) {
+      setAssistInit(null);
+      setAssistTarget(target);
+    }
   }, []);
+
+  const launchFixForEntry = useCallback((entry: CompileEntry) => {
+    const h = editorHandle.current;
+    if (!h) return;
+    const target =
+      entry.line !== null
+        ? h.targetRange(Math.max(1, entry.line - 15), entry.line + 15)
+        : h.target();
+    const useWholeIfSmall = target.lines <= 60 ? h.target() : target;
+    setAssistInit({
+      instruction: `Fix this LaTeX compile error with the smallest safe change${entry.line ? ` (near line ${entry.line})` : ''}: ${entry.message}`,
+      autoRun: true,
+      extraErrors: [entry],
+    });
+    setAssistTarget(useWholeIfSmall);
+  }, []);
+
+  useEffect(() => {
+    const pending = pendingFixRef.current;
+    if (!pending || !session.ai || !editable) return;
+    if (activeFile === pending.file && syncStatus === 'synced' && editorHandle.current) {
+      pendingFixRef.current = null;
+      launchFixForEntry(pending.entry);
+    }
+  }, [activeFile, syncStatus, session.ai, editable, launchFixForEntry]);
+
+  const fixWithAi = useCallback(
+    (entry: CompileEntry) => {
+      const targetFile = entry.file ?? compiledFileRef.current ?? project?.mainFile ?? null;
+      if (!targetFile) return;
+      if (activeRef.current === targetFile && syncStatusRef.current === 'synced' && editorHandle.current) {
+        launchFixForEntry(entry);
+      } else {
+        pendingFixRef.current = { file: targetFile, entry };
+        openFile(targetFile, entry.line ?? undefined);
+      }
+    },
+    [project?.mainFile, launchFixForEntry, openFile],
+  );
+
   const closeAssistant = () => {
     setAssistTarget(null);
+    setAssistInit(null);
     requestAnimationFrame(() => editorHandle.current?.focus());
   };
+
+  const filesRef = useRef(files);
+  filesRef.current = files;
+  const pasteImages = useCallback(
+    async (blobs: File[]) => {
+      try {
+        const paths = await uploadPastedImages(projectId, blobs, filesRef.current);
+        await refreshFiles();
+        toast(`Pasted ${paths.join(', ')}`);
+        return paths;
+      } catch (err) {
+        fail(err);
+        return [];
+      }
+    },
+    [projectId, refreshFiles, toast, fail],
+  );
 
   const me = displayName(user);
   const statusLabel = result
@@ -724,6 +803,10 @@ export function EditorPage({ projectId }: { projectId: string }) {
               title={connected ? 'Connected' : 'Disconnected, retrying…'}
             />
           </div>
+          <button className="btn topbar-btn" onClick={() => setSnapshotsOpen(true)} title="Version history & snapshots">
+            <Icon name="history" />
+            <span className="btn-label">History</span>
+          </button>
           {editable && (
             <button className="btn topbar-btn" onClick={() => setGithubOpen(true)} title="Push to and pull from GitHub">
               <Icon name="github" />
@@ -835,7 +918,12 @@ export function EditorPage({ projectId }: { projectId: string }) {
             <span className="spacer" />
             {activeIsText && (
               <>
-                <span className="muted small tabular">Ln {cursorLine}</span>
+                <span
+                  className="muted small tabular pane-count"
+                  title={`${wordStats.words.toLocaleString()} words · ${wordStats.chars.toLocaleString()} characters`}
+                >
+                  {wordStats.words.toLocaleString()} {wordStats.words === 1 ? 'word' : 'words'} · Ln {cursorLine}
+                </span>
                 <button className="btn-small" onClick={forwardSync} disabled={!hasPdf} title="Find the cursor position in the PDF">
                   <Icon name="locate" size={14} />
                   Go to PDF
@@ -866,6 +954,8 @@ export function EditorPage({ projectId }: { projectId: string }) {
               onStatus={setSyncStatus}
               handle={editorHandle}
               onAssistant={canAssist ? openAssistant : undefined}
+              onPasteImages={editable ? pasteImages : undefined}
+              onOpenFile={openFile}
             />
           ) : activeFile && isImageFile(activeFile) ? (
             <div className="file-preview">
@@ -904,6 +994,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
                       }
                     : undefined
                 }
+                onFixWithAi={session.ai && editable ? fixWithAi : undefined}
               />
             )}
           </div>
@@ -916,12 +1007,28 @@ export function EditorPage({ projectId }: { projectId: string }) {
           file={activeFile}
           target={assistTarget}
           errors={diagnostics}
+          extraErrors={assistInit?.extraErrors}
+          initialInstruction={assistInit?.instruction}
+          autoRun={assistInit?.autoRun}
           onApply={(nextText) => {
             const applied = editorHandle.current?.apply(assistTarget, nextText) ?? 'gone';
             if (applied === 'applied') toast('Applied. Ctrl+Z undoes it.');
             return applied;
           }}
           onClose={closeAssistant}
+        />
+      )}
+
+      {snapshotsOpen && (
+        <SnapshotsDialog
+          projectId={projectId}
+          editable={editable}
+          by={session.email ?? me}
+          onRestored={() => {
+            void loadProject();
+            refreshSymbols();
+          }}
+          onClose={() => setSnapshotsOpen(false)}
         />
       )}
 

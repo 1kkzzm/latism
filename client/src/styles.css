@@ -1061,6 +1061,21 @@ h1, h2 { margin: 0; }
 .editor-host .cm-diagnostic-error::before { width: 9px; left: 4px; }
 .editor-host .cm-tooltip-autocomplete > ul { font-family: var(--mono); font-size: 12px; }
 .editor-host .cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--accent); color: var(--on-accent); }
+.editor-host .cm-tooltip-hover { border: none; background: transparent; box-shadow: none; overflow: visible; }
+.cm-latex-hover { background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius); box-shadow: var(--shadow-pop); padding: 8px 10px; max-width: min(440px, 85vw); font-family: var(--font); font-size: 13px; line-height: 1.45; }
+.cm-latex-hover-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; margin-bottom: 4px; }
+.cm-latex-hover-head:last-child { margin-bottom: 0; }
+.cm-latex-hover-loc { font-family: var(--mono); font-size: 11px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-latex-hover-btn { flex-shrink: 0; border: 1px solid var(--btn-border); background: var(--btn-bg); color: var(--accent-text); font: inherit; font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: var(--radius-sm); cursor: pointer; }
+.cm-latex-hover-btn:hover { background: var(--hover); border-color: var(--btn-border-hover); }
+.cm-latex-hover-code { margin: 4px 0 0; padding: 6px 8px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-sm); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; max-height: 180px; overflow: auto; color: var(--text); }
+.cm-latex-hover-title { font-weight: 600; color: var(--text); margin-bottom: 2px; }
+.cm-latex-hover-meta { font-size: 12px; color: var(--text-2); }
+.cm-latex-hover-venue { font-size: 12px; color: var(--text-2); font-style: italic; margin-top: 2px; }
+.cm-latex-hover-img { display: block; max-width: 260px; max-height: 180px; object-fit: contain; margin-top: 4px; background: repeating-conic-gradient(var(--checker-a) 0 25%, var(--checker-b) 0 50%) 0 0 / 12px 12px; border: 1px solid var(--line); border-radius: 3px; }
+.cm-latex-hover-math-card { padding: 8px 12px; }
+.cm-latex-hover-math { overflow-x: auto; max-width: min(440px, 80vw); color: var(--text); }
+.cm-latex-hover-math .katex-display { margin: 2px 0; }
 .editor-host .cm-panels { background: var(--paper); color: var(--text); border-color: var(--line); }
 .editor-host .cm-panels input, .editor-host .cm-panels button { font: inherit; font-size: 12px; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 3px; }
 .editor-host .cm-searchMatch { background: var(--warning-soft); outline: 1px solid var(--warning-text); }
@@ -1136,6 +1151,44 @@ h1, h2 { margin: 0; }
 .log-loc { font-family: var(--mono); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .log-jump { margin-left: auto; font-size: 12px; color: var(--accent-text); opacity: 0; transition: opacity 0.12s; white-space: nowrap; }
 .log-entry:hover .log-jump, .log-entry:focus-visible .log-jump { opacity: 1; }
+.log-fix-btn { margin-left: 8px; color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 30%, var(--btn-border)); flex-shrink: 0; }
+.log-fix-btn:hover { background: var(--accent-soft); border-color: var(--accent); }
+.log-entry-head > .log-fix-btn:first-of-type { margin-left: auto; }
+.log-jump + .log-fix-btn { margin-left: 8px; }
+.pane-count { white-space: nowrap; }
+
+/* ------------------------------------------------------------ snapshots */
+
+.snap-create { display: flex; gap: 8px; margin-bottom: 12px; }
+.snap-create .text-input { flex: 1; min-width: 0; }
+.snap-notice { margin: 0 0 10px; color: var(--accent-text); font-weight: 500; }
+.snap-layout { display: grid; grid-template-columns: minmax(210px, 250px) minmax(0, 1fr); gap: 14px; min-height: 280px; max-height: 60vh; }
+.snap-list { display: flex; flex-direction: column; gap: 6px; overflow: auto; padding-right: 4px; }
+.snap-item { position: relative; padding: 8px 30px 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); cursor: pointer; transition: border-color 0.12s, background 0.12s; }
+.snap-item:hover { background: var(--hover); border-color: var(--line-strong); }
+.snap-item.selected { background: var(--accent-soft); border-color: var(--accent); }
+.snap-item-top { display: flex; align-items: center; gap: 6px; }
+.snap-label { font-weight: 600; font-size: 13px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snap-item-meta { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snap-del { position: absolute; right: 4px; top: 6px; width: 24px; height: 24px; opacity: 0.65; }
+.snap-item:hover .snap-del { opacity: 1; }
+.snap-detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 10px; }
+.snap-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.snap-files { display: flex; flex-wrap: wrap; gap: 6px; max-height: 92px; overflow: auto; }
+.snap-file-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); font-size: 12px; color: var(--text); cursor: pointer; }
+.snap-file-chip:hover { background: var(--hover); }
+.snap-file-chip.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
+.snap-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--text-3); }
+.snap-dot-modified { background: var(--warning-text); }
+.snap-dot-deleted { background: var(--accent); }
+.snap-dot-added { background: var(--danger); }
+.snap-diff-wrap { display: flex; flex-direction: column; min-height: 0; flex: 1; gap: 6px; }
+.snap-diff-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.snap-diff { flex: 1; max-height: 36vh; }
+@media (max-width: 720px) {
+  .snap-layout { grid-template-columns: 1fr; max-height: none; }
+  .snap-list { max-height: 180px; }
+}
 .log-message { display: block; font-size: 14px; line-height: 1.45; word-break: break-word; padding-left: 17px; }
 .log-hint { display: flex; gap: 6px; align-items: flex-start; margin-top: 6px; padding-left: 17px; font-size: 12px; color: var(--text-2); line-height: 1.5; }
 .log-hint .icon { margin-top: 1px; color: var(--accent-text); }

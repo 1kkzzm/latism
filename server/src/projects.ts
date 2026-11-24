@@ -410,12 +410,121 @@ export async function deleteEntry(id: string, rel: string): Promise<string> {
   return norm;
 }
 
-/** Collects \label keys, bibliography keys and custom macros across the project for autocompletion. */
-export async function collectSymbols(id: string): Promise<{ labels: string[]; citations: string[]; commands: string[] }> {
+export interface LabelDetail {
+  file: string;
+  line: number;
+  context: string;
+}
+
+export interface CitationDetail {
+  file: string;
+  line: number;
+  type?: string;
+  title?: string;
+  author?: string;
+  year?: string;
+  venue?: string;
+}
+
+export interface ProjectSymbols {
+  labels: string[];
+  citations: string[];
+  commands: string[];
+  labelDetails: Record<string, LabelDetail>;
+  citationDetails: Record<string, CitationDetail>;
+}
+
+function lineNumberAt(text: string, index: number): number {
+  let line = 1;
+  for (let i = text.indexOf('\n'); i !== -1 && i < index; i = text.indexOf('\n', i + 1)) line++;
+  return line;
+}
+
+function labelContextSnippet(lines: string[], lineNo: number): string {
+  const idx = lineNo - 1;
+  const start = Math.max(0, idx - 3);
+  const end = Math.min(lines.length, idx + 3);
+  const picked = lines.slice(start, end).map((l) => l.trimEnd());
+  while (picked.length && !picked[0].trim()) picked.shift();
+  while (picked.length && !picked[picked.length - 1].trim()) picked.pop();
+  const joined = picked.join('\n').trim();
+  return joined.length > 320 ? joined.slice(0, 319) + '…' : joined;
+}
+
+function cleanBibValue(raw: string): string {
+  let s = raw.trim();
+  if ((s.startsWith('{') && s.endsWith('}')) || (s.startsWith('"') && s.endsWith('"'))) s = s.slice(1, -1);
+  return s.replace(/\{([^{}]*)\}/g, '$1').replace(/\s+/g, ' ').trim();
+}
+
+function parseBibFields(block: string): Record<string, string> {
+  const fields: Record<string, string> = {};
+  const re = /\b([a-zA-Z]+)\s*=\s*/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(block)) !== null) {
+    const name = m[1].toLowerCase();
+    let i = m.index + m[0].length;
+    while (i < block.length && /\s/.test(block[i])) i++;
+    if (i >= block.length) break;
+    let val = '';
+    if (block[i] === '{') {
+      let depth = 0;
+      const start = i;
+      while (i < block.length) {
+        if (block[i] === '{') depth++;
+        else if (block[i] === '}') {
+          depth--;
+          if (depth === 0) {
+            i++;
+            break;
+          }
+        }
+        i++;
+      }
+      val = block.slice(start, i);
+    } else if (block[i] === '"') {
+      const start = i++;
+      while (i < block.length) {
+        if (block[i] === '"' && block[i - 1] !== '\\') {
+          i++;
+          break;
+        }
+        i++;
+      }
+      val = block.slice(start, i);
+    } else {
+      const start = i;
+      while (i < block.length && block[i] !== ',' && block[i] !== '}' && block[i] !== '\n') i++;
+      val = block.slice(start, i);
+    }
+    const cleaned = cleanBibValue(val);
+    if (cleaned && !fields[name]) fields[name] = cleaned;
+  }
+  return fields;
+}
+
+function extractBibEntryBlock(text: string, braceIdx: number): string {
+  let depth = 0;
+  let i = braceIdx;
+  while (i < text.length) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}') {
+      depth--;
+      if (depth === 0) return text.slice(braceIdx + 1, i);
+    }
+    i++;
+  }
+  return text.slice(braceIdx + 1, Math.min(text.length, braceIdx + 2000));
+}
+
+/** Collects \label keys, bibliography keys, custom macros and hover details across the project. */
+export async function collectSymbols(id: string): Promise<ProjectSymbols> {
   const files = (await listFiles(id)).filter((f) => f.type === 'file');
   const labels = new Set<string>();
   const citations = new Set<string>();
   const commands = new Set<string>();
+  const labelDetails: Record<string, LabelDetail> = {};
+  const citationDetails: Record<string, CitationDetail> = {};
   for (const f of files) {
     const lower = f.path.toLowerCase();
     const isTexLike = lower.endsWith('.tex') || lower.endsWith('.sty') || lower.endsWith('.cls');
@@ -423,18 +532,59 @@ export async function collectSymbols(id: string): Promise<{ labels: string[]; ci
     if ((f.size ?? 0) > 5 * 1024 * 1024) continue;
     const text = await fs.readFile(path.join(filesRoot(id), f.path), 'utf8');
     if (isTexLike) {
-      for (const m of text.matchAll(/\\label\{([^}]+)\}/g)) labels.add(m[1]);
-      for (const m of text.matchAll(/\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}/g)) citations.add(m[1]);
+      const lines = text.split(/\r?\n/);
+      for (const m of text.matchAll(/\\label\{([^}]+)\}/g)) {
+        const key = m[1];
+        labels.add(key);
+        if (!labelDetails[key] && m.index !== undefined) {
+          const line = lineNumberAt(text, m.index);
+          labelDetails[key] = { file: f.path, line, context: labelContextSnippet(lines, line) };
+        }
+      }
+      for (const m of text.matchAll(/\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}([^\n]*)/g)) {
+        const key = m[1];
+        citations.add(key);
+        if (!citationDetails[key] && m.index !== undefined) {
+          const line = lineNumberAt(text, m.index);
+          const inlineText = m[2].replace(/\s+/g, ' ').trim();
+          citationDetails[key] = { file: f.path, line, ...(inlineText ? { title: inlineText.slice(0, 200) } : {}) };
+        }
+      }
       for (const m of text.matchAll(/\\(?:newcommand|renewcommand|providecommand|DeclareMathOperator)\*?\{\\([a-zA-Z]+)\}/g)) {
         commands.add(m[1]);
       }
     } else {
-      for (const m of text.matchAll(/@\w+\s*\{\s*([^,\s]+)\s*,/g)) {
-        if (!/^(string|preamble|comment)$/i.test(m[0].slice(1).split(/[\s{]/)[0])) citations.add(m[1]);
+      for (const m of text.matchAll(/@(\w+)\s*\{\s*([^,\s]+)\s*,/g)) {
+        const entryType = m[1].toLowerCase();
+        if (entryType === 'string' || entryType === 'preamble' || entryType === 'comment') continue;
+        const key = m[2];
+        citations.add(key);
+        if (!citationDetails[key] && m.index !== undefined) {
+          const braceIdx = text.indexOf('{', m.index);
+          const block = extractBibEntryBlock(text, braceIdx);
+          const fields = parseBibFields(block);
+          const year = fields.year ?? fields.date?.match(/\b\d{4}\b/)?.[0];
+          const venue = fields.journal ?? fields.booktitle ?? fields.publisher ?? fields.school;
+          citationDetails[key] = {
+            file: f.path,
+            line: lineNumberAt(text, m.index),
+            type: entryType,
+            ...(fields.title ? { title: fields.title } : {}),
+            ...(fields.author ? { author: fields.author } : {}),
+            ...(year ? { year } : {}),
+            ...(venue ? { venue } : {}),
+          };
+        }
       }
     }
   }
-  return { labels: [...labels].sort(), citations: [...citations].sort(), commands: [...commands].sort() };
+  return {
+    labels: [...labels].sort(),
+    citations: [...citations].sort(),
+    commands: [...commands].sort(),
+    labelDetails,
+    citationDetails,
+  };
 }
 
 export interface NoteLink {

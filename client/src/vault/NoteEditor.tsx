@@ -13,6 +13,7 @@ import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { tags } from '@lezer/highlight';
 import { wsUrl } from '../api';
 import { noteTemplates, slashTemplates } from '../editor/templates';
+import { extractPastedImages } from '../editor/clipboard';
 import { displayName, type LocalUser } from '../user';
 import { isImage, isNote, noteName } from './links';
 import { livePreview, refreshPreview, type LinkClick, type LivePreviewOptions } from './livePreview';
@@ -99,6 +100,7 @@ interface Props {
   onStatus: (status: SyncStatus) => void;
   jump: { line: number; nonce: number } | null;
   handle: { current: NoteEditorHandle | null };
+  onPasteImages?: (files: File[]) => Promise<string[]>;
 }
 
 export const NoteEditor = memo(function NoteEditor(props: Props) {
@@ -201,6 +203,26 @@ export const NoteEditor = memo(function NoteEditor(props: Props) {
           (link) => cb.current.onOpenLink(link),
         ),
         autocompletion({ override: [linkCompletion, slashTemplates(noteTemplates)], icons: false }),
+        EditorView.domEventHandlers({
+          paste(e, v) {
+            if (v.state.readOnly || !cb.current.onPasteImages) return false;
+            const imgs = extractPastedImages(e);
+            if (!imgs.length) return false;
+            e.preventDefault();
+            void cb.current.onPasteImages(imgs).then((paths) => {
+              if (viewRef.current !== v || !paths.length) return;
+              const sel = v.state.selection.main;
+              const insert = paths.map((p) => `![[${p}]]`).join('\n');
+              v.dispatch({
+                changes: { from: sel.from, to: sel.to, insert },
+                selection: { anchor: sel.from + insert.length },
+                scrollIntoView: true,
+                userEvent: 'input.paste',
+              });
+            });
+            return true;
+          },
+        }),
         keymap.of([
           { key: 'Mod-b', run: wrapMarkdown('**') },
           { key: 'Mod-i', run: wrapMarkdown('*') },

@@ -118,6 +118,12 @@ const PATHS = {
       <path d="M14 3v5h5M9 13h6M9 17h4" />
     </>
   ),
+  history: (
+    <>
+      <path d="M3.5 12a8.5 8.5 0 1 0 2.3-5.8L3.5 8.5" />
+      <path d="M3.5 4v4.5H8M12 7.5v5l3.2 2" />
+    </>
+  ),
 } as const;
 
 export type IconName = keyof typeof PATHS;

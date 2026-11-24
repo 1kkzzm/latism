@@ -37,6 +37,12 @@ interface Props {
   target: EditTarget;
   /** Errors from the last compile in this file. */
   errors: CompileEntry[];
+  /** Extra errors (e.g. from clicking Fix with AI on a log line without a mapped line number). */
+  extraErrors?: CompileEntry[];
+  /** Optional preset instruction (e.g. from "Fix with AI"). */
+  initialInstruction?: string;
+  /** Start rewriting immediately on open. */
+  autoRun?: boolean;
   /** Writes the new text into the document; see EditorHandle.apply. */
   onApply: (text: string) => 'applied' | 'changed' | 'gone';
   onClose: () => void;
@@ -50,22 +56,39 @@ function visibleOutput(raw: string): string {
   return end === -1 ? body : body.slice(0, end);
 }
 
-export function AssistantDialog({ projectId, file, target, errors, onApply, onClose }: Props) {
-  const [instruction, setInstruction] = useState('');
+export function AssistantDialog({
+  projectId,
+  file,
+  target,
+  errors,
+  extraErrors,
+  initialInstruction,
+  autoRun,
+  onApply,
+  onClose,
+}: Props) {
+  const [instruction, setInstruction] = useState(initialInstruction ?? '');
   const [phase, setPhase] = useState<Phase>({ name: 'compose' });
   const [applyError, setApplyError] = useState<string | null>(null);
   const [, tick] = useState(0);
   const abort = useRef<AbortController | null>(null);
   const stream = useRef<HTMLPreElement>(null);
 
-  // Errors inside the target only; for the whole file, all of them.
-  const relevant = useMemo(
-    () =>
-      errors.filter(
-        (e) => e.level === 'error' && (target.whole || (e.line !== null && e.line >= target.fromLine && e.line <= target.toLine)),
-      ),
-    [errors, target],
-  );
+  // Errors inside the target only; plus any explicit error picked from the compile log.
+  const relevant = useMemo(() => {
+    const inside = errors.filter(
+      (e) => e.level === 'error' && (target.whole || (e.line !== null && e.line >= target.fromLine && e.line <= target.toLine)),
+    );
+    const seen = new Set(inside.map((e) => `${e.line ?? ''}:${e.message}`));
+    for (const extra of extraErrors ?? []) {
+      const k = `${extra.line ?? ''}:${extra.message}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        inside.push(extra);
+      }
+    }
+    return inside;
+  }, [errors, extraErrors, target]);
   const presets = relevant.length ? [...PRESETS, FIX_PRESET] : PRESETS;
   const tooLong = target.text.length > MAX_CHARS;
 
@@ -84,8 +107,9 @@ export function AssistantDialog({ projectId, file, target, errors, onApply, onCl
     if (el) el.scrollTop = el.scrollHeight;
   }, [output]);
 
-  const run = async () => {
-    if (!instruction.trim() || tooLong || running) return;
+  const run = async (override?: string) => {
+    const textPrompt = (override ?? instruction).trim();
+    if (!textPrompt || tooLong || running) return;
     const controller = new AbortController();
     abort.current = controller;
     setApplyError(null);
@@ -101,7 +125,7 @@ export function AssistantDialog({ projectId, file, target, errors, onApply, onCl
       await api.assist(
         projectId,
         {
-          instruction,
+          instruction: textPrompt,
           file,
           text: target.text,
           lines: target.whole ? undefined : { from: target.fromLine, to: target.toLine, total: target.lines },
@@ -114,6 +138,11 @@ export function AssistantDialog({ projectId, file, target, errors, onApply, onCl
       if (!controller.signal.aborted) setPhase({ name: 'error', message: (err as Error).message });
     }
   };
+
+  useEffect(() => {
+    if (autoRun && initialInstruction) void run(initialInstruction);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const stop = () => {
     abort.current?.abort();
@@ -188,7 +217,7 @@ export function AssistantDialog({ projectId, file, target, errors, onApply, onCl
           )}
           <div className="dialog-actions">
             <button className="btn" onClick={onClose}>Cancel</button>
-            <button className="btn btn-primary" onClick={run} disabled={!instruction.trim() || tooLong} title="Enter (Shift+Enter for new line)">
+            <button className="btn btn-primary" onClick={() => void run()} disabled={!instruction.trim() || tooLong} title="Enter (Shift+Enter for new line)">
               <Icon name="sparkle" />
               Rewrite
             </button>

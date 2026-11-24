@@ -18,6 +18,9 @@ import { lintGutter, lintKeymap, setDiagnostics, type Diagnostic } from '@codemi
 import type { CompileEntry } from '../api';
 import { wsUrl } from '../api';
 import { latexCompletion, latexLanguage, latexLanguageData, formattingKeymap, type ProjectSymbols } from '../editor/latex';
+import { latexHover } from '../editor/hover';
+import { extractPastedImages } from '../editor/clipboard';
+import { ensurePackages } from '../editor/templates';
 import { diffLines, hunksOf } from '../diff';
 import { displayName, type LocalUser } from '../user';
 
@@ -39,6 +42,8 @@ export interface EditTarget {
 export interface EditorHandle {
   /** The selected lines, or the whole file when nothing is selected. Edits are tracked from now on. */
   target(): EditTarget;
+  /** Selects a specific line range [fromLine..toLine] as an edit target for "Fix with AI". */
+  targetRange(fromLine: number, toLine: number): EditTarget;
   /**
    * Writes `text` over `target` as small edits, so collaborators' cursors elsewhere stay put. Refused
    * when someone changed that part in the meantime, or the editor was reopened since.
@@ -78,6 +83,10 @@ interface Props {
   handle?: { current: EditorHandle | null };
   /** Ctrl+K: open the assistant. */
   onAssistant?: () => void;
+  /** Paste images from clipboard: uploads to images/ and returns saved paths. */
+  onPasteImages?: (files: File[]) => Promise<string[]>;
+  /** Jump to another project file and line (used by \ref / \cite hover cards). */
+  onOpenFile?: (file: string, line: number) => void;
 }
 
 export const Editor = memo(function Editor(props: Props) {
@@ -144,6 +153,82 @@ export const Editor = memo(function Editor(props: Props) {
         latexLanguage,
         latexLanguageData,
         latexCompletion(() => cb.current.symbols()),
+        latexHover({
+          projectId: props.projectId,
+          currentFile: () => cb.current.filePath,
+          getSymbols: () => cb.current.symbols(),
+          onJump: (f, l) => cb.current.onOpenFile?.(f, l),
+        }),
+        EditorView.domEventHandlers({
+          paste(e, v) {
+            if (v.state.readOnly || !cb.current.onPasteImages) return false;
+            const imgs = extractPastedImages(e);
+            if (!imgs.length) return false;
+            e.preventDefault();
+            void cb.current.onPasteImages(imgs).then((paths) => {
+              if (viewRef.current !== v || !paths.length) return;
+              const sel = v.state.selection.main;
+              const curLine = v.state.doc.lineAt(sel.from);
+              const beforeOnLine = curLine.text.slice(0, sel.from - curLine.from);
+              const inInclude = /\\includegraphics(?:\[[^\]]*\])?\{[^}]*$/.test(beforeOnLine);
+              const docText = v.state.doc.toString();
+              const isBeamer = /\\documentclass(?:\[[^\]]*\])?\{beamer\}/.test(docText);
+              const isMd = /\.md$/i.test(cb.current.filePath);
+
+              if (isMd) {
+                const insert = paths.map((p) => `![[${p}]]`).join('\n');
+                v.dispatch({
+                  changes: { from: sel.from, to: sel.to, insert },
+                  selection: { anchor: sel.from + insert.length },
+                  scrollIntoView: true,
+                  userEvent: 'input.paste',
+                });
+                return;
+              }
+              if (inInclude) {
+                const insert = paths[0];
+                v.dispatch({
+                  changes: { from: sel.from, to: sel.to, insert },
+                  selection: { anchor: sel.from + insert.length },
+                  scrollIntoView: true,
+                  userEvent: 'input.paste',
+                });
+                return;
+              }
+              const shift = ensurePackages(v, ['graphicx'], sel.from);
+              const at = sel.from + shift;
+              const to = sel.to + shift;
+              if (isBeamer) {
+                const insert = paths
+                  .map((p) => `\\begin{center}\n  \\includegraphics[width=0.75\\textwidth]{${p}}\n\\end{center}\n`)
+                  .join('\n');
+                v.dispatch({
+                  changes: { from: at, to, insert },
+                  selection: { anchor: at + insert.length },
+                  scrollIntoView: true,
+                  userEvent: 'input.paste',
+                });
+                return;
+              }
+              const blocks = paths.map((p) => {
+                const slug = p.split('/').pop()!.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '-');
+                return `\\begin{figure}[htbp]\n  \\centering\n  \\includegraphics[width=0.8\\linewidth]{${p}}\n  \\caption{Caption}\n  \\label{fig:${slug}}\n\\end{figure}\n`;
+              });
+              const insert = blocks.join('\n');
+              const capToken = '\\caption{';
+              const capIdx = insert.indexOf(capToken);
+              const anchor = capIdx !== -1 ? at + capIdx + capToken.length : at + insert.length;
+              const head = capIdx !== -1 ? anchor + 'Caption'.length : anchor;
+              v.dispatch({
+                changes: { from: at, to, insert },
+                selection: { anchor, head },
+                scrollIntoView: true,
+                userEvent: 'input.paste',
+              });
+            });
+            return true;
+          },
+        }),
         keymap.of([
           { key: 'Mod-s', preventDefault: true, run: () => (cb.current.onCompile(), true) },
           { key: 'Mod-Enter', preventDefault: true, run: () => (cb.current.onCompile(), true) },
@@ -184,6 +269,21 @@ export const Editor = memo(function Editor(props: Props) {
     const view = new EditorView({ state, parent: host.current! });
     viewRef.current = view;
 
+    const makeTarget = (from: number, to: number, whole: boolean): EditTarget => {
+      const { doc } = view.state;
+      const target: EditTarget = {
+        whole,
+        from,
+        to,
+        text: doc.sliceString(from, to),
+        fromLine: doc.lineAt(from).number,
+        toLine: doc.lineAt(to).number,
+        lines: doc.lines,
+      };
+      tracked = { target, changes: ChangeSet.empty(doc.length) };
+      return target;
+    };
+
     const handle: EditorHandle = {
       target() {
         const { doc, selection } = view.state;
@@ -196,17 +296,13 @@ export const Editor = memo(function Editor(props: Props) {
           from = doc.lineAt(sel.from).from;
           to = doc.lineAt(end).to;
         }
-        const target: EditTarget = {
-          whole: sel.empty,
-          from,
-          to,
-          text: doc.sliceString(from, to),
-          fromLine: doc.lineAt(from).number,
-          toLine: doc.lineAt(to).number,
-          lines: doc.lines,
-        };
-        tracked = { target, changes: ChangeSet.empty(doc.length) };
-        return target;
+        return makeTarget(from, to, sel.empty);
+      },
+      targetRange(fromLine, toLine) {
+        const { doc } = view.state;
+        const a = Math.min(Math.max(1, fromLine), doc.lines);
+        const b = Math.min(Math.max(a, toLine), doc.lines);
+        return makeTarget(doc.line(a).from, doc.line(b).to, a === 1 && b === doc.lines);
       },
       apply(target, text) {
         if (!tracked || tracked.target !== target) return 'gone';

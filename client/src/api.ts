@@ -168,6 +168,59 @@ export interface ConnectedApp {
   lastUsed: number | null;
 }
 
+export interface LabelDetail {
+  file: string;
+  line: number;
+  context: string;
+}
+
+export interface CitationDetail {
+  file: string;
+  line: number;
+  type?: string;
+  title?: string;
+  author?: string;
+  year?: string;
+  venue?: string;
+}
+
+export interface ProjectSymbolsResponse {
+  labels: string[];
+  citations: string[];
+  commands?: string[];
+  labelDetails?: Record<string, LabelDetail>;
+  citationDetails?: Record<string, CitationDetail>;
+}
+
+export interface SnapshotMeta {
+  id: string;
+  label: string;
+  by: string | null;
+  createdAt: string;
+  auto?: boolean;
+  fileCount: number;
+  totalBytes: number;
+}
+
+export interface SnapshotFileStatus {
+  path: string;
+  status: 'modified' | 'added' | 'deleted' | 'unchanged';
+  isText: boolean;
+  size: number;
+}
+
+export interface SnapshotDetail {
+  snapshot: SnapshotMeta;
+  files: SnapshotFileStatus[];
+}
+
+export interface SnapshotDiff {
+  path: string;
+  isText: boolean;
+  snapshotText: string;
+  currentText: string;
+}
+
 export const api = {
   /** Who is signed in; null when sign-in is required and nobody is (the home page is shown). */
   me: async (): Promise<Session | null> => {
@@ -227,9 +280,25 @@ export const api = {
   deleteFile: (id: string, path: string) =>
     request<void>(`${p(id)}/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
   links: (id: string) => request<Record<string, NoteLink[]>>(`${p(id)}/links`),
-  symbols: (id: string) => request<{ labels: string[]; citations: string[]; commands?: string[] }>(`${p(id)}/symbols`),
+  symbols: (id: string) => request<ProjectSymbolsResponse>(`${p(id)}/symbols`),
   search: (id: string, query: string, limit = 80) =>
     request<SearchResult>(`${p(id)}/search?${new URLSearchParams({ q: query, limit: String(limit) })}`),
+
+  snapshots: (id: string) => request<SnapshotMeta[]>(`${p(id)}/snapshots`),
+  createSnapshot: (id: string, label: string, by: string) =>
+    request<SnapshotMeta>(`${p(id)}/snapshots`, json('POST', { label, by })),
+  snapshot: (id: string, snapId: string) => request<SnapshotDetail>(`${p(id)}/snapshots/${snapId}`),
+  snapshotDiff: (id: string, snapId: string, path: string) =>
+    request<SnapshotDiff>(`${p(id)}/snapshots/${snapId}/diff?path=${encodeURIComponent(path)}`),
+  restoreSnapshot: (id: string, snapId: string, by: string, path?: string) =>
+    request<{ restored: number; safetySnapshotId: string | null }>(
+      `${p(id)}/snapshots/${snapId}/restore`,
+      json('POST', { by, ...(path ? { path } : {}) }),
+    ),
+  deleteSnapshot: (id: string, snapId: string) =>
+    request<void>(`${p(id)}/snapshots/${snapId}`, { method: 'DELETE' }),
+  exportVaultToLatex: (id: string, note: string) =>
+    request<ProjectMeta>(`${p(id)}/export-latex`, json('POST', { note })),
 
   /** `file`: the open .tex file to compile (or whose root document to compile). */
   compile: (id: string, by: string, quick = false, file?: string | null) =>

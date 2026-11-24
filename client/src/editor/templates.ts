@@ -116,7 +116,7 @@ const hasPackage = (doc: string, pkg: string) =>
  * many characters went in before `pos`. Files without a \documentclass are left alone: their
  * preamble is in the main file.
  */
-function addPackages(view: EditorView, packages: string[], pos: number): number {
+export function ensurePackages(view: EditorView, packages: string[], pos: number): number {
   const doc = view.state.doc.toString();
   const missing = packages.filter((p) => !hasPackage(doc, p));
   if (!missing.length) return 0;
@@ -151,7 +151,7 @@ export function slashTemplates(templates: Template[] | (() => Template[])) {
           detail: t.detail ?? (t.packages?.length ? t.packages.join(', ') : undefined),
           type: 'text',
           apply: (view, completion, from, to) => {
-            const shift = t.packages ? addPackages(view, t.packages, from) : 0;
+            const shift = t.packages ? ensurePackages(view, t.packages, from) : 0;
             // Replace the "/" too.
             snippet(t.body)(view, completion, from - 1 + shift, to + shift);
           },

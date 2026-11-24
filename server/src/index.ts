@@ -24,6 +24,10 @@ import { relinkAfterMove } from './relink.js';
 import { backlinksTo, searchProject } from './search.js';
 import { handleMcp } from './mcp.js';
 import { githubRoutes } from './github.js';
+import { convertNoteToLatex } from './markdownToLatex.js';
+import {
+  createSnapshot, deleteSnapshot, diffSnapshotFile, inspectSnapshot, listSnapshots, maybeAutoSnapshot, restoreSnapshot,
+} from './snapshots.js';
 import {
   OAuthError, appsFor, authorizationServerMetadata, disconnectApp, checkAuthorize, consentPage, errorPage, exchangeToken, issueCode,
   protectedResourceMetadata, redirectWith, registerClient, siteOrigin, type AuthorizeRequest,
@@ -129,10 +133,10 @@ api.use('/projects/:id', async (req, res, next) => {
   const role = roleFor(await getProject(id(req)), userOf(res));
   if (!role) throw new HttpError(404, 'Project not found');
   res.locals.role = role;
-  // Viewers only read. They may still copy the project for themselves and leave it.
+  // Viewers only read. They may still copy the project for themselves, export a note as their own project, and leave it.
   const viewerAllowed =
     req.method === 'GET' ||
-    (req.method === 'POST' && req.path === '/duplicate') ||
+    (req.method === 'POST' && (req.path === '/duplicate' || req.path === '/export-latex')) ||
     (req.method === 'DELETE' && req.path === '/members');
   if (!canEdit(role) && !viewerAllowed) throw new HttpError(403, 'You can only view this project');
   next();
@@ -467,7 +471,68 @@ api.post('/projects/:id/compile', async (req, res) => {
   broadcast(id(req), { type: 'compiling', by, ...(requestedFile ? { mainFile: requestedFile } : {}) });
   const result = await compileProject(id(req), { quick: req.body?.quick === true, file: requestedFile });
   broadcast(id(req), { type: 'compiled', by, buildId: result.buildId, status: result.status, mainFile: result.mainFile });
+  if (result.pdf) void maybeAutoSnapshot(id(req), by);
   res.json(result);
+});
+
+// ------------------------------------------------------------ version history (snapshots)
+
+api.get('/projects/:id/snapshots', async (req, res) => res.json(await listSnapshots(id(req))));
+api.post('/projects/:id/snapshots', async (req, res) =>
+  res.status(201).json(
+    await createSnapshot(id(req), {
+      label: typeof req.body?.label === 'string' ? req.body.label : undefined,
+      by: userOf(res).email ?? clientName(req),
+    }),
+  ),
+);
+api.get('/projects/:id/snapshots/:snapId', async (req, res) =>
+  res.json(await inspectSnapshot(id(req), String(req.params.snapId))),
+);
+api.get('/projects/:id/snapshots/:snapId/diff', async (req, res) =>
+  res.json(await diffSnapshotFile(id(req), String(req.params.snapId), String(req.query.path ?? ''))),
+);
+api.post('/projects/:id/snapshots/:snapId/restore', async (req, res) =>
+  res.json(
+    await restoreSnapshot(id(req), String(req.params.snapId), {
+      path: typeof req.body?.path === 'string' ? req.body.path : undefined,
+      by: userOf(res).email ?? clientName(req),
+    }),
+  ),
+);
+api.delete('/projects/:id/snapshots/:snapId', async (req, res) => {
+  await deleteSnapshot(id(req), String(req.params.snapId));
+  res.status(204).end();
+});
+
+// ------------------------------------------------------------ Vault -> LaTeX export
+
+api.post('/projects/:id/export-latex', async (req, res) => {
+  if (!(await mayCreate(userOf(res)))) throw new HttpError(403, INVITE_ONLY);
+  const meta = await getProject(id(req));
+  if (kindOf(meta) !== 'vault') throw new HttpError(400, 'Only vault notes can be exported to LaTeX');
+  flushProject(id(req));
+  const noteRel = normalizeRel(typeof req.body?.note === 'string' && req.body.note.trim() ? req.body.note : meta.mainFile);
+  const note = resolveInProject(id(req), noteRel);
+  const markdown = await fs.readFile(note.abs, 'utf8').catch(() => {
+    throw new HttpError(404, `"${note.rel}" not found`);
+  });
+  const title = path.posix.basename(note.rel, '.md');
+  const vaultFiles = (await listFiles(id(req))).filter((f) => f.type === 'file').map((f) => f.path);
+  const { mainTex, assets } = await convertNoteToLatex({
+    title,
+    markdown,
+    notePath: note.rel,
+    vaultFiles,
+    readVaultFile: (rel) => fs.readFile(resolveInProject(id(req), rel).abs).catch(() => null),
+  });
+  const created = await createProjectFromFiles(
+    title,
+    [{ path: 'main.tex', data: Buffer.from(mainTex, 'utf8') }, ...assets],
+    userOf(res).email,
+    'latex',
+  );
+  res.status(201).json(created);
 });
 
 api.post('/projects/:id/clear-cache', async (req, res) => {

@@ -192,9 +192,11 @@
   .inline-title { font-size: 28px; }
   .view-header .icon-btn { width: 34px; height: 34px; }
   .vault-side .tree-row { height: 40px; }
-  .view-only-label { display: none; }
+  .view-only-label, .vault-count, .vault-export-label { display: none; }
   .view-title { padding: 0 4px; }
 }
+.vault-count { white-space: nowrap; }
+.vault-export-btn { flex-shrink: 0; margin-right: 2px; }
 @media (prefers-reduced-motion: reduce) {
   .switcher { animation: fade 0.12s ease-out; }
 }

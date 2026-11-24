@@ -9,6 +9,8 @@ interface Props {
   onClose: () => void;
   /** Omitted for viewers, who cannot rebuild. */
   onClearCache?: () => void;
+  /** Opens the AI assistant pre-loaded to fix this error. */
+  onFixWithAi?: (entry: CompileEntry) => void;
 }
 
 const LEVEL_LABEL: Record<CompileEntry['level'], string> = {
@@ -33,7 +35,7 @@ function hintFor(message: string): string | null {
   return null;
 }
 
-export function LogPanel({ result, onJump, onClose, onClearCache }: Props) {
+export function LogPanel({ result, onJump, onClose, onClearCache, onFixWithAi }: Props) {
   const [tab, setTab] = useState<'issues' | 'raw'>('issues');
   const [showTypesetting, setShowTypesetting] = useState(false);
   const entries = result?.entries ?? [];
@@ -87,8 +89,24 @@ export function LogPanel({ result, onJump, onClose, onClearCache }: Props) {
             {visible.map((e, i) => {
               const hint = e.level === 'error' ? hintFor(e.message) : null;
               const canJump = e.file !== null && e.line !== null;
-              const body = (
-                <>
+              return (
+                <div
+                  key={i}
+                  role={canJump ? 'button' : undefined}
+                  tabIndex={canJump ? 0 : undefined}
+                  className={`log-entry log-${e.level} ${canJump ? 'clickable' : ''}`}
+                  onClick={canJump ? () => onJump(e.file!, e.line!) : undefined}
+                  onKeyDown={
+                    canJump
+                      ? (ev) => {
+                          if (ev.key === 'Enter' || ev.key === ' ') {
+                            ev.preventDefault();
+                            onJump(e.file!, e.line!);
+                          }
+                        }
+                      : undefined
+                  }
+                >
                   <span className="log-entry-head">
                     <Slug level={e.level} />
                     <span className="log-level">{LEVEL_LABEL[e.level]}</span>
@@ -99,6 +117,20 @@ export function LogPanel({ result, onJump, onClose, onClearCache }: Props) {
                       </span>
                     )}
                     {canJump && <span className="log-jump">Go to line</span>}
+                    {e.level === 'error' && onFixWithAi && (
+                      <button
+                        type="button"
+                        className="btn-small log-fix-btn"
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          onFixWithAi(e);
+                        }}
+                        title="Ask the AI assistant to fix this error"
+                      >
+                        <Icon name="sparkle" size={12} />
+                        Fix with AI
+                      </button>
+                    )}
                   </span>
                   <span className="log-message">{e.message}</span>
                   {hint && (
@@ -107,15 +139,6 @@ export function LogPanel({ result, onJump, onClose, onClearCache }: Props) {
                     </span>
                   )}
                   {e.content && <span className="log-context">{e.content}</span>}
-                </>
-              );
-              return canJump ? (
-                <button key={i} className={`log-entry log-${e.level} clickable`} onClick={() => onJump(e.file!, e.line!)}>
-                  {body}
-                </button>
-              ) : (
-                <div key={i} className={`log-entry log-${e.level}`}>
-                  {body}
                 </div>
               );
             })}

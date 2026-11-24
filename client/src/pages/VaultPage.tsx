@@ -10,7 +10,10 @@ import { ShareByEmailDialog, ShareDialog } from '../components/Share';
 import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
 import { AgentChips } from '../components/AgentChips';
 import { GitHubDialog } from '../components/GitHub';
+import { SnapshotsDialog } from '../components/Snapshots';
 import { Divider } from '../components/Divider';
+import { uploadPastedImages } from '../editor/clipboard';
+import { countMarkdownWords } from '../wordCount';
 import { useSession } from '../session';
 import { useUser } from '../user';
 import { NoteEditor, type NoteEditorHandle, type SyncStatus } from '../vault/NoteEditor';
@@ -107,6 +110,8 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [githubOpen, setGithubOpen] = useState(false);
+  const [snapshotsOpen, setSnapshotsOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [shareVersion, setShareVersion] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [history, setHistory] = useState<{ back: string[]; forward: string[] }>({ back: [], forward: [] });
@@ -545,8 +550,39 @@ export function VaultPage({ projectId }: { projectId: string }) {
 
   const liveText = textFor === active ? text : '';
   const headings = useMemo(() => headingsOf(liveText), [liveText]);
+  const noteStats = useMemo(() => countMarkdownWords(liveText), [liveText]);
   const minLevel = Math.min(...headings.map((h) => h.level));
   const currentHeading = headings.reduce((acc, h, i) => (h.line <= cursorLine ? i : acc), -1);
+
+  const filesRef = useRef(files);
+  filesRef.current = files;
+  const pasteImages = useCallback(
+    async (blobs: File[]) => {
+      try {
+        const paths = await uploadPastedImages(projectId, blobs, filesRef.current);
+        await refreshFiles();
+        toast(`Pasted ${paths.join(', ')}`);
+        return paths;
+      } catch (err) {
+        fail(err);
+        return [];
+      }
+    },
+    [projectId, refreshFiles, toast, fail],
+  );
+
+  const exportToLatex = useCallback(async () => {
+    const note = activeRef.current;
+    if (!note || exporting) return;
+    setExporting(true);
+    try {
+      const created = await api.exportVaultToLatex(projectId, note);
+      navigate(`/project/${created.id}`);
+    } catch (err) {
+      fail(err);
+      setExporting(false);
+    }
+  }, [projectId, exporting, fail]);
 
   const html = useMemo(() => {
     const fn = renderFnRef.current;
@@ -651,6 +687,9 @@ export function VaultPage({ projectId }: { projectId: string }) {
           aria-label={connected ? 'Connected' : 'Disconnected, retrying'}
           title={connected ? 'Connected' : 'Disconnected, retrying…'}
         />
+        <button className="ribbon-btn" onClick={() => setSnapshotsOpen(true)} aria-label="Version history" title="Version history & snapshots">
+          <Icon name="history" size={18} />
+        </button>
         {editable && (
           <button className="ribbon-btn" onClick={() => setGithubOpen(true)} aria-label="GitHub" title="Push to and pull from GitHub">
             <Icon name="github" size={17} />
@@ -721,14 +760,33 @@ export function VaultPage({ projectId }: { projectId: string }) {
             </span>
           )}
           {isActiveNote && (
-            <button
-              className="icon-btn"
-              onClick={() => setMode(mode === 'edit' ? 'read' : 'edit')}
-              aria-label={mode === 'edit' ? 'Reading view (Ctrl+E)' : 'Editing view (Ctrl+E)'}
-              title={mode === 'edit' ? 'Reading view (Ctrl+E)' : 'Editing view (Ctrl+E)'}
-            >
-              <Icon name={mode === 'edit' ? 'book' : 'pencil'} />
-            </button>
+            <>
+              <span
+                className="muted small tabular vault-count"
+                title={`${noteStats.words.toLocaleString()} words · ${noteStats.chars.toLocaleString()} characters · ~${noteStats.minutes} min read`}
+              >
+                {noteStats.words.toLocaleString()} {noteStats.words === 1 ? 'word' : 'words'}
+              </span>
+              {(session.canCreate ?? true) && (
+                <button
+                  className="btn-small vault-export-btn"
+                  onClick={() => void exportToLatex()}
+                  disabled={exporting}
+                  title="Convert this note (and its images) into a new LaTeX project"
+                >
+                  <Icon name="pdf" size={14} />
+                  <span className="vault-export-label">{exporting ? 'Exporting…' : 'Export to LaTeX'}</span>
+                </button>
+              )}
+              <button
+                className="icon-btn"
+                onClick={() => setMode(mode === 'edit' ? 'read' : 'edit')}
+                aria-label={mode === 'edit' ? 'Reading view (Ctrl+E)' : 'Editing view (Ctrl+E)'}
+                title={mode === 'edit' ? 'Reading view (Ctrl+E)' : 'Editing view (Ctrl+E)'}
+              >
+                <Icon name={mode === 'edit' ? 'book' : 'pencil'} />
+              </button>
+            </>
           )}
           <button className="icon-btn" onClick={toggleRight} aria-label={rightOpen ? 'Hide links and outline' : 'Show links and outline'} aria-pressed={rightOpen} title={rightOpen ? 'Hide links and outline' : 'Show links and outline'}>
             <Icon name="panelRight" />
@@ -782,6 +840,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
                   onStatus={handleNoteStatus}
                   jump={jump}
                   handle={editor}
+                  onPasteImages={editable ? pasteImages : undefined}
                 />
               </div>
               {mode === 'read' && (
@@ -896,6 +955,19 @@ export function VaultPage({ projectId }: { projectId: string }) {
           kind="vault"
           onOpen={(p, line) => openNote(p, null, line)}
           onClose={() => setSearchOpen(false)}
+        />
+      )}
+
+      {snapshotsOpen && (
+        <SnapshotsDialog
+          projectId={projectId}
+          editable={editable}
+          by={session.email ?? (user.name || 'You')}
+          onRestored={() => {
+            void loadProject();
+            refreshLinks();
+          }}
+          onClose={() => setSnapshotsOpen(false)}
         />
       )}
 

@@ -3,6 +3,7 @@
  * (commands, project macros, environments, smart \end, \usepackage, \ref labels, \cite keys)
  * and formatting shortcuts.
  */
+import type { CitationDetail, LabelDetail } from '../api';
 import { StreamLanguage } from '@codemirror/language';
 import { stex } from '@codemirror/legacy-modes/mode/stex';
 import {
@@ -212,6 +213,8 @@ export interface ProjectSymbols {
   labels: string[];
   citations: string[];
   commands?: string[];
+  labelDetails?: Record<string, LabelDetail>;
+  citationDetails?: Record<string, CitationDetail>;
   files: string[];
 }
 
