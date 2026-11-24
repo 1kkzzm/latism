@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { api, type Session } from './api';
 import { DialogProvider } from './components/Dialog';
 import { EditorPage } from './pages/EditorPage';
@@ -7,7 +7,10 @@ import { ProjectList } from './pages/ProjectList';
 import { SessionContext, nameFromEmail } from './session';
 import { setUserName, useUser } from './user';
 
-/** Hash routes: "#/" lists projects, "#/project/<id>" opens the editor. */
+// The vault workspace (Markdown, KaTeX, highlighting) loads only when a vault is opened.
+const VaultPage = lazy(() => import('./pages/VaultPage').then((m) => ({ default: m.VaultPage })));
+
+/** Hash routes: "#/" lists projects, "#/vaults" lists vaults, "#/project/<id>" and "#/vault/<id>" open them. */
 function useRoute(): string {
   const [hash, setHash] = useState(location.hash);
   useEffect(() => {
@@ -50,10 +53,19 @@ export function App() {
   if (session === null) return <Landing />;
 
   const project = route.match(/^\/project\/([a-z0-9]+)/)?.[1];
+  const vault = route.match(/^\/vault\/([a-z0-9]+)/)?.[1];
   return (
     <SessionContext.Provider value={session}>
       <DialogProvider>
-        {project ? <EditorPage key={project} projectId={project} /> : <ProjectList />}
+        {project ? (
+          <EditorPage key={project} projectId={project} />
+        ) : vault ? (
+          <Suspense fallback={null}>
+            <VaultPage key={vault} projectId={vault} />
+          </Suspense>
+        ) : (
+          <ProjectList section={route === '/vaults' ? 'vault' : 'latex'} />
+        )}
       </DialogProvider>
     </SessionContext.Provider>
   );

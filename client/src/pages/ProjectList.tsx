@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, canEdit, canManage, zipUrl, type ProjectMeta, type TemplateInfo } from '../api';
+import { api, canEdit, canManage, kindOf, zipUrl, type ProjectKind, type ProjectMeta, type TemplateInfo } from '../api';
 import { Modal, useDialog } from '../components/Dialog';
 import { Icon } from '../components/Icon';
 import { AppearanceToggle, Wordmark } from '../components/Marks';
@@ -16,7 +16,30 @@ function relativeTime(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US');
 }
 
-export function ProjectList() {
+/** The two sections of the list: LaTeX projects ("#/") and vaults of Markdown notes ("#/vaults"). */
+const SECTION = {
+  latex: {
+    tab: 'LaTeX',
+    route: '#/',
+    open: 'project',
+    noun: 'project',
+    blurb: 'Write and compile LaTeX, collaborate in real time.',
+    importTitle: 'For example a .zip downloaded from Overleaf',
+  },
+  vault: {
+    tab: 'Vaults',
+    route: '#/vaults',
+    open: 'vault',
+    noun: 'vault',
+    blurb: 'Markdown notes that link to each other, edited together in real time.',
+    importTitle: 'A .zip of a folder of Markdown notes',
+  },
+} as const;
+
+export const openUrl = (p: { id: string; kind?: ProjectKind }) => `#/${SECTION[kindOf(p)].open}/${p.id}`;
+
+export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
+  const sec = SECTION[section];
   const dialog = useDialog();
   const session = useSession();
   const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
@@ -36,11 +59,11 @@ export function ProjectList() {
     api.info().then((i) => setTexInfo(i.tex)).catch(() => setTexInfo(null));
   }, []);
 
-  const open = (id: string) => (location.hash = `#/project/${id}`);
+  const open = (p: ProjectMeta) => (location.hash = openUrl(p));
 
   const importZip = async (file: File) => {
     try {
-      open((await api.importZip(file)).id);
+      open(await api.importZip(file, section));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -87,7 +110,8 @@ export function ProjectList() {
     load();
   };
 
-  const filtered = (projects ?? []).filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const mine = (projects ?? []).filter((p) => kindOf(p) === section);
+  const filtered = mine.filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()));
   // Signed in but not invited yet: nothing to start, only what gets shared later.
   const canCreate = session.canCreate !== false;
 
@@ -97,7 +121,7 @@ export function ProjectList() {
         <div className="brand-row">
           <div>
             <Wordmark as="h1" />
-            <p className="muted">Write and compile LaTeX, collaborate in real time.</p>
+            <p className="muted">{sec.blurb}</p>
           </div>
         </div>
         {session.email && (
@@ -110,7 +134,7 @@ export function ProjectList() {
           <AppearanceToggle className="btn btn-icon" />
           {canCreate && (
             <>
-              <button className="btn" onClick={() => zipInput.current?.click()} title="For example a .zip downloaded from Overleaf">
+              <button className="btn" onClick={() => zipInput.current?.click()} title={sec.importTitle}>
                 <Icon name="upload" />
                 Import .zip
               </button>
@@ -127,14 +151,22 @@ export function ProjectList() {
               />
               <button className="btn btn-primary" onClick={() => setCreating(true)}>
                 <Icon name="plus" />
-                New project
+                New {sec.noun}
               </button>
             </>
           )}
         </div>
       </header>
 
-      {texInfo === null && (
+      <nav className="section-tabs" aria-label="Sections">
+        {(Object.keys(SECTION) as ProjectKind[]).map((k) => (
+          <a key={k} className="section-tab" href={SECTION[k].route} aria-current={k === section ? 'page' : undefined}>
+            {SECTION[k].tab}
+          </a>
+        ))}
+      </nav>
+
+      {texInfo === null && section === 'latex' && (
         <div className="banner banner-error" role="alert">
           <code>latexmk</code> was not found on the server. Install MiKTeX or TeX Live to compile documents.
         </div>
@@ -149,31 +181,35 @@ export function ProjectList() {
       )}
 
       <main className="list-main">
-        {projects && projects.length > 0 && (
+        {mine.length > 0 && (
           <label className="search">
             <Icon name="search" className="search-icon" />
             <input
               className="text-input"
               type="search"
-              aria-label="Search projects"
-              placeholder="Search projects…"
+              aria-label={`Search ${sec.noun}s`}
+              placeholder={`Search ${sec.noun}s…`}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
           </label>
         )}
         {projects === null && <p className="muted">Loading…</p>}
-        {projects?.length === 0 && canCreate && (
+        {projects && mine.length === 0 && canCreate && (
           <div className="empty-state">
-            <h2>No projects yet</h2>
-            <p className="muted">Create your first project from a template, or import a .zip (for example from Overleaf).</p>
+            <h2>No {sec.noun}s yet</h2>
+            <p className="muted">
+              {section === 'vault'
+                ? 'A vault is a folder of Markdown notes that link to each other. Start an empty one, or import a .zip of notes.'
+                : 'Create your first project from a template, or import a .zip (for example from Overleaf).'}
+            </p>
             <button className="btn btn-primary" onClick={() => setCreating(true)}>
               <Icon name="plus" />
-              Create project
+              Create {sec.noun}
             </button>
           </div>
         )}
-        {projects?.length === 0 && !canCreate && (
+        {projects && mine.length === 0 && !canCreate && (
           <div className="empty-state">
             <h2>Nothing shared with you yet</h2>
             <p className="muted">
@@ -182,21 +218,21 @@ export function ProjectList() {
             </p>
           </div>
         )}
-        {projects && projects.length > 0 && filtered.length === 0 && (
-          <p className="muted no-results">No project matches “{query.trim()}”.</p>
+        {mine.length > 0 && filtered.length === 0 && (
+          <p className="muted no-results">No {sec.noun} matches “{query.trim()}”.</p>
         )}
         {filtered.length > 0 && (
-          <div className="project-table" role="table" aria-label="Projects">
+          <div className={`project-table ${section === 'vault' ? 'vaults' : ''}`} role="table" aria-label={section === 'vault' ? 'Vaults' : 'Projects'}>
             <div className="project-row project-head" role="row">
-              <span role="columnheader">Project</span>
-              <span role="columnheader">Compiler</span>
+              <span role="columnheader">{section === 'vault' ? 'Vault' : 'Project'}</span>
+              {section === 'latex' && <span role="columnheader">Compiler</span>}
               <span role="columnheader">Last modified</span>
               <span role="columnheader" className="sr-only">Actions</span>
             </div>
             {filtered.map((p) => (
               <div key={p.id} className="project-row" role="row">
                 <span role="cell" className="project-title">
-                  <a className="project-link" href={`#/project/${p.id}`}>{p.name}</a>
+                  <a className="project-link" href={openUrl(p)}>{p.name}</a>
                   {(p.role === 'editor' || p.role === 'viewer') && p.owner && (
                     <span className="project-sub">
                       Shared by {p.owner}
@@ -218,7 +254,7 @@ export function ProjectList() {
                     </span>
                   )}
                 </span>
-                <span role="cell" className="muted project-engine">{ENGINE_LABEL[p.engine]}</span>
+                {section === 'latex' && <span role="cell" className="muted project-engine">{ENGINE_LABEL[p.engine]}</span>}
                 <span role="cell" className="muted project-time tabular" title={new Date(p.updatedAt).toLocaleString()}>
                   {relativeTime(p.updatedAt)}
                 </span>
@@ -252,11 +288,12 @@ export function ProjectList() {
 
       {creating && (
         <NewProjectDialog
-          templates={templates}
+          kind={section}
+          templates={templates.filter((t) => kindOf(t) === section)}
           onClose={() => setCreating(false)}
           onCreate={async (name, template) => {
             try {
-              open((await api.createProject(name, template)).id);
+              open(await api.createProject(name, template));
             } catch (e) {
               setError((e as Error).message);
               setCreating(false);
@@ -269,38 +306,41 @@ export function ProjectList() {
 }
 
 function NewProjectDialog({
+  kind,
   templates,
   onClose,
   onCreate,
 }: {
+  kind: ProjectKind;
   templates: TemplateInfo[];
   onClose: () => void;
   onCreate: (name: string, template: string) => void;
 }) {
   const [name, setName] = useState('');
-  const [template, setTemplate] = useState(templates.find((t) => t.id === 'report')?.id ?? templates[0]?.id ?? 'blank');
+  const vault = kind === 'vault';
+  const [template, setTemplate] = useState(templates.find((t) => t.id === 'report')?.id ?? templates[0]?.id ?? (vault ? 'vault' : 'blank'));
   const [busy, setBusy] = useState(false);
 
   const submit = () => {
     if (busy) return;
     setBusy(true);
-    onCreate(name.trim() || 'Untitled project', template);
+    onCreate(name.trim() || (vault ? 'Untitled vault' : 'Untitled project'), template);
   };
 
   return (
-    <Modal title="New project" onClose={onClose} wide>
-      <label className="field-label" htmlFor="project-name">Project name</label>
+    <Modal title={vault ? 'New vault' : 'New project'} onClose={onClose} wide={!vault}>
+      <label className="field-label" htmlFor="project-name">{vault ? 'Vault name' : 'Project name'}</label>
       <input
         id="project-name"
         className="text-input"
         autoFocus
-        placeholder="e.g. Internship report"
+        placeholder={vault ? 'e.g. Course notes' : 'e.g. Internship report'}
         value={name}
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => e.key === 'Enter' && submit()}
       />
-      <div className="field-label">Template</div>
-      <div className="template-grid">
+      {!vault && <div className="field-label">Template</div>}
+      {!vault && <div className="template-grid">
         {templates.map((t) => (
           <button
             key={t.id}
@@ -313,10 +353,10 @@ function NewProjectDialog({
             <span className="template-desc">{t.description}</span>
           </button>
         ))}
-      </div>
+      </div>}
       <div className="dialog-actions">
         <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn btn-primary" onClick={submit} disabled={busy}>{busy ? 'Creating…' : 'Create project'}</button>
+        <button className="btn btn-primary" onClick={submit} disabled={busy}>{busy ? 'Creating…' : vault ? 'Create vault' : 'Create project'}</button>
       </div>
     </Modal>
   );

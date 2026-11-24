@@ -69,6 +69,10 @@ interface Props {
   readOnly?: boolean;
   /** Worst problem per file from the last compile, drawn as an overfull slug. */
   issues?: Record<string, Severity>;
+  /** Replaces the "Files" panel label (a vault shows its name). */
+  title?: React.ReactNode;
+  /** A vault: notes are listed by name, without the .md extension or a type chip. */
+  notes?: boolean;
 }
 
 export function FileTree(props: Props) {
@@ -233,10 +237,10 @@ export function FileTree(props: Props) {
             <span className="tree-caret" aria-hidden="true">
               <Icon name={isOpen ? 'chevronDown' : 'chevronRight'} size={14} />
             </span>
-          ) : (
+          ) : props.notes && /\.md$/i.test(node.name) ? null : (
             <span className={`tree-icon icon-${fileIcon(node.name).toLowerCase()}`} aria-hidden="true">{fileIcon(node.name)}</span>
           )}
-          <span className="tree-name">{node.name}</span>
+          <span className="tree-name">{props.notes ? node.name.replace(/\.md$/i, '') : node.name}</span>
           {props.issues?.[node.path] && (
             <span className="tree-issue" title={props.issues[node.path] === 'error' ? 'Has errors' : 'Has warnings'}>
               <Slug level={props.issues[node.path]} />
@@ -265,11 +269,11 @@ export function FileTree(props: Props) {
   return (
     <div className="file-tree">
       <div className="panel-header">
-        <span>Files</span>
+        <span className="panel-title">{props.title ?? 'Files'}</span>
         <span className="spacer" />
         {!props.readOnly && (
           <>
-            <button className="icon-btn" aria-label="New file" title="New file" onClick={() => props.onCreate('file', targetDir)}>
+            <button className="icon-btn" aria-label={props.notes ? 'New note' : 'New file'} title={props.notes ? 'New note' : 'New file'} onClick={() => props.onCreate('file', targetDir)}>
               <Icon name="filePlus" />
             </button>
             <button className="icon-btn" aria-label="New folder" title="New folder" onClick={() => props.onCreate('folder', targetDir)}>
@@ -293,7 +297,7 @@ export function FileTree(props: Props) {
         )}
       </div>
       <div className={`tree-scroll ${dropTarget === '' ? 'drop' : ''}`} {...(props.readOnly ? {} : dropProps(''))} onClick={(e) => e.target === e.currentTarget && setSelected(null)}>
-        <ul className="tree-root" role="tree" aria-label="Project files" ref={treeRef} onKeyDown={onKeyDown}>
+        <ul className="tree-root" role="tree" aria-label={props.notes ? 'Notes' : 'Project files'} ref={treeRef} onKeyDown={onKeyDown}>
           {tree.map((n) => renderNode(n, 0))}
         </ul>
         {!props.readOnly && <div className="tree-hint">Drop files here to upload</div>}

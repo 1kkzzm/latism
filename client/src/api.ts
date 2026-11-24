@@ -1,10 +1,15 @@
 export type Engine = 'pdflatex' | 'xelatex' | 'lualatex';
+/** A LaTeX project, or a vault of linked Markdown notes. */
+export type ProjectKind = 'latex' | 'vault';
+export const kindOf = (p: { kind?: ProjectKind }): ProjectKind => (p.kind === 'vault' ? 'vault' : 'latex');
 
 export interface ProjectMeta {
   id: string;
   name: string;
   mainFile: string;
   engine: Engine;
+  /** Missing means a LaTeX project. */
+  kind?: ProjectKind;
   createdAt: string;
   updatedAt: string;
   /** Present when sign-in is enabled. */
@@ -61,6 +66,14 @@ export interface TemplateInfo {
   id: string;
   name: string;
   description: string;
+  kind?: ProjectKind;
+}
+
+export interface NoteLink {
+  target: string;
+  by: 'wiki' | 'path';
+  line: number;
+  text: string;
 }
 
 export interface CompileEntry {
@@ -130,9 +143,10 @@ export const api = {
   templates: () => request<TemplateInfo[]>('/api/templates'),
   projects: () => request<ProjectMeta[]>('/api/projects'),
   createProject: (name: string, template: string) => request<ProjectMeta>('/api/projects', json('POST', { name, template })),
-  importZip: (file: File) => {
+  importZip: (file: File, kind: ProjectKind = 'latex') => {
     const form = new FormData();
     form.append('file', file);
+    form.append('kind', kind);
     return request<ProjectMeta>('/api/projects/import', { method: 'POST', body: form });
   },
   project: (id: string) => request<ProjectMeta & { files: FileEntry[]; hasPdf: boolean }>(p(id)),
@@ -161,6 +175,7 @@ export const api = {
     request<{ from: string; to: string }>(`${p(id)}/rename`, json('POST', { from, to })),
   deleteFile: (id: string, path: string) =>
     request<void>(`${p(id)}/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
+  links: (id: string) => request<Record<string, NoteLink[]>>(`${p(id)}/links`),
   symbols: (id: string) => request<{ labels: string[]; citations: string[] }>(`${p(id)}/symbols`),
 
   compile: (id: string, by: string) => request<CompileResult>(`${p(id)}/compile`, json('POST', { by })),

@@ -6,12 +6,17 @@ import { PROJECTS_DIR, TEMPLATES_DIR } from './config.js';
 
 export type Engine = 'pdflatex' | 'xelatex' | 'lualatex';
 export const ENGINES: Engine[] = ['pdflatex', 'xelatex', 'lualatex'];
+/** A LaTeX project, or a vault of linked Markdown notes. */
+export type ProjectKind = 'latex' | 'vault';
+export const kindOf = (meta: { kind?: ProjectKind }): ProjectKind => (meta.kind === 'vault' ? 'vault' : 'latex');
 
 export interface ProjectMeta {
   id: string;
   name: string;
   mainFile: string;
   engine: Engine;
+  /** Missing on projects made before vaults existed: those are LaTeX projects. */
+  kind?: ProjectKind;
   createdAt: string;
   updatedAt: string;
   /** Email of the creator when sign-in is enabled. Projects without an owner are visible to admins only. */
@@ -34,6 +39,7 @@ export interface TemplateInfo {
   description: string;
   mainFile: string;
   engine: Engine;
+  kind?: ProjectKind;
 }
 
 export class HttpError extends Error {
@@ -186,13 +192,20 @@ export async function listTemplates(): Promise<TemplateInfo[]> {
   return out.sort((a, b) => (a.id === 'blank' ? -1 : b.id === 'blank' ? 1 : a.name.localeCompare(b.name)));
 }
 
-async function initProject(name: string, mainFile: string, engine: Engine, owner: string | null): Promise<ProjectMeta> {
+async function initProject(
+  name: string,
+  mainFile: string,
+  engine: Engine,
+  owner: string | null,
+  kind: ProjectKind = 'latex',
+): Promise<ProjectMeta> {
   const now = new Date().toISOString();
   const meta: ProjectMeta = {
     id: newId(),
-    name: name.trim() || 'Untitled project',
+    name: name.trim() || (kind === 'vault' ? 'Untitled vault' : 'Untitled project'),
     mainFile,
     engine,
+    ...(kind === 'vault' ? { kind } : {}),
     createdAt: now,
     updatedAt: now,
     ...(owner ? { owner, members: [], viewers: [] } : {}),
@@ -206,7 +219,7 @@ export async function createProject(name: string, templateId = 'blank', owner: s
   const templates = await listTemplates();
   const tpl = templates.find((t) => t.id === templateId);
   if (!tpl) throw new HttpError(400, 'Template does not exist');
-  const meta = await initProject(name, tpl.mainFile, tpl.engine, owner);
+  const meta = await initProject(name, tpl.mainFile, tpl.engine, owner, kindOf(tpl));
   await fs.cp(path.join(TEMPLATES_DIR, tpl.id, 'files'), filesRoot(meta.id), { recursive: true });
   return meta;
 }
@@ -216,7 +229,16 @@ export async function createProjectFromFiles(
   name: string,
   files: { path: string; data: Buffer }[],
   owner: string | null = null,
+  kind: ProjectKind = 'latex',
 ): Promise<ProjectMeta> {
+  if (kind === 'vault') {
+    // A vault has no main file; remember a note to open first.
+    const notes = files.map((f) => f.path).filter((p) => /\.md$/i.test(p));
+    const first = notes.sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b))[0] ?? 'Welcome.md';
+    const meta = await initProject(name, first, 'pdflatex', owner, 'vault');
+    await writeImported(meta.id, files);
+    return meta;
+  }
   const texFiles = files.filter((f) => f.path.toLowerCase().endsWith('.tex'));
   // Prefer a root-level file that contains \documentclass, then main.tex.
   const docClass = texFiles
@@ -226,18 +248,22 @@ export async function createProjectFromFiles(
     docClass.find((f) => /(^|\/)main\.tex$/i.test(f.path))?.path ?? docClass[0]?.path ?? texFiles[0]?.path ?? 'main.tex';
   const usesFontspec = docClass.some((f) => /\\usepackage(\[[^\]]*\])?\{[^}]*fontspec/.test(f.data.toString('utf8')));
   const meta = await initProject(name, mainFile, usesFontspec ? 'xelatex' : 'pdflatex', owner);
+  await writeImported(meta.id, files);
+  return meta;
+}
+
+async function writeImported(id: string, files: { path: string; data: Buffer }[]): Promise<void> {
   for (const f of files) {
-    const { abs } = resolveInProject(meta.id, f.path);
+    const { abs } = resolveInProject(id, f.path);
     await fs.mkdir(path.dirname(abs), { recursive: true });
     await fs.writeFile(abs, f.data);
   }
-  return meta;
 }
 
 /** The copy belongs to whoever made it; the original's sharing list is not carried over. */
 export async function duplicateProject(id: string, owner: string | null = null): Promise<ProjectMeta> {
   const src = await readMeta(id);
-  const meta = await initProject(`${src.name} (copy)`, src.mainFile, src.engine, owner);
+  const meta = await initProject(`${src.name} (copy)`, src.mainFile, src.engine, owner, kindOf(src));
   await fs.cp(filesRoot(id), filesRoot(meta.id), { recursive: true });
   return meta;
 }
@@ -384,3 +410,57 @@ export async function collectSymbols(id: string): Promise<{ labels: string[]; ci
   }
   return { labels: [...labels].sort(), citations: [...citations].sort() };
 }
+
+export interface NoteLink {
+  /** A [[wikilink]] target as written (without #heading or |alias), or a project path for a Markdown link. */
+  target: string;
+  /** 'path' when the target came from a [text](note.md) link and is already a project path. */
+  by: 'wiki' | 'path';
+  line: number;
+  /** The line the link is on, for the backlinks panel. */
+  text: string;
+}
+
+const WIKILINK = /!?\[\[([^\[\]\n|#]*)(?:#[^\[\]\n|]*)?(?:\|[^\[\]\n]*)?\]\]/g;
+const MD_LINK = /!?\[[^\]\n]*\]\(<?([^)\s>]+\.md)>?(?:\s+"[^"]*")?\)/gi;
+
+/**
+ * The links in every note of a vault, for backlinks. Read from disk after the open documents are
+ * saved; only plain text matching, nothing is executed.
+ */
+export async function collectLinks(id: string): Promise<Record<string, NoteLink[]>> {
+  const files = (await listFiles(id)).filter((f) => f.type === 'file' && /\.md$/i.test(f.path) && (f.size ?? 0) <= 2 * 1024 * 1024);
+  const out: Record<string, NoteLink[]> = {};
+  for (const f of files) {
+    const text = await fs.readFile(path.join(filesRoot(id), f.path), 'utf8').catch(() => '');
+    const dir = path.posix.dirname(f.path);
+    const links: NoteLink[] = [];
+    let fence: string | null = null;
+    text.split(/\r?\n/).forEach((line, i) => {
+      const fenceMark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+      if (fenceMark && (!fence || fenceMark.startsWith(fence))) {
+        fence = fence ? null : fenceMark;
+        return;
+      }
+      if (fence) return;
+      const plain = line.replace(/`[^`]*`/g, (m) => ' '.repeat(m.length));
+      const snippet = line.trim().slice(0, 300);
+      for (const m of plain.matchAll(WIKILINK)) {
+        if (m[1].trim()) links.push({ target: m[1].trim(), by: 'wiki', line: i + 1, text: snippet });
+      }
+      for (const m of plain.matchAll(MD_LINK)) {
+        if (/^[a-z][a-z0-9+.-]*:/i.test(m[1])) continue; // an external URL
+        let target: string;
+        try {
+          target = path.posix.normalize(path.posix.join(dir === '.' ? '' : dir, decodeURIComponent(m[1])));
+        } catch {
+          continue;
+        }
+        if (!target.startsWith('..')) links.push({ target, by: 'path', line: i + 1, text: snippet });
+      }
+    });
+    if (links.length) out[f.path] = links;
+  }
+  return out;
+}
+

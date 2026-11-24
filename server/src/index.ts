@@ -25,7 +25,7 @@ import {
 } from './compile.js';
 import { cleanupContainers, removeContainer, stopAllContainersSync, texRunner, warmFontCaches } from './sandbox.js';
 import {
-  HttpError, collectSymbols, createEntry, createProject, createProjectFromFiles, deleteEntry, deleteProject,
+  HttpError, collectLinks, collectSymbols, createEntry, kindOf, createProject, createProjectFromFiles, deleteEntry, deleteProject,
   duplicateProject, filesRoot, getProject, isProjectId, isTextFile, listFiles, listProjects, listTemplates,
   normalizeRel, renameEntry, resolveInProject, setOwner, updateProject, updateSharing, writeFileData,
 } from './projects.js';
@@ -113,7 +113,8 @@ api.get('/me', async (_req, res) => {
 // The home page's "Sign in" link. Cloudflare Access guards /api, so it signs the person in first and
 // then lets them through to here, and they go back to the page they were on.
 api.get('/login', (req, res) => {
-  const next = typeof req.query.next === 'string' && /^#\/(project\/[a-z0-9]{12})?$/.test(req.query.next) ? req.query.next : '';
+  const next =
+    typeof req.query.next === 'string' && /^#\/((project|vault)\/[a-z0-9]{12}|vaults)?$/.test(req.query.next) ? req.query.next : '';
   res.redirect(`/${next}`);
 });
 
@@ -161,7 +162,8 @@ api.post('/projects/import', upload.single('file'), async (req, res) => {
   const strip = tops.size === 1 && entries.every((e) => e.entryName.includes('/')) ? [...tops][0].length + 1 : 0;
   const files = entries.map((e) => ({ path: normalizeRel(e.entryName.slice(strip)), data: e.getData() }));
   const name = String(req.body?.name || utf8Name(req.file.originalname).replace(/\.zip$/i, ''));
-  res.status(201).json(await createProjectFromFiles(name, files, userOf(res).email));
+  const kind = req.body?.kind === 'vault' ? 'vault' : 'latex';
+  res.status(201).json(await createProjectFromFiles(name, files, userOf(res).email, kind));
 });
 
 api.get('/projects/:id', async (req, res) => {
@@ -301,6 +303,10 @@ api.get('/projects/:id/raw/*path', async (req, res) => {
   if (!existsSync(abs)) throw new HttpError(404, 'File not found');
   if (isTextFile(rel)) flushProject(id(req));
   res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  // An uploaded .html or .svg opened in its own tab must not run scripts as this site. PDFs are left
+  // out: browsers refuse to show a sandboxed PDF. Images shown with <img> are not affected.
+  if (!/\.pdf$/i.test(rel)) res.setHeader('Content-Security-Policy', 'sandbox');
   res.sendFile(abs, { dotfiles: 'allow' });
 });
 
@@ -309,7 +315,20 @@ api.get('/projects/:id/symbols', async (req, res) => {
   res.json(await collectSymbols(id(req)));
 });
 
+/** Links between the notes of a vault, for backlinks. */
+api.get('/projects/:id/links', async (req, res) => {
+  if (kindOf(await getProject(id(req))) !== 'vault') throw new HttpError(400, 'Only vaults have note links');
+  flushProject(id(req));
+  res.json(await collectLinks(id(req)));
+});
+
+/** Compiling, SyncTeX and the assistant are for LaTeX projects; a vault has nothing to compile. */
+async function latexOnly(req: Request) {
+  if (kindOf(await getProject(id(req))) === 'vault') throw new HttpError(400, 'This is a vault of Markdown notes, not a LaTeX project');
+}
+
 api.post('/projects/:id/compile', async (req, res) => {
+  await latexOnly(req);
   const by = userOf(res).email ?? clientName(req);
   broadcast(id(req), { type: 'compiling', by });
   const result = await compileProject(id(req));
@@ -354,6 +373,7 @@ const lineRange = (v: unknown): AssistRequest['lines'] => {
 api.post('/projects/:id/ai', async (req, res) => {
   if (!(await assistantVersion())) throw new HttpError(404, 'The assistant is not set up on this server');
   if (!(await mayCreate(userOf(res)))) throw new HttpError(403, INVITE_ONLY);
+  await latexOnly(req);
   const { file, text, instruction, lines, errors } = req.body ?? {};
   const rel = normalizeRel(String(file ?? ''));
   if (typeof instruction !== 'string' || !instruction.trim()) throw new HttpError(400, 'Describe what the assistant should do');

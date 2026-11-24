@@ -386,6 +386,12 @@ h1, h2 { margin: 0; }
 .search .text-input { padding-left: 34px; }
 .search-icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--text-3); pointer-events: none; }
 .no-results { padding: 24px 2px; }
+/* The two sections hang from the header's ink rule, set in the document voice. */
+.section-tabs { display: flex; gap: 28px; margin: -28px 0 24px; }
+.section-tab { padding: 10px 0 4px; border-top: 3px solid transparent; font-family: var(--serif); font-size: 22px; line-height: 1.2; color: var(--text-2); text-decoration: none; }
+.section-tab:hover { color: var(--text); }
+.section-tab[aria-current='page'] { border-top-color: var(--text); color: var(--text); }
+.project-table.vaults .project-row { grid-template-columns: minmax(0, 1fr) 140px 136px; }
 
 .banner { display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 14px; border-radius: var(--radius); margin-bottom: 16px; line-height: 1.45; }
 .banner > span { flex: 1; }
@@ -520,6 +526,7 @@ h1, h2 { margin: 0; }
 .sidebar { display: flex; flex-direction: column; flex-shrink: 0; background: var(--paper); min-width: 0; }
 
 .panel-header { display: flex; align-items: center; gap: 2px; height: 38px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--line); font-family: var(--caps); font-size: 16px; text-transform: lowercase; letter-spacing: 0.04em; color: var(--text-2); flex-shrink: 0; }
+.panel-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ------------------------------------------------------------ file tree */
 
@@ -744,6 +751,9 @@ h1, h2 { margin: 0; }
   .project-engine { grid-area: engine; font-size: 12px; }
   .project-time { grid-area: time; font-size: 12px; }
   .project-time::before { content: '·'; margin-right: 10px; }
+  .project-table.vaults .project-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'title actions' 'time actions'; }
+  .project-table.vaults .project-time::before { content: none; }
+  .section-tabs { margin-top: -20px; margin-bottom: 16px; }
   .row-actions { grid-area: actions; }
   .row-action { width: 36px; height: 36px; }
 

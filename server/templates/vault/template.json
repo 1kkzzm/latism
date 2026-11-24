@@ -1,0 +1,7 @@
+{
+  "name": "Vault",
+  "description": "Linked Markdown notes.",
+  "mainFile": "Welcome.md",
+  "engine": "pdflatex",
+  "kind": "vault"
+}
