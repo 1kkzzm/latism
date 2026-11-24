@@ -109,6 +109,9 @@ api.get('/me', async (_req, res) => {
 
 // The home page's "Sign in" link. Cloudflare Access guards /api, so it signs the person in first and
 // then lets them through to here, and they go back to the page they were on.
+// Cloudflare Access treats /api as the application's address and may land people there after sign-in.
+api.get('/', (_req, res) => res.redirect('/'));
+
 api.get('/login', (req, res) => {
   const next =
     typeof req.query.next === 'string' && /^#\/((project|vault)\/[a-z0-9]{12}|vaults)?$/.test(req.query.next) ? req.query.next : '';
