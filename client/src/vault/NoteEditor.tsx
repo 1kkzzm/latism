@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
-import { EditorState } from '@codemirror/state';
+import { EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView, drawSelection, dropCursor, highlightSpecialChars, keymap, rectangularSelection } from '@codemirror/view';
 import { defaultKeymap, indentWithTab } from '@codemirror/commands';
 import { HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
@@ -23,7 +23,54 @@ export interface NoteEditorHandle {
   focus(where?: 'start' | 'end'): void;
 }
 
-/** Markdown marks and code inside fenced blocks, coloured from the theme's tokens. */
+/** Wraps or unwraps the selection in symmetric Markdown markers (`**`, `*`, `~~`, `` ` ``). */
+function wrapMarkdown(mark: string) {
+  return (view: EditorView): boolean => {
+    if (view.state.readOnly) return false;
+    const len = mark.length;
+    const changes = view.state.changeByRange((range) => {
+      const doc = view.state.doc;
+      const before = doc.sliceString(range.from - len, range.from);
+      const after = doc.sliceString(range.to, range.to + len);
+      if (before === mark && after === mark) {
+        return {
+          changes: [
+            { from: range.from - len, to: range.from },
+            { from: range.to, to: range.to + len },
+          ],
+          range: EditorSelection.range(range.from - len, range.to - len),
+        };
+      }
+      return {
+        changes: [
+          { from: range.from, insert: mark },
+          { from: range.to, insert: mark },
+        ],
+        range: EditorSelection.range(range.from + len, range.to + len),
+      };
+    });
+    view.dispatch(view.state.update(changes, { scrollIntoView: true, userEvent: 'input' }));
+    return true;
+  };
+}
+
+/** Inserts `[selected](url)` and selects `url`. */
+function insertMarkdownLink(view: EditorView): boolean {
+  if (view.state.readOnly) return false;
+  const sel = view.state.selection.main;
+  const label = view.state.sliceDoc(sel.from, sel.to) || 'link';
+  const placeholder = 'https://';
+  const insert = `[${label}](${placeholder})`;
+  const urlStart = sel.from + label.length + 3;
+  view.dispatch({
+    changes: { from: sel.from, to: sel.to, insert },
+    selection: { anchor: urlStart, head: urlStart + placeholder.length },
+    scrollIntoView: true,
+    userEvent: 'input',
+  });
+  return true;
+}
+
 const noteHighlight = HighlightStyle.define([
   { tag: tags.processingInstruction, color: 'var(--text-3)' },
   { tag: tags.emphasis, fontStyle: 'italic' },
@@ -43,21 +90,18 @@ interface Props {
   path: string;
   user: LocalUser;
   readOnly: boolean;
-  /** All file paths in the vault; read when links are drawn and completed. */
   files: () => string[];
-  /** Bumped when the file list changes, so links redraw as resolved or not. */
   filesVersion: number;
   preview: Omit<LivePreviewOptions, 'resolve'> & { resolve: (target: string) => string | null };
   onOpenLink: (link: LinkClick) => void;
   onText: (text: string) => void;
   onCursorLine: (line: number) => void;
   onStatus: (status: SyncStatus) => void;
-  /** Change `nonce` to move the cursor to `line` again. */
   jump: { line: number; nonce: number } | null;
   handle: { current: NoteEditorHandle | null };
 }
 
-export function NoteEditor(props: Props) {
+export const NoteEditor = memo(function NoteEditor(props: Props) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const [synced, setSynced] = useState(false);
@@ -89,7 +133,6 @@ export function NoteEditor(props: Props) {
     });
     provider.on('closed', () => cb.current.onStatus('gone'));
 
-    // "[[" completes note names; "![[" any file, for embeds.
     const linkCompletion = (ctx: CompletionContext) => {
       const m = ctx.matchBefore(/!?\[\[[^[\]\n|#]*$/);
       if (!m) return null;
@@ -105,7 +148,6 @@ export function NoteEditor(props: Props) {
         options: all
           .filter((f) => (embed ? isNote(f) || isImage(f) : isNote(f)))
           .map((f) => {
-            // Two notes with one name: link by path so the link is not ambiguous.
             const unique = names.get(noteName(f).toLowerCase()) === 1;
             const insert = unique ? noteName(f) : isNote(f) ? f.slice(0, -3) : f;
             return {
@@ -122,6 +164,7 @@ export function NoteEditor(props: Props) {
     };
 
     let textTimer: number | undefined;
+    let lastLine = -1;
     const state = EditorState.create({
       doc: ytext.toString(),
       extensions: [
@@ -150,6 +193,10 @@ export function NoteEditor(props: Props) {
         ),
         autocompletion({ override: [linkCompletion, slashTemplates(noteTemplates)], icons: false }),
         keymap.of([
+          { key: 'Mod-b', run: wrapMarkdown('**') },
+          { key: 'Mod-i', run: wrapMarkdown('*') },
+          { key: 'Mod-Shift-x', run: wrapMarkdown('~~') },
+          { key: 'Mod-k', run: insertMarkdownLink },
           ...yUndoManagerKeymap,
           ...closeBracketsKeymap,
           ...completionKeymap,
@@ -164,7 +211,11 @@ export function NoteEditor(props: Props) {
             textTimer = window.setTimeout(() => cb.current.onText(update.state.doc.toString()), 250);
           }
           if (update.selectionSet || update.docChanged) {
-            cb.current.onCursorLine(update.state.doc.lineAt(update.state.selection.main.head).number);
+            const line = update.state.doc.lineAt(update.state.selection.main.head).number;
+            if (line !== lastLine) {
+              lastLine = line;
+              cb.current.onCursorLine(line);
+            }
           }
         }),
       ],
@@ -189,7 +240,6 @@ export function NoteEditor(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.projectId, props.path, props.user.name, props.user.color, props.readOnly]);
 
-  // Links that now resolve (or no longer do) redraw.
   useEffect(() => {
     if (viewRef.current) refreshPreview(viewRef.current);
   }, [props.filesVersion]);
@@ -208,4 +258,4 @@ export function NoteEditor(props: Props) {
       {!synced && <div className="note-loading">Loading…</div>}
     </div>
   );
-}
+});

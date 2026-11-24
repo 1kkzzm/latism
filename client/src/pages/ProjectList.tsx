@@ -7,6 +7,7 @@ import { ImportGitHubDialog } from '../components/GitHub';
 import { Icon } from '../components/Icon';
 import { AppearanceToggle, Wordmark } from '../components/Marks';
 import { SIGN_OUT_URL, useSession } from '../session';
+import { foldText } from '../vault/links';
 
 const ENGINE_LABEL = { pdflatex: 'pdfLaTeX', xelatex: 'XeLaTeX', lualatex: 'LuaLaTeX' } as const;
 
@@ -116,7 +117,8 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   };
 
   const mine = (projects ?? []).filter((p) => kindOf(p) === section);
-  const filtered = mine.filter((p) => p.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const foldedQuery = foldText(query.trim());
+  const filtered = foldedQuery ? mine.filter((p) => foldText(p.name).includes(foldedQuery)) : mine;
   // Signed in but not invited yet: nothing to start, only what gets shared later.
   const canCreate = session.canCreate !== false;
 

@@ -196,7 +196,10 @@ export async function warmFontCaches(): Promise<void> {
 }
 
 async function ensureContainer(id: string): Promise<void> {
-  if (warm.has(id) && (await isRunning(id))) return scheduleIdleStop(id);
+  if (warm.has(id) && !starting.has(id)) {
+    scheduleIdleStop(id);
+    return;
+  }
   let job = starting.get(id);
   if (!job) {
     job = startContainer(id).finally(() => starting.delete(id));
@@ -215,20 +218,38 @@ export async function removeContainer(id: string): Promise<void> {
   await docker(['rm', '-f', containerName(id)]).catch(() => {});
 }
 
+function execInContainer(id: string, command: string, args: string[], env: Record<string, string>, timeoutMs: number): Promise<RunResult> {
+  const envArgs = Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
+  const child = spawn('docker', ['exec', ...envArgs, '-w', ROOT, containerName(id), command, ...args], { windowsHide: true });
+  // Killing the docker client would leave TeX running in the container: remove the container instead.
+  return collect(child, timeoutMs, () => void removeContainer(id));
+}
+
 const dockerRunner: TexRunner = {
   kind: 'docker',
   paths: () => ({ root: ROOT, out: OUT, sep: ':' }),
   async run(id, command, args, env, timeoutMs) {
+    const needsLua = command === 'lualatex' || args.includes('-lualatex');
     try {
       await ensureContainer(id);
-      if (args.includes('-lualatex')) await prepareLuaTeX(id);
+      if (needsLua) await prepareLuaTeX(id);
     } catch (err) {
       return { code: -1, output: `The TeX sandbox could not start: ${(err as Error).message}`, timedOut: false };
     }
-    const envArgs = Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
-    const child = spawn('docker', ['exec', ...envArgs, '-w', ROOT, containerName(id), command, ...args], { windowsHide: true });
-    // Killing the docker client would leave TeX running in the container: remove the container instead.
-    return collect(child, timeoutMs, () => void removeContainer(id));
+    let res = await execInContainer(id, command, args, env, timeoutMs);
+    // If the warm container was stopped or removed externally, recreate it once without slowing normal runs with `docker inspect`.
+    if (res.code === 125 && /No such container|is not running/i.test(res.output)) {
+      warm.delete(id);
+      luaReady.delete(id);
+      try {
+        await ensureContainer(id);
+        if (needsLua) await prepareLuaTeX(id);
+      } catch (err) {
+        return { code: -1, output: `The TeX sandbox could not restart: ${(err as Error).message}`, timedOut: false };
+      }
+      res = await execInContainer(id, command, args, env, timeoutMs);
+    }
+    return res;
   },
   toRel(_id, file) {
     let rel = file.replace(/\\/g, '/');

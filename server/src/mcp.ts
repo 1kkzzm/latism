@@ -99,7 +99,10 @@ async function report(call: Call, method: string, route: string, body: unknown) 
   try {
     const project = await getProject(act.projectId);
     if (!roleFor(project, call.agent.user)) return;
-    if (act.action === 'compiling') act.path = project.mainFile; // "Compiling main.tex"
+    if (act.action === 'compiling') {
+      const b = (body ?? {}) as Record<string, unknown>;
+      act.path = typeof b.file === 'string' && b.file ? b.file.slice(0, 300) : project.mainFile;
+    }
   } catch {
     return; // no such project
   }

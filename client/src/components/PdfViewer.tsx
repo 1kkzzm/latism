@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { SyncTexPosition } from '../api';
@@ -11,7 +11,7 @@ interface Props {
   /** Change `nonce` to flash the highlight again. */
   highlight: { pos: SyncTexPosition; nonce: number } | null;
   onReverse: (page: number, x: number, y: number) => void;
-  /** Controls shown at the start of the viewer's toolbar (log, status, main file). */
+  /** Controls shown at the start of the viewer's toolbar (compile, engine, log, status). */
   toolbarStart?: ReactNode;
   compiling?: boolean;
 }
@@ -22,7 +22,7 @@ type Zoom = 'fit' | number;
 const ZOOM_STEPS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const PAGE_GAP = 12;
 
-export function PdfViewer({ url, highlight, onReverse, toolbarStart, compiling }: Props) {
+export const PdfViewer = memo(function PdfViewer({ url, highlight, onReverse, toolbarStart, compiling }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [sizes, setSizes] = useState<{ w: number; h: number }[]>([]);
@@ -32,18 +32,28 @@ export function PdfViewer({ url, highlight, onReverse, toolbarStart, compiling }
   const [currentPage, setCurrentPage] = useState(1);
   const scrollRatio = useRef(0);
 
-  // Load (or reload after a compile) the document. The old one stays visible until the new one is ready.
+  // Load (or reload after a compile) the document. When `url` becomes null (e.g. compiling a
+  // different .tex file that produced no PDF), clear the previous document so stale pages from
+  // another file never remain on screen.
   useEffect(() => {
-    if (!url) return;
+    if (!url) {
+      setDoc(null);
+      setSizes([]);
+      setError(null);
+      return;
+    }
     let cancelled = false;
     const task = getDocument({ url });
     task.promise
       .then(async (pdf) => {
-        const s: { w: number; h: number }[] = [];
-        for (let i = 1; i <= pdf.numPages; i++) {
-          const vp = (await pdf.getPage(i)).getViewport({ scale: 1 });
-          s.push({ w: vp.width, h: vp.height });
-        }
+        // Fetch page viewports in parallel batches so multi-chapter theses open right away.
+        const indices = Array.from({ length: pdf.numPages }, (_, i) => i + 1);
+        const s = await Promise.all(
+          indices.map(async (pageNo) => {
+            const vp = (await pdf.getPage(pageNo)).getViewport({ scale: 1 });
+            return { w: vp.width, h: vp.height };
+          }),
+        );
         if (cancelled) return pdf.loadingTask.destroy();
         const el = scroller.current;
         if (el) scrollRatio.current = el.scrollTop / Math.max(1, el.scrollHeight);
@@ -60,13 +70,27 @@ export function PdfViewer({ url, highlight, onReverse, toolbarStart, compiling }
   // Free the previous document once a new one replaces it.
   useEffect(() => () => void doc?.loadingTask.destroy(), [doc]);
 
-  // Track the container width for "fit width".
+  // Track container width for "fit width", throttling while dragging a pane divider so canvases
+  // don't thrash at 120Hz.
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    setWidth(el.clientWidth);
+    let timer: number | undefined;
+    const ro = new ResizeObserver(() => {
+      const dragging = document.body.classList.contains('dragging');
+      window.clearTimeout(timer);
+      if (!dragging) {
+        setWidth(el.clientWidth);
+      } else {
+        timer = window.setTimeout(() => setWidth(el.clientWidth), 90);
+      }
+    });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      window.clearTimeout(timer);
+      ro.disconnect();
+    };
   }, []);
 
   const maxW = Math.max(1, ...sizes.map((s) => s.w));
@@ -75,7 +99,7 @@ export function PdfViewer({ url, highlight, onReverse, toolbarStart, compiling }
   // Keep the reading position when a new PDF arrives.
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el) el.scrollTop = scrollRatio.current * el.scrollHeight;
+    if (el && doc) el.scrollTop = scrollRatio.current * el.scrollHeight;
   }, [doc]);
 
   const pageTop = useCallback(
@@ -105,7 +129,7 @@ export function PdfViewer({ url, highlight, onReverse, toolbarStart, compiling }
     const mid = el.scrollTop + el.clientHeight / 3;
     let page = 1;
     while (page < sizes.length && pageTop(page + 1) <= mid) page++;
-    setCurrentPage(page);
+    if (page !== currentPage) setCurrentPage(page);
   };
 
   const step = (dir: 1 | -1) => {
@@ -114,19 +138,30 @@ export function PdfViewer({ url, highlight, onReverse, toolbarStart, compiling }
     setZoom(next);
   };
 
-  // Ctrl+wheel zoom. React registers wheel listeners as passive, so attach a native one.
+  // Ctrl+wheel zoom: accumulate trackpad pinch delta so zoom steps smoothly instead of jumping.
   const stepRef = useRef(step);
   stepRef.current = step;
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
+    let acc = 0;
+    let resetTimer: number | undefined;
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey) return;
+      if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
-      stepRef.current(e.deltaY < 0 ? 1 : -1);
+      acc += e.deltaY;
+      window.clearTimeout(resetTimer);
+      resetTimer = window.setTimeout(() => (acc = 0), 150);
+      if (Math.abs(acc) >= 45) {
+        stepRef.current(acc < 0 ? 1 : -1);
+        acc = 0;
+      }
     };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    return () => {
+      window.clearTimeout(resetTimer);
+      el.removeEventListener('wheel', onWheel);
+    };
   }, []);
 
   const ready = doc !== null && sizes.length > 0;
@@ -137,11 +172,11 @@ export function PdfViewer({ url, highlight, onReverse, toolbarStart, compiling }
         <span className="spacer" />
         <div className="zoom-group" role="group" aria-label="Zoom">
           <button className="icon-btn" aria-label="Zoom out" title="Zoom out (Ctrl + wheel)" onClick={() => step(-1)} disabled={!ready}>
-            <Icon name="minus" />
+            <Icon name="minus" size={14} />
           </button>
           <span className="pdf-zoom tabular" aria-live="polite">{ready ? `${Math.round(scale * 100)}%` : '–'}</span>
           <button className="icon-btn" aria-label="Zoom in" title="Zoom in (Ctrl + wheel)" onClick={() => step(1)} disabled={!ready}>
-            <Icon name="plus" />
+            <Icon name="plus" size={14} />
           </button>
           <button className={`btn-small ${zoom === 'fit' ? 'active' : ''}`} aria-pressed={zoom === 'fit'} onClick={() => setZoom('fit')} disabled={!ready}>
             Fit width
@@ -156,7 +191,7 @@ export function PdfViewer({ url, highlight, onReverse, toolbarStart, compiling }
           <div className="pdf-empty">
             <Icon name="pdf" size={28} className="pdf-empty-icon" />
             <p>No PDF yet</p>
-            <span className="muted small">Press <b>Compile</b> or <kbd>Ctrl</kbd>+<kbd>S</kbd> to build one.</span>
+            <span className="muted small">Press <b>Compile</b> or <kbd>Ctrl</kbd>+<kbd>S</kbd> to build the open document.</span>
           </div>
         )}
         {url && !doc && !error && <div className="pdf-empty muted">Loading PDF…</div>}
@@ -178,7 +213,7 @@ export function PdfViewer({ url, highlight, onReverse, toolbarStart, compiling }
       </div>
     </div>
   );
-}
+});
 
 interface PageProps {
   doc: PDFDocumentProxy;
@@ -216,7 +251,6 @@ function PdfPage({ doc, index, width, height, scale, root, flash, onDoubleClick 
       if (cancelled) return;
       const dpr = window.devicePixelRatio || 1;
       const viewport = page.getViewport({ scale: scale * dpr });
-      // Render off-screen first so the previous image stays until the new one is ready.
       const off = document.createElement('canvas');
       off.width = Math.floor(viewport.width);
       off.height = Math.floor(viewport.height);

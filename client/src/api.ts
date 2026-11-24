@@ -94,8 +94,17 @@ export interface CompileResult {
   entries: CompileEntry[];
   log: string;
   output: string;
+  engine: Engine;
+  /** The .tex document that was compiled. */
+  mainFile: string;
   /** False when a quick compile left references to catch up; a full compile finishes them. */
   settled?: boolean;
+}
+
+export interface SearchResult {
+  files: string[];
+  matches: { path: string; line: number; text: string }[];
+  more: boolean;
 }
 
 export interface SyncTexPosition {
@@ -217,17 +226,21 @@ export const api = {
     request<void>(`${p(id)}/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
   links: (id: string) => request<Record<string, NoteLink[]>>(`${p(id)}/links`),
   symbols: (id: string) => request<{ labels: string[]; citations: string[] }>(`${p(id)}/symbols`),
+  search: (id: string, query: string, limit = 80) =>
+    request<SearchResult>(`${p(id)}/search?${new URLSearchParams({ q: query, limit: String(limit) })}`),
 
-  /** `file`: the open file; if it is a document of its own, it becomes the one to compile. */
+  /** `file`: the open .tex file to compile (or whose root document to compile). */
   compile: (id: string, by: string, quick = false, file?: string | null) =>
     request<CompileResult>(`${p(id)}/compile`, json('POST', { by, quick, ...(file ? { file } : {}) })),
   clearCache: (id: string) => request<void>(`${p(id)}/clear-cache`, { method: 'POST' }),
-  forward: (id: string, file: string, line: number, column: number) =>
+  forward: (id: string, file: string, line: number, column: number, target?: string | null) =>
     request<SyncTexPosition[]>(
-      `${p(id)}/synctex/forward?file=${encodeURIComponent(file)}&line=${line}&column=${column}`,
+      `${p(id)}/synctex/forward?file=${encodeURIComponent(file)}&line=${line}&column=${column}${target ? `&target=${encodeURIComponent(target)}` : ''}`,
     ),
-  reverse: (id: string, page: number, x: number, y: number) =>
-    request<{ file: string; line: number } | null>(`${p(id)}/synctex/reverse?page=${page}&x=${x}&y=${y}`),
+  reverse: (id: string, page: number, x: number, y: number, target?: string | null) =>
+    request<{ file: string; line: number } | null>(
+      `${p(id)}/synctex/reverse?page=${page}&x=${x}&y=${y}${target ? `&target=${encodeURIComponent(target)}` : ''}`,
+    ),
 
   /** Runs the AI assistant, reporting its progress until a "done" or "error" event. */
   assist: async (id: string, input: AssistInput, onEvent: (e: AssistEvent) => void, signal: AbortSignal) => {
@@ -259,8 +272,10 @@ export const api = {
 
 export const rawUrl = (id: string, path: string) =>
   `${p(id)}/raw/${path.split('/').map(encodeURIComponent).join('/')}`;
-export const pdfUrl = (id: string, buildId: string) => `${p(id)}/output.pdf?v=${buildId}`;
-export const pdfDownloadUrl = (id: string) => `${p(id)}/output.pdf?download=1`;
+export const pdfUrl = (id: string, buildId: string, file?: string | null) =>
+  `${p(id)}/output.pdf?v=${buildId}${file ? `&file=${encodeURIComponent(file)}` : ''}`;
+export const pdfDownloadUrl = (id: string, file?: string | null) =>
+  `${p(id)}/output.pdf?download=1${file ? `&file=${encodeURIComponent(file)}` : ''}`;
 export const zipUrl = (id: string) => `${p(id)}/download.zip`;
 
 export function wsUrl(path: string): string {

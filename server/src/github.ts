@@ -17,7 +17,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Request, Response, Router } from 'express';
 import { canEdit, canManage, type Identity, type Role } from './auth.js';
-import { closeForDelete, flushProject, replaceText } from './collab.js';
+import { closeForDelete, flushProject, hasOpenRoom, replaceText } from './collab.js';
 import {
   DATA_DIR, GITHUB_API, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GITHUB_GIT, GITHUB_MAX_REPO_MB, GITHUB_WEB,
 } from './config.js';
@@ -305,16 +305,18 @@ async function pull(id: string, user: Identity) {
     }
     const after = (await pgit(id, ['rev-parse', 'HEAD'])).trim();
     const changed = before === after ? '' : await pgit(id, ['diff', '--name-status', '--no-renames', '-z', before, after]);
-    // Editors with a changed file open get the new text as an edit; deleted files close.
+    // `git merge` has already updated the working tree on disk; only open Yjs rooms need a live diff,
+    // and deleted files close their rooms. Avoids spawning `git show` for every changed file.
     const parts = changed.split('\0').filter(Boolean);
     let files = 0;
+    const root = filesRoot(id);
     for (let i = 0; i + 1 < parts.length; i += 2) {
       const [status, rel] = [parts[i], parts[i + 1]];
       files++;
       if (status === 'D') closeForDelete(id, rel);
-      else if (isTextFile(rel)) {
-        const text = await pgit(id, ['show', `HEAD:${rel}`]);
-        replaceText(id, rel, text);
+      else if (isTextFile(rel) && hasOpenRoom(id, rel)) {
+        const text = await fs.readFile(path.join(root, rel), 'utf8').catch(() => null);
+        if (text !== null) replaceText(id, rel, text);
       }
     }
     const now = new Date().toISOString();

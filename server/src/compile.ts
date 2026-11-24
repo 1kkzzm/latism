@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -6,7 +7,7 @@ import { promisify } from 'node:util';
 import { COMPILE_TIMEOUT_MS, TEX_IMAGE } from './config.js';
 import { flushProject } from './collab.js';
 import { parseLog, type LogEntry } from './logParser.js';
-import { buildDir, filesRoot, getProject, listFiles, type Engine } from './projects.js';
+import { buildDir, filesRoot, getProject, listFiles, resolveInProject, type Engine, type FileEntry } from './projects.js';
 import { texRunner, type TexRunner } from './sandbox.js';
 
 const execFileAsync = promisify(execFile);
@@ -25,9 +26,10 @@ export interface CompileResult {
   durationMs: number;
   entries: CompileEntry[];
   log: string;
-  /** latexmk console output, useful when the .log is missing. */
+  /** Compiler console output, useful when the .log is missing. */
   output: string;
   engine: Engine;
+  /** The .tex document that was compiled. */
   mainFile: string;
   /**
    * False when a quick compile stopped before references, citations and the table of contents
@@ -62,10 +64,29 @@ export async function checkTexInstallation(): Promise<string | null> {
 
 const ENGINE_FLAG: Record<Engine, string> = { pdflatex: '-pdf', xelatex: '-xelatex', lualatex: '-lualatex' };
 
-async function latexmkArgs(runner: TexRunner, engine: Engine, outDir: string, mainFile: string): Promise<string[]> {
-  // MiKTeX ignores the max_print_line env var, so pass it as an option to keep log lines unwrapped.
-  // MiKTeX's lualatex rejects that option, so it only goes to the other engines.
-  // Shell escape is disabled: anyone with the link can edit, so documents must not run commands.
+/** Distinct jobname per target .tex path so compiling root vs subfolder documents never collide in build/. */
+export function jobNameFor(targetRel: string): string {
+  const noExt = targetRel.replace(/\.tex$/i, '');
+  return noExt.includes('/') ? noExt.replace(/\//g, '__') : path.posix.basename(noExt);
+}
+
+const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
+
+async function fileHash(p: string): Promise<string | null> {
+  try {
+    return sha256(await fs.readFile(p));
+  } catch {
+    return null;
+  }
+}
+
+async function latexmkArgs(
+  runner: TexRunner,
+  engine: Engine,
+  outDir: string,
+  jobName: string,
+  targetFile: string,
+): Promise<string[]> {
   const miktex = runner.kind === 'local' && (await detectMiKTeX());
   const extra = engine !== 'lualatex' && miktex ? '-max-print-line=10000 ' : '';
   const cmd = `${engine} -no-shell-escape ${extra}%O %S`;
@@ -73,63 +94,305 @@ async function latexmkArgs(runner: TexRunner, engine: Engine, outDir: string, ma
     '-norc', // never execute a .latexmkrc coming from the project (it is Perl code)
     ENGINE_FLAG[engine],
     `-${engine}=${cmd}`,
+    `-jobname=${jobName}`,
     '-interaction=nonstopmode',
     '-file-line-error',
     '-synctex=1',
     '-f',
     `-outdir=${outDir}`,
-    mainFile,
+    targetFile,
   ];
 }
 
-const running = new Map<string, Promise<CompileResult>>();
+// ---------------------------------------------------------------- document resolution
+
+const isRootDocument = (text: string) => /^[^%\n]*\\documentclass\b/m.test(text.slice(0, 200_000));
 
 /**
- * Compiles a project. Concurrent requests for the same project share one run.
- *
- * A quick compile runs TeX once (plus BibTeX when needed) instead of until the document settles,
- * so a change shows in a couple of seconds; references may lag one run behind until a full compile.
+ * Resolves which .tex document to compile when the user compiles while viewing `requestedFile`:
+ * - If `requestedFile` is a .tex document with `\documentclass`, compile `requestedFile` itself.
+ * - If `requestedFile` is a .tex fragment/chapter without `\documentclass`, find the root document
+ *   that includes it (directly or transitively via \input / \include / \subfile).
+ * - Otherwise fall back to `defaultMain`.
  */
-export function compileProject(id: string, quick = false): Promise<CompileResult> {
-  const existing = running.get(id);
-  if (existing) return existing;
-  const job = runCompile(id, quick).finally(() => running.delete(id));
-  running.set(id, job);
-  return job;
+async function resolveTargetDocument(
+  projectId: string,
+  files: FileEntry[],
+  defaultMain: string,
+  requestedFile?: string | null,
+): Promise<string> {
+  if (!requestedFile || !/\.tex$/i.test(requestedFile)) return defaultMain;
+  let rel: string;
+  try {
+    rel = resolveInProject(projectId, requestedFile).rel;
+  } catch {
+    return defaultMain;
+  }
+  const read = (p: string) => fs.readFile(path.join(filesRoot(projectId), p), 'utf8').catch(() => '');
+  const ownText = await read(rel);
+  if (isRootDocument(ownText)) return rel;
+
+  const texFiles = files.filter((f) => f.type === 'file' && /\.tex$/i.test(f.path) && (f.size ?? 0) <= 2 * 1024 * 1024);
+  const contents = new Map<string, string>([[rel, ownText]]);
+  await Promise.all(
+    texFiles.map(async (f) => {
+      if (f.path !== rel) contents.set(f.path, await read(f.path));
+    }),
+  );
+
+  // Build reverse include graph: child (without .tex) -> parent .tex paths
+  const includedBy = new Map<string, string[]>();
+  for (const [src, text] of contents) {
+    const srcDir = path.posix.dirname(src);
+    for (const m of text.matchAll(/^[^%\n]*\\(?:input|include|subfile)\s*\{([^}]+)\}/gm)) {
+      const raw = m[1].trim().replace(/^\.\//, '').replace(/\.tex$/i, '');
+      const candidates = new Set([raw]);
+      if (srcDir !== '.') candidates.add(path.posix.normalize(`${srcDir}/${raw}`));
+      for (const c of candidates) {
+        const list = includedBy.get(c) ?? [];
+        list.push(src);
+        includedBy.set(c, list);
+      }
+    }
+  }
+
+  // BFS upwards from `rel` to find root documents containing \documentclass
+  const roots = new Set<string>();
+  const visited = new Set<string>([rel]);
+  const queue = [rel];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    const key = cur.replace(/\.tex$/i, '');
+    for (const parent of includedBy.get(key) ?? []) {
+      if (visited.has(parent)) continue;
+      visited.add(parent);
+      if (isRootDocument(contents.get(parent) ?? '')) roots.add(parent);
+      else queue.push(parent);
+    }
+  }
+
+  if (roots.has(defaultMain)) return defaultMain;
+  if (roots.size === 1) return [...roots][0];
+  if (roots.size > 1) return [...roots].sort()[0];
+  // Not included by any other document: compile the requested .tex file itself.
+  return existsSync(path.join(filesRoot(projectId), rel)) ? rel : defaultMain;
+}
+
+// ---------------------------------------------------------------- precompiled preamble (.fmt)
+
+/** Preambles that failed to dump as a .fmt, so we never waste time retrying them. */
+const unformattable = new Set<string>();
+
+/**
+ * Pure-LaTeX preamble skipper appended when dumping a `.fmt`: when the real `.tex` file is later
+ * compiled with `-fmt`, `\documentclass` gobbles everything up to `\begin{document}` while keeping
+ * TeX's exact file name and `\inputlineno` intact for error logs and SyncTeX.
+ */
+const FMT_SKIPPER = `
+\\makeatletter
+\\long\\def\\latism@skip#1\\begin#2{%
+  \\def\\latism@a{#2}\\def\\latism@b{document}%
+  \\ifx\\latism@a\\latism@b\\makeatother\\expandafter\\begin\\expandafter{document}%
+  \\else\\expandafter\\latism@skip\\fi}
+\\def\\documentclass{\\kernel@ifnextchar[\\latism@dcopt\\latism@dcnoopt}
+\\def\\latism@dcopt[#1]#2{\\latism@skip}
+\\def\\latism@dcnoopt#1{\\latism@skip}
+\\makeatother
+\\dump
+`;
+
+/**
+ * Ensures a precompiled `.fmt` exists for `pdflatex` when the document has a static preamble
+ * (no `\input`/`\include` before `\begin{document}`). Returns the runner-visible format path without
+ * `.fmt` extension, or null when `.fmt` cannot be used.
+ */
+async function ensurePreambleFormat(
+  id: string,
+  runner: TexRunner,
+  engine: Engine,
+  hostRoot: string,
+  hostOut: string,
+  runnerOut: string,
+  targetFile: string,
+  baseEnv: Record<string, string>,
+): Promise<string | null> {
+  // Only pdfLaTeX serializes all font/package state cleanly into a Web2C/MiKTeX .fmt file.
+  if (engine !== 'pdflatex') return null;
+  const source = await fs.readFile(path.join(hostRoot, targetFile), 'utf8').catch(() => '');
+  const beginIdx = source.indexOf('\\begin{document}');
+  if (beginIdx === -1 || !isRootDocument(source)) return null;
+  const preamble = source.slice(0, beginIdx);
+  // Skip preambles that pull in external files or change catcodes unpredictably via verbatim.
+  if (/^[^%\n]*\\(?:input|include|subfile|verb)\b/m.test(preamble)) return null;
+
+  const hash = sha256(`${runner.kind}:${engine}:${preamble}`).slice(0, 12);
+  const cacheKey = `${id}:${hash}`;
+  if (unformattable.has(cacheKey)) return null;
+
+  const fmtName = `latism_fmt_${hash}`;
+  const hostFmtFile = path.join(hostOut, `${fmtName}.fmt`);
+  const runnerFmtBase = runner.kind === 'docker' ? `${runnerOut}/${fmtName}` : path.join(runnerOut, fmtName);
+  if (existsSync(hostFmtFile)) return runnerFmtBase;
+
+  // Clean up older format dumps in build/ before writing the new one.
+  const existing = await fs.readdir(hostOut).catch(() => []);
+  await Promise.all(
+    existing
+      .filter((n) => n.startsWith('latism_fmt_'))
+      .map((n) => fs.rm(path.join(hostOut, n), { force: true }).catch(() => {})),
+  );
+
+  const hostFmtTex = path.join(hostOut, `${fmtName}.tex`);
+  const runnerFmtTex = runner.kind === 'docker' ? `${runnerOut}/${fmtName}.tex` : hostFmtTex;
+  await fs.writeFile(hostFmtTex, preamble + FMT_SKIPPER, 'utf8');
+
+  const dumpArgs = [
+    '-ini',
+    '-no-shell-escape',
+    '-interaction=nonstopmode',
+    `-jobname=${fmtName}`,
+    `-output-directory=${runnerOut}`,
+    '&pdflatex',
+    runnerFmtTex,
+  ];
+  const res = await runner.run(id, 'pdflatex', dumpArgs, baseEnv, Math.min(45_000, COMPILE_TIMEOUT_MS));
+  await fs.rm(hostFmtTex, { force: true }).catch(() => {});
+  await fs.rm(path.join(hostOut, `${fmtName}.log`), { force: true }).catch(() => {});
+
+  if (res.code !== 0 || !existsSync(hostFmtFile)) {
+    unformattable.add(cacheKey);
+    await fs.rm(hostFmtFile, { force: true }).catch(() => {});
+    return null;
+  }
+  return runnerFmtBase;
+}
+
+// ---------------------------------------------------------------- compile queue & execution
+
+interface QueuedCompile {
+  quick: boolean;
+  file: string | null;
+  promise: Promise<CompileResult>;
+  resolve: (res: CompileResult) => void;
+  reject: (err: unknown) => void;
+}
+
+const activeJob = new Map<string, Promise<void>>();
+const queuedJobs = new Map<string, QueuedCompile>();
+/** Most recently compiled target .tex file per project, used as fallback for PDF/SyncTeX routes. */
+const lastCompiledFile = new Map<string, string>();
+
+export interface CompileOptions {
+  quick?: boolean;
+  file?: string | null;
 }
 
 /**
- * Marks a build that stopped before it settled. latexmk does not remember that itself: without the
- * mark, the next run would find nothing changed and leave the references unresolved.
+ * Compiles a project (one container/process per project at a time).
+ *
+ * Unlike naive deduplication, a request arriving while a compile is already running is queued to run
+ * immediately afterwards (coalescing multiple waiting requests into one follow-up run and upgrading
+ * `quick` to `false` if any caller asked for a full compile), so edits made mid-compile are never left out.
  */
-const unsettledMark = (id: string) => path.join(buildDir(id), '.latism-unsettled');
+export function compileProject(id: string, opts: boolean | CompileOptions = false): Promise<CompileResult> {
+  const quick = typeof opts === 'boolean' ? opts : (opts.quick ?? false);
+  const file = typeof opts === 'boolean' ? null : (opts.file ?? null);
+  const key = `${id}::${file ?? ''}`;
 
-/**
- * The project's file list at the last compile. latexmk does not count a source that disappeared
- * (renamed or deleted) as a change, so it would keep the old PDF and report success; a different
- * list forces a run instead.
- */
+  const waiting = queuedJobs.get(key);
+  if (waiting) {
+    if (!quick) waiting.quick = false;
+    return waiting.promise;
+  }
+
+  let resolve!: (res: CompileResult) => void;
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<CompileResult>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  const entry: QueuedCompile = { quick, file, promise, resolve, reject };
+  queuedJobs.set(key, entry);
+
+  const prev = activeJob.get(id) ?? Promise.resolve();
+  const next = prev.then(async () => {
+    queuedJobs.delete(key);
+    try {
+      entry.resolve(await runCompile(id, entry.quick, entry.file));
+    } catch (err) {
+      entry.reject(err);
+    }
+  });
+  activeJob.set(id, next);
+  void next.finally(() => {
+    if (activeJob.get(id) === next) activeJob.delete(id);
+  });
+
+  return promise;
+}
+
+const unsettledMark = (id: string, jobName: string) => path.join(buildDir(id), `.latism-unsettled-${jobName}`);
 const fileListMark = (id: string) => path.join(buildDir(id), '.latism-files');
+const bibSigMark = (id: string) => path.join(buildDir(id), '.latism-bib');
 
-async function runCompile(id: string, quick: boolean): Promise<CompileResult> {
+async function bibSignature(hostRoot: string, files: FileEntry[]): Promise<string> {
+  const bibs = files.filter((f) => f.type === 'file' && /\.(bib|bst|bbx|cbx)$/i.test(f.path)).sort((a, b) => a.path.localeCompare(b.path));
+  if (!bibs.length) return '';
+  const parts = await Promise.all(
+    bibs.map(async (b) => {
+      const h = await fileHash(path.join(hostRoot, b.path));
+      return `${b.path}:${h ?? ''}`;
+    }),
+  );
+  return parts.join('\n');
+}
+
+async function runDirectPass(
+  id: string,
+  runner: TexRunner,
+  engine: Engine,
+  runnerOut: string,
+  jobName: string,
+  targetFile: string,
+  fmtBase: string | null,
+  env: Record<string, string>,
+) {
+  const miktex = runner.kind === 'local' && (await detectMiKTeX());
+  const args = [
+    '-no-shell-escape',
+    ...(engine !== 'lualatex' && miktex ? ['-max-print-line=10000'] : []),
+    `-jobname=${jobName}`,
+    '-interaction=nonstopmode',
+    '-file-line-error',
+    '-synctex=1',
+    `-output-directory=${runnerOut}`,
+    ...(fmtBase ? [`-fmt=${fmtBase}`] : []),
+    targetFile,
+  ];
+  return runner.run(id, engine, args, env, COMPILE_TIMEOUT_MS);
+}
+
+async function runCompile(id: string, quick: boolean, requestedFile: string | null): Promise<CompileResult> {
   const started = Date.now();
   flushProject(id);
   const meta = await getProject(id);
   const hostRoot = filesRoot(id);
   const hostOut = buildDir(id);
-  const mainAbs = path.join(hostRoot, meta.mainFile);
+  const files = await listFiles(id);
+  const targetFile = await resolveTargetDocument(id, files, meta.mainFile, requestedFile);
+  const mainAbs = path.join(hostRoot, targetFile);
 
   const base: Omit<CompileResult, 'status' | 'pdf' | 'durationMs' | 'entries' | 'log' | 'output'> = {
     buildId: String(started),
     engine: meta.engine,
-    mainFile: meta.mainFile,
+    mainFile: targetFile,
     settled: true,
   };
 
   if (!existsSync(mainAbs)) {
     return {
       ...base, status: 'failure', pdf: false, durationMs: 0, log: '', output: '',
-      entries: [{ level: 'error', message: `Main file "${meta.mainFile}" not found`, file: null, line: null, content: '' }],
+      entries: [{ level: 'error', message: `File "${targetFile}" not found`, file: null, line: null, content: '' }],
     };
   }
 
@@ -142,66 +405,107 @@ async function runCompile(id: string, quick: boolean): Promise<CompileResult> {
   }
   const { root, out, sep } = runner.paths(id);
 
-  // TeX writes .aux files for \include'd files next to them inside the output dir,
-  // so the folder structure must exist there.
+  // TeX writes .aux files for \include'd files next to them inside the output dir.
+  const folders = files.filter((f) => f.type === 'folder');
   await fs.mkdir(hostOut, { recursive: true });
-  const files = await listFiles(id);
-  for (const f of files) {
-    if (f.type === 'folder') await fs.mkdir(path.join(hostOut, f.path), { recursive: true });
+  if (folders.length) {
+    await Promise.all(folders.map((f) => fs.mkdir(path.join(hostOut, f.path), { recursive: true })));
   }
-  const fileList = files.filter((f) => f.type !== 'folder').map((f) => f.path).sort().join('\n');
-  const filesChanged = (await fs.readFile(fileListMark(id), 'utf8').catch(() => null)) !== fileList;
 
-  const jobName = path.basename(meta.mainFile, '.tex');
+  const fileList = files.filter((f) => f.type !== 'folder').map((f) => f.path).sort().join('\n');
+  const [prevFileList, prevBibSig, currentBibSig] = await Promise.all([
+    fs.readFile(fileListMark(id), 'utf8').catch(() => null),
+    fs.readFile(bibSigMark(id), 'utf8').catch(() => null),
+    bibSignature(hostRoot, files),
+  ]);
+  const filesChanged = prevFileList !== fileList;
+  const bibChanged = prevBibSig !== currentBibSig;
+
+  const jobName = jobNameFor(targetFile);
   const pdfPath = path.join(hostOut, `${jobName}.pdf`);
   const logPath = path.join(hostOut, `${jobName}.log`);
-  const args = await latexmkArgs(runner, meta.engine, out, meta.mainFile);
-  const unsettled = existsSync(unsettledMark(id));
-  // -e is our own setting, not the project's: the project's .latexmkrc files stay ignored (-norc).
-  if (quick) args.unshift('-e', '$max_repeat=1');
-  if (unsettled || filesChanged) args.unshift('-g');
+  const auxPath = path.join(hostOut, `${jobName}.aux`);
+  const tocPath = path.join(hostOut, `${jobName}.toc`);
+  const markPath = unsettledMark(id, jobName);
+  const wasUnsettled = existsSync(markPath);
 
-  const { code, output, timedOut } = await runner.run(
-    id,
-    'latexmk',
-    args,
-    {
-      max_print_line: '10000',
-      error_line: '254',
-      half_error_line: '238',
-      // bibtex/biber/makeindex run inside the output dir; make them look in the project first
-      // (otherwise e.g. a "references.bib" shipped with some TeX package can win). The trailing
-      // separator keeps the default search path.
-      BIBINPUTS: root + sep,
-      BSTINPUTS: root + sep,
-      INDEXSTYLE: root + sep,
-    },
-    COMPILE_TIMEOUT_MS,
-  );
+  const env: Record<string, string> = {
+    max_print_line: '10000',
+    error_line: '254',
+    half_error_line: '238',
+    BIBINPUTS: root + sep,
+    BSTINPUTS: root + sep,
+    INDEXSTYLE: root + sep,
+    TEXFORMATS: out + sep,
+  };
 
-  // TeX logs are mostly UTF-8 but may contain broken byte sequences; decode leniently.
+  let code: number | null;
+  let output: string;
+  let timedOut: boolean;
+  let settled = true;
+
+  // Fast path: when `.aux` already exists and no files or `.bib` sources changed, bypass Perl `latexmk`
+  // and run one direct engine pass (using a cached `.fmt` preamble dump for pdfLaTeX when possible).
+  const canDirectQuick = quick && existsSync(auxPath) && !filesChanged && !bibChanged;
+  if (canDirectQuick) {
+    const [auxBefore, tocBefore] = await Promise.all([fileHash(auxPath), fileHash(tocPath)]);
+    const fmtBase = await ensurePreambleFormat(id, runner, meta.engine, hostRoot, hostOut, out, targetFile, env);
+    let res = await runDirectPass(id, runner, meta.engine, out, jobName, targetFile, fmtBase, env);
+    // Transparently retry without `-fmt` if the format failed to load (e.g. engine version mismatch).
+    if (fmtBase && !res.timedOut && (!existsSync(logPath) || /Fatal format file error|cannot open format/i.test(res.output))) {
+      await fs.rm(path.join(hostOut, `${path.posix.basename(fmtBase)}.fmt`), { force: true }).catch(() => {});
+      res = await runDirectPass(id, runner, meta.engine, out, jobName, targetFile, null, env);
+    }
+    ({ code, output, timedOut } = res);
+    const [auxAfter, tocAfter, rawLog] = await Promise.all([
+      fileHash(auxPath),
+      fileHash(tocPath),
+      existsSync(logPath) ? fs.readFile(logPath) : Promise.resolve(null),
+    ]);
+    const logPreview = rawLog ? new TextDecoder('utf-8').decode(rawLog) : '';
+    const needsRerun =
+      wasUnsettled ||
+      auxBefore !== auxAfter ||
+      tocBefore !== tocAfter ||
+      /Rerun to get |There were undefined (?:references|citations)|Citation `.*' on page .* undefined/i.test(logPreview);
+    settled = timedOut || !needsRerun;
+  } else {
+    const args = await latexmkArgs(runner, meta.engine, out, jobName, targetFile);
+    if (quick) args.unshift('-e', '$max_repeat=1');
+    if (wasUnsettled || filesChanged) args.unshift('-g');
+    ({ code, output, timedOut } = await runner.run(id, 'latexmk', args, env, COMPILE_TIMEOUT_MS));
+    settled = timedOut || !/needed too many passes|Maximum runs of \S+ reached/.test(output);
+    // Warm the preamble format in the background after a successful pdfLaTeX build so the next Ctrl+S is sub-second.
+    if (!timedOut && meta.engine === 'pdflatex' && existsSync(pdfPath)) {
+      void ensurePreambleFormat(id, runner, meta.engine, hostRoot, hostOut, out, targetFile, env).catch(() => {});
+    }
+  }
+
   const log = existsSync(logPath) ? new TextDecoder('utf-8').decode(await fs.readFile(logPath)) : '';
   const entries: CompileEntry[] = parseLog(log).map((e) => ({
     ...e,
     file: e.file ? runner.toRel(id, e.file.replace(/^"|"$/g, '')) : null,
   }));
 
-  // latexmk without a log usually means the engine is missing or crashed early.
   if (!log && code !== 0 && !timedOut) {
-    entries.push({ level: 'error', message: 'Compilation failed, see the latexmk output', file: null, line: null, content: output.slice(-2000) });
+    entries.push({ level: 'error', message: 'Compilation failed, see the compiler output', file: null, line: null, content: output.slice(-2000) });
   }
   if (timedOut) {
     entries.unshift({ level: 'error', message: `Compilation timed out (${COMPILE_TIMEOUT_MS / 1000}s)`, file: null, line: null, content: '' });
   }
 
-  // Told by latexmk's message, not its exit code: it also exits with 12 for any BibTeX complaint.
-  const settled = timedOut || !/needed too many passes|Maximum runs of \S+ reached/.test(output);
-  if (settled) await fs.rm(unsettledMark(id), { force: true });
-  else await fs.writeFile(unsettledMark(id), '');
-  await fs.writeFile(fileListMark(id), fileList);
+  await Promise.all([
+    settled ? fs.rm(markPath, { force: true }) : fs.writeFile(markPath, ''),
+    fs.writeFile(fileListMark(id), fileList),
+    fs.writeFile(bibSigMark(id), currentBibSig),
+  ]);
 
   const hasErrors = entries.some((e) => e.level === 'error');
   const pdf = existsSync(pdfPath);
+  if (pdf) {
+    lastCompiledFile.set(id, targetFile);
+    clearSynctexCache(id);
+  }
   return {
     ...base,
     settled,
@@ -214,15 +518,35 @@ async function runCompile(id: string, quick: boolean): Promise<CompileResult> {
   };
 }
 
-export async function outputPdfPath(id: string): Promise<string | null> {
+async function resolvePdfTarget(id: string, targetFile?: string | null): Promise<string> {
+  if (targetFile && /\.tex$/i.test(targetFile)) {
+    try {
+      return resolveInProject(id, targetFile).rel;
+    } catch {
+      /* fall through */
+    }
+  }
+  const last = lastCompiledFile.get(id);
+  if (last) return last;
   const meta = await getProject(id);
-  const p = path.join(buildDir(id), `${path.basename(meta.mainFile, '.tex')}.pdf`);
-  return existsSync(p) ? p : null;
+  return meta.mainFile;
+}
+
+export async function outputPdfPath(id: string, targetFile?: string | null): Promise<string | null> {
+  const target = await resolvePdfTarget(id, targetFile);
+  const p = path.join(buildDir(id), `${jobNameFor(target)}.pdf`);
+  if (existsSync(p)) return p;
+  if (targetFile) return null;
+  // Fallback to the project's default mainFile PDF if lastCompiledFile was missing.
+  const meta = await getProject(id);
+  const fallback = path.join(buildDir(id), `${jobNameFor(meta.mainFile)}.pdf`);
+  return existsSync(fallback) ? fallback : null;
 }
 
 export async function clearBuild(id: string): Promise<void> {
   // Empty the folder rather than delete it: a running sandbox container has this very folder
   // mounted, and would keep writing into the deleted one.
+  clearSynctexCache(id);
   const dir = buildDir(id);
   const entries = await fs.readdir(dir).catch(() => []);
   await Promise.all(entries.map((name) => fs.rm(path.join(dir, name), { recursive: true, force: true })));
@@ -238,6 +562,19 @@ export interface SyncTexPosition {
   height: number;
 }
 
+const synctexCache = new Map<string, unknown>();
+function clearSynctexCache(id: string) {
+  for (const k of synctexCache.keys()) if (k.startsWith(`${id}:`)) synctexCache.delete(k);
+}
+function rememberSynctex<T>(key: string, value: T): T {
+  if (synctexCache.size > 500) {
+    const oldest = synctexCache.keys().next().value;
+    if (oldest) synctexCache.delete(oldest);
+  }
+  synctexCache.set(key, value);
+  return value;
+}
+
 /** SyncTeX runs where TeX ran, so it understands the paths recorded in the .synctex.gz file. */
 async function runSynctex(id: string, args: string[]): Promise<{ runner: TexRunner; stdout: string } | null> {
   const { runner } = await texRunner();
@@ -247,21 +584,32 @@ async function runSynctex(id: string, args: string[]): Promise<{ runner: TexRunn
 }
 
 /** Output PDF path as the TeX process sees it. */
-async function runnerPdf(id: string, runner: TexRunner): Promise<string> {
-  const meta = await getProject(id);
+async function runnerPdf(id: string, runner: TexRunner, targetFile?: string | null): Promise<string> {
+  const target = await resolvePdfTarget(id, targetFile);
   const { out } = runner.paths(id);
-  const name = `${path.basename(meta.mainFile, '.tex')}.pdf`;
+  const name = `${jobNameFor(target)}.pdf`;
   return runner.kind === 'docker' ? `${out}/${name}` : path.join(out, name);
 }
 
 /** Source line → PDF location. */
-export async function synctexForward(id: string, file: string, line: number, column: number): Promise<SyncTexPosition[]> {
-  if (!(await outputPdfPath(id))) return [];
+export async function synctexForward(
+  id: string,
+  file: string,
+  line: number,
+  column: number,
+  targetFile?: string | null,
+): Promise<SyncTexPosition[]> {
+  const target = await resolvePdfTarget(id, targetFile);
+  if (!(await outputPdfPath(id, target))) return [];
+  const cacheKey = `${id}:fwd:${target}:${file}:${line}:${column}`;
+  const cached = synctexCache.get(cacheKey) as SyncTexPosition[] | undefined;
+  if (cached) return cached;
+
   const { runner } = await texRunner();
   if (!runner) return [];
   const { root } = runner.paths(id);
   const input = runner.kind === 'docker' ? `${root}/${file}` : path.join(root, file);
-  const res = await runSynctex(id, ['view', '-i', `${line}:${column}:${input}`, '-o', await runnerPdf(id, runner)]);
+  const res = await runSynctex(id, ['view', '-i', `${line}:${column}:${input}`, '-o', await runnerPdf(id, runner, target)]);
   const out = res?.stdout ?? '';
   const results: SyncTexPosition[] = [];
   let cur: Partial<Record<string, number>> = {};
@@ -274,7 +622,7 @@ export async function synctexForward(id: string, file: string, line: number, col
     } else if (['h', 'v', 'W', 'H'].includes(k)) cur[k] = v;
   }
   if (cur.Page) results.push(toPos(cur));
-  return results;
+  return rememberSynctex(cacheKey, results);
 }
 
 function toPos(c: Partial<Record<string, number>>): SyncTexPosition {
@@ -282,15 +630,27 @@ function toPos(c: Partial<Record<string, number>>): SyncTexPosition {
 }
 
 /** PDF location (in PDF points from the top-left corner) → source file and line. */
-export async function synctexReverse(id: string, page: number, x: number, y: number): Promise<{ file: string; line: number } | null> {
-  if (!(await outputPdfPath(id))) return null;
+export async function synctexReverse(
+  id: string,
+  page: number,
+  x: number,
+  y: number,
+  targetFile?: string | null,
+): Promise<{ file: string; line: number } | null> {
+  const target = await resolvePdfTarget(id, targetFile);
+  if (!(await outputPdfPath(id, target))) return null;
+  const rx = Math.round(x * 2) / 2;
+  const ry = Math.round(y * 2) / 2;
+  const cacheKey = `${id}:rev:${target}:${page}:${rx}:${ry}`;
+  if (synctexCache.has(cacheKey)) return synctexCache.get(cacheKey) as { file: string; line: number } | null;
+
   const { runner } = await texRunner();
   if (!runner) return null;
-  const res = await runSynctex(id, ['edit', '-o', `${page}:${x}:${y}:${await runnerPdf(id, runner)}`]);
+  const res = await runSynctex(id, ['edit', '-o', `${page}:${x}:${y}:${await runnerPdf(id, runner, target)}`]);
   const out = res?.stdout ?? '';
   const input = out.match(/^Input:(.*)$/m)?.[1]?.trim();
   const line = Number(out.match(/^Line:(\d+)/m)?.[1]);
   if (!input || !line) return null;
   const rel = runner.toRel(id, input);
-  return rel ? { file: rel, line } : null;
+  return rememberSynctex(cacheKey, rel ? { file: rel, line } : null);
 }

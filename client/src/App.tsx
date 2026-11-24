@@ -14,16 +14,20 @@ const EditorPage = lazy(() => loadEditor().then((m) => ({ default: m.EditorPage 
 const VaultPage = lazy(() => loadVault().then((m) => ({ default: m.VaultPage })));
 const ProjectList = lazy(() => import('./pages/ProjectList').then((m) => ({ default: m.ProjectList })));
 
-/** Once a page is up, fetch the editors in the background, so opening a project or vault is instant. */
-function usePrefetch(ready: boolean) {
+/** Once the list page is up, prefetch only the workspace matching the current section. */
+function usePrefetch(route: string) {
   useEffect(() => {
-    if (!ready) return;
+    if (route !== '/' && route !== '/vaults') return;
     const idle = window.requestIdleCallback ?? ((f: () => void) => window.setTimeout(f, 1500));
-    idle(() => {
-      void loadEditor();
-      void loadVault();
+    const handle = idle(() => {
+      if (route === '/vaults') void loadVault();
+      else void loadEditor();
     });
-  }, [ready]);
+    return () => {
+      if (typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(handle as number);
+      else window.clearTimeout(handle as number);
+    };
+  }, [route]);
 }
 
 export function App() {
@@ -60,7 +64,7 @@ export function App() {
 }
 
 function Signedin({ session, route }: { session: Session; route: string }) {
-  usePrefetch(true);
+  usePrefetch(route);
 
   const project = route.match(/^\/project\/([a-z0-9]+)/)?.[1];
   const vault = route.match(/^\/vault\/([a-z0-9]+)/)?.[1];

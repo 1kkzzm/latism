@@ -369,18 +369,23 @@ export function registerTools(server: McpServer, api: LatismApi): void {
   register(
     'compile',
     {
-      description: 'Compile a LaTeX project and report the errors and warnings from the log (with file and line).',
-      inputSchema: { project },
+      description: 'Compile a LaTeX project (or a specific .tex file in it) and report the errors and warnings from the log (with file and line).',
+      inputSchema: {
+        project,
+        file: z.string().optional().describe('Optional .tex file path to compile (defaults to the project main file)'),
+      },
     },
-    ({ project }) =>
+    ({ project, file }) =>
       run(async () => {
         const p = await findProject(project);
         if (kind(p) === 'vault') throw new ApiError(`${p.name} is a vault of Markdown notes; only LaTeX projects compile.`);
-        const r = await sendJson<CompileResult>('POST', `/projects/${p.id}/compile`, {});
+        const target = file ? clean(file) : undefined;
+        const r = await sendJson<CompileResult>('POST', `/projects/${p.id}/compile`, target ? { file: target } : {});
+        const pdfQuery = r.mainFile && r.mainFile !== p.mainFile ? `?file=${encodeURIComponent(r.mainFile)}` : '';
         const out = [`${p.name}: ${STATUS[r.status] ?? r.status} in ${(r.durationMs / 1000).toFixed(1)} s (${r.engine}, ${r.mainFile}).`];
         out.push(
           r.pdf
-            ? `PDF: ${api.site}/api/projects/${p.id}/output.pdf (open it signed in to Latism, or in the editor: ${editorUrl(api.site, p)})`
+            ? `PDF: ${api.site}/api/projects/${p.id}/output.pdf${pdfQuery} (open it signed in to Latism, or in the editor: ${editorUrl(api.site, p)})`
             : 'No PDF was produced.',
         );
         const where = (e: CompileEntry) => (e.file ? `${e.file}${e.line ? `:${e.line}` : ''}: ` : '');

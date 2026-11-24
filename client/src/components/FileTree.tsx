@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { FileEntry } from '../api';
 import type { PresenceUser } from '../useProjectEvents';
 import { Icon } from './Icon';
@@ -75,22 +75,45 @@ interface Props {
   notes?: boolean;
 }
 
-export function FileTree(props: Props) {
+interface ContextState {
+  x: number;
+  y: number;
+  entry: FileEntry | null;
+}
+
+export const FileTree = memo(function FileTree(props: Props) {
   const tree = useMemo(() => buildTree(props.files), [props.files]);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selected, setSelected] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<ContextState | null>(null);
   const uploadInput = useRef<HTMLInputElement>(null);
+  const uploadDirRef = useRef<string | null>(null);
 
   const selectedEntry = props.files.find((f) => f.path === selected);
-  // New files go into the selected folder (or the folder of the selected file).
-  const targetDir = !selectedEntry
-    ? ''
-    : selectedEntry.type === 'folder'
-      ? selectedEntry.path
-      : selectedEntry.path.includes('/')
-        ? selectedEntry.path.slice(0, selectedEntry.path.lastIndexOf('/'))
-        : '';
+  const dirOfEntry = (entry: FileEntry | null | undefined) =>
+    !entry
+      ? ''
+      : entry.type === 'folder'
+        ? entry.path
+        : entry.path.includes('/')
+          ? entry.path.slice(0, entry.path.lastIndexOf('/'))
+          : '';
+  const targetDir = dirOfEntry(selectedEntry);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [ctxMenu]);
 
   const toggle = (path: string) =>
     setCollapsed((s) => {
@@ -128,7 +151,6 @@ export function FileTree(props: Props) {
 
   const usersOn = (path: string) => props.presence.filter((u) => u.file === path);
 
-  // Rows currently on screen, in order, for keyboard navigation (one tab stop, arrows move).
   const visible = useMemo(() => {
     const out: { node: Node; parent: string | null }[] = [];
     const walk = (nodes: Node[], parent: string | null) => {
@@ -156,6 +178,21 @@ export function FileTree(props: Props) {
     setSelected(node.path);
     setFocused(node.path);
     node.type === 'folder' ? toggle(node.path) : props.onOpen(node.path);
+  };
+
+  const openContext = (e: React.MouseEvent, entry: FileEntry | null) => {
+    if (props.readOnly) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (entry) setSelected(entry.path);
+    const x = Math.min(e.clientX, window.innerWidth - 216);
+    const y = Math.min(e.clientY, window.innerHeight - 220);
+    setCtxMenu({ x, y, entry });
+  };
+
+  const triggerUpload = (dir: string) => {
+    uploadDirRef.current = dir;
+    uploadInput.current?.click();
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -230,6 +267,7 @@ export function FileTree(props: Props) {
           onClick={() => activate(node)}
           onFocus={() => setFocused(node.path)}
           onDoubleClick={() => !props.readOnly && props.onRename(node.path)}
+          onContextMenu={(e) => openContext(e, { path: node.path, type: node.type })}
           {...(node.type === 'folder' && !props.readOnly ? dropProps(node.path) : {})}
           title={node.path}
         >
@@ -247,7 +285,7 @@ export function FileTree(props: Props) {
             </span>
           )}
           {node.path === props.mainFile && (
-            <span className="tree-main" role="img" aria-label="Main file" title="Main file">
+            <span className="tree-main" role="img" aria-label="Default main file" title="Default main file">
               <Icon name="star" size={13} />
             </span>
           )}
@@ -266,6 +304,8 @@ export function FileTree(props: Props) {
     );
   };
 
+  const inSuffix = targetDir ? ` in ${targetDir}/` : '';
+
   return (
     <div className="file-tree">
       <div className="panel-header">
@@ -273,13 +313,28 @@ export function FileTree(props: Props) {
         <span className="spacer" />
         {!props.readOnly && (
           <>
-            <button className="icon-btn" aria-label={props.notes ? 'New note' : 'New file'} title={props.notes ? 'New note' : 'New file'} onClick={() => props.onCreate('file', targetDir)}>
+            <button
+              className="icon-btn"
+              aria-label={props.notes ? `New note${inSuffix}` : `New file${inSuffix}`}
+              title={props.notes ? `New note${inSuffix}` : `New file${inSuffix}`}
+              onClick={() => props.onCreate('file', targetDir)}
+            >
               <Icon name="filePlus" />
             </button>
-            <button className="icon-btn" aria-label="New folder" title="New folder" onClick={() => props.onCreate('folder', targetDir)}>
+            <button
+              className="icon-btn"
+              aria-label={`New folder${inSuffix}`}
+              title={`New folder${inSuffix}`}
+              onClick={() => props.onCreate('folder', targetDir)}
+            >
               <Icon name="folderPlus" />
             </button>
-            <button className="icon-btn" aria-label="Upload files" title="Upload files" onClick={() => uploadInput.current?.click()}>
+            <button
+              className="icon-btn"
+              aria-label={`Upload files${inSuffix}`}
+              title={`Upload files${inSuffix}`}
+              onClick={() => triggerUpload(targetDir)}
+            >
               <Icon name="upload" />
             </button>
             <input
@@ -289,31 +344,135 @@ export function FileTree(props: Props) {
               hidden
               onChange={(e) => {
                 const files = [...(e.target.files ?? [])];
-                if (files.length) props.onUpload(targetDir, files);
+                const dest = uploadDirRef.current ?? targetDir;
+                uploadDirRef.current = null;
+                if (files.length) props.onUpload(dest, files);
                 e.target.value = '';
               }}
             />
           </>
         )}
       </div>
-      <div className={`tree-scroll ${dropTarget === '' ? 'drop' : ''}`} {...(props.readOnly ? {} : dropProps(''))} onClick={(e) => e.target === e.currentTarget && setSelected(null)}>
+      <div
+        className={`tree-scroll ${dropTarget === '' ? 'drop' : ''}`}
+        {...(props.readOnly ? {} : dropProps(''))}
+        onClick={(e) => e.target === e.currentTarget && setSelected(null)}
+        onContextMenu={(e) => openContext(e, null)}
+      >
         <ul className="tree-root" role="tree" aria-label={props.notes ? 'Notes' : 'Project files'} ref={treeRef} onKeyDown={onKeyDown}>
           {tree.map((n) => renderNode(n, 0))}
         </ul>
-        {!props.readOnly && <div className="tree-hint">Drop files here to upload</div>}
+        {!props.readOnly && <div className="tree-hint" onClick={() => setSelected(null)}>Drop files here to upload</div>}
       </div>
       {selectedEntry && !props.readOnly && (
         <div className="tree-actions">
           <span className="tree-actions-name" title={selectedEntry.path}>{selectedEntry.path}</span>
           <div className="tree-actions-buttons">
             <button className="btn-small" onClick={() => props.onRename(selectedEntry.path)}>Rename</button>
-            {selectedEntry.type === 'file' && /\.tex$/i.test(selectedEntry.path) && selectedEntry.path !== props.mainFile && (
-              <button className="btn-small" onClick={() => props.onSetMain(selectedEntry.path)}>Set as main file</button>
+            {!props.notes && selectedEntry.type === 'file' && /\.tex$/i.test(selectedEntry.path) && selectedEntry.path !== props.mainFile && (
+              <button className="btn-small" onClick={() => props.onSetMain(selectedEntry.path)}>Set as main</button>
             )}
             <button className="btn-small danger" onClick={() => props.onDelete(selectedEntry.path)}>Delete</button>
           </div>
         </div>
       )}
+      {ctxMenu && (
+        <div className="ctx-menu" role="menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} onMouseDown={(e) => e.stopPropagation()}>
+          <button
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              const dir = dirOfEntry(ctxMenu.entry);
+              setCtxMenu(null);
+              props.onCreate('file', dir);
+            }}
+          >
+            <span className="menu-item-lead">
+              <Icon name="filePlus" size={14} />
+              {props.notes ? 'New note' : 'New file'}
+            </span>
+          </button>
+          <button
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              const dir = dirOfEntry(ctxMenu.entry);
+              setCtxMenu(null);
+              props.onCreate('folder', dir);
+            }}
+          >
+            <span className="menu-item-lead">
+              <Icon name="folderPlus" size={14} />
+              New folder
+            </span>
+          </button>
+          <button
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              const dir = dirOfEntry(ctxMenu.entry);
+              setCtxMenu(null);
+              triggerUpload(dir);
+            }}
+          >
+            <span className="menu-item-lead">
+              <Icon name="upload" size={14} />
+              Upload files…
+            </span>
+          </button>
+          {ctxMenu.entry && (
+            <>
+              <div className="ctx-sep" role="separator" />
+              <button
+                className="menu-item"
+                role="menuitem"
+                onClick={() => {
+                  const p = ctxMenu.entry!.path;
+                  setCtxMenu(null);
+                  props.onRename(p);
+                }}
+              >
+                <span className="menu-item-lead">
+                  <Icon name="pencil" size={14} />
+                  Rename / move
+                </span>
+                <span className="menu-hint">F2</span>
+              </button>
+              {!props.notes && ctxMenu.entry.type === 'file' && /\.tex$/i.test(ctxMenu.entry.path) && ctxMenu.entry.path !== props.mainFile && (
+                <button
+                  className="menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    const p = ctxMenu.entry!.path;
+                    setCtxMenu(null);
+                    props.onSetMain(p);
+                  }}
+                >
+                  <span className="menu-item-lead">
+                    <Icon name="star" size={14} />
+                    Set as default main
+                  </span>
+                </button>
+              )}
+              <button
+                className="menu-item danger"
+                role="menuitem"
+                onClick={() => {
+                  const p = ctxMenu.entry!.path;
+                  setCtxMenu(null);
+                  props.onDelete(p);
+                }}
+              >
+                <span className="menu-item-lead">
+                  <Icon name="trash" size={14} />
+                  Delete
+                </span>
+                <span className="menu-hint">Del</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
-}
+});

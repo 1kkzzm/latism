@@ -19,8 +19,8 @@ export type ProjectEvent =
   | { type: 'renamed'; from: string; to: string }
   | { type: 'deleted'; path: string }
   | { type: 'project' }
-  | { type: 'compiled'; by: string | null; buildId: string; status: string }
-  | { type: 'compiling'; by: string | null }
+  | { type: 'compiled'; by: string | null; buildId: string; status: string; mainFile?: string }
+  | { type: 'compiling'; by: string | null; mainFile?: string }
   | { type: 'presence'; users: PresenceUser[] }
   | { type: 'agents'; agents: AgentStatus[]; now: number }
   | { type: 'access-removed' }

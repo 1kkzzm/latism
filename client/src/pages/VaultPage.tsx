@@ -1,26 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../router';
-import { api, canEdit, rawUrl, type FileEntry, type NoteLink, type ProjectMeta } from '../api';
+import { api, canEdit, rawUrl, zipUrl, type FileEntry, type NoteLink, type ProjectMeta } from '../api';
 import { useDialog } from '../components/Dialog';
 import { FileTree } from '../components/FileTree';
 import { Icon } from '../components/Icon';
 import { AppearanceToggle } from '../components/Marks';
+import { SearchDialog } from '../components/SearchDialog';
 import { ShareByEmailDialog, ShareDialog } from '../components/Share';
 import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
 import { AgentChips } from '../components/AgentChips';
 import { GitHubDialog } from '../components/GitHub';
+import { Divider } from '../components/Divider';
 import { useSession } from '../session';
 import { useUser } from '../user';
 import { NoteEditor, type NoteEditorHandle, type SyncStatus } from '../vault/NoteEditor';
 import { QuickSwitcher } from '../vault/QuickSwitcher';
 import type { LinkClick } from '../vault/livePreview';
 import {
-  dirOf, headingsOf, isImage, isNote, newNotePath, noteName, resolveLink, resolveRelative,
+  buildLinkResolver, dirOf, headingsOf, isImage, isNote, newNotePath, noteName, resolveRelative,
 } from '../vault/links';
-import { renderNote } from '../vault/render';
+import type { RenderContext } from '../vault/render';
+import 'katex/dist/katex.min.css';
 import '../vault/vault.css';
 
-function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
+type RenderFn = (source: string, ctx: RenderContext) => string;
+
+function useStored<T>(key: string, initial: T): [T, (v: T, persist?: boolean) => void] {
   const [value, setValue] = useState<T>(() => {
     try {
       const raw = localStorage.getItem(key);
@@ -30,12 +35,14 @@ function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
     }
   });
   const set = useCallback(
-    (v: T) => {
+    (v: T, persist = true) => {
       setValue(v);
-      try {
-        localStorage.setItem(key, JSON.stringify(v));
-      } catch {
-        /* storage full or blocked */
+      if (persist) {
+        try {
+          localStorage.setItem(key, JSON.stringify(v));
+        } catch {
+          /* storage full or blocked */
+        }
       }
     },
     [key],
@@ -83,7 +90,8 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const phone = useMedia('(max-width: 640px)');
   const [leftPref, setLeftPref] = useStored('latism:vault:left', true);
   const [rightPref, setRightPref] = useStored('latism:vault:right', true);
-  // On small screens the side panels float over the note and start closed.
+  const [leftW, setLeftW] = useStored('latism:vault:left-w', 250);
+  const [rightW, setRightW] = useStored('latism:vault:right-w', 260);
   const [leftFloat, setLeftFloat] = useState(false);
   const [rightFloat, setRightFloat] = useState(false);
   const leftOpen = phone ? leftFloat : leftPref;
@@ -96,17 +104,34 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('connecting');
   const [links, setLinks] = useState<Record<string, NoteLink[]>>({});
   const [switcher, setSwitcher] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [githubOpen, setGithubOpen] = useState(false);
   const [shareVersion, setShareVersion] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [history, setHistory] = useState<{ back: string[]; forward: string[] }>({ back: [], forward: [] });
-  /** A note just created from the ribbon or the list: its title is selected so typing names it. */
   const [titleFocus, setTitleFocus] = useState<string | null>(null);
   const pendingHeading = useRef<string | null>(null);
+  const pendingLine = useRef<number | null>(null);
   const editor = useRef<NoteEditorHandle | null>(null);
   const focusOnSync = useRef(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const vaultRoot = useRef<HTMLDivElement>(null);
+
+  // Lazy-load `render.ts` (`highlight.js` + `markdown-it` + `DOMPurify`) so opening a vault is fast.
+  const renderFnRef = useRef<RenderFn | null>(null);
+  const [renderReady, setRenderReady] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    import('../vault/render').then((m) => {
+      if (!alive) return;
+      renderFnRef.current = m.renderNote;
+      setRenderReady(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const editable = canEdit(project?.role);
 
@@ -152,11 +177,15 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const paths = useMemo(() => files.filter((f) => f.type === 'file').map((f) => f.path), [files]);
   const fileSet = useMemo(() => new Set(paths), [paths]);
   const notes = useMemo(() => paths.filter(isNote), [paths]);
-  const filesVersion = useMemo(() => paths.join('\n').length + paths.length * 7919, [paths]);
+  const resolver = useMemo(() => buildLinkResolver(paths), [paths]);
+  const resolverRef = useRef(resolver);
+  resolverRef.current = resolver;
+  const filesVersion = useMemo(() => paths.join('\n').length + paths.length * 7919 + (renderReady ? 1 : 0), [paths, renderReady]);
   const pathsRef = useRef(paths);
   pathsRef.current = paths;
+  const fileSetRef = useRef(fileSet);
+  fileSetRef.current = fileSet;
 
-  // Open the last note, else the vault's first note, once the files are known.
   useEffect(() => {
     if (!project) return;
     if (active && fileSet.has(active)) return;
@@ -165,6 +194,22 @@ export function VaultPage({ projectId }: { projectId: string }) {
   }, [project, fileSet]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ------------------------------------------------------------ navigation
+
+  const jumpTo = useCallback(
+    (line: number) => {
+      if (mode === 'edit') {
+        setJump({ line, nonce: Date.now() });
+        return;
+      }
+      const root = scroller.current?.querySelector<HTMLElement>('.note-reading');
+      if (!root) return;
+      const el =
+        root.querySelector<HTMLElement>(`[data-line="${line}"]`) ??
+        [...root.querySelectorAll<HTMLElement>('[data-line]')].reverse().find((h) => Number(h.dataset.line) <= line);
+      el?.scrollIntoView({ block: 'start' });
+    },
+    [mode],
+  );
 
   const show = useCallback(
     (path: string | null) => {
@@ -177,16 +222,22 @@ export function VaultPage({ projectId }: { projectId: string }) {
   );
 
   const openNote = useCallback(
-    (path: string, heading?: string | null) => {
+    (path: string, heading?: string | null, line?: number) => {
       pendingHeading.current = heading ?? null;
+      pendingLine.current = line ?? null;
       if (path === active) {
-        if (heading) setTextFor(null); // re-run the heading jump on the current text
+        if (line) {
+          pendingLine.current = null;
+          jumpTo(line);
+        } else if (heading) {
+          setTextFor(null);
+        }
         return;
       }
       if (active) setHistory((h) => ({ back: [...h.back, active].slice(-50), forward: [] }));
       show(path);
     },
-    [active, show],
+    [active, show, jumpTo],
   );
 
   const goBack = () => {
@@ -224,50 +275,53 @@ export function VaultPage({ projectId }: { projectId: string }) {
 
   const newNote = (dir = active ? dirOf(active) : '') => createNote(uniquePath(dir, 'Untitled'), { focusTitle: true });
 
-  const followLink = (link: LinkClick) => {
-    if (!link.wiki) {
-      if (/^(https?:|mailto:)/i.test(link.target)) {
-        window.open(link.target, '_blank', 'noopener,noreferrer');
+  const followLink = useCallback(
+    (link: LinkClick) => {
+      if (!link.wiki) {
+        if (/^(https?:|mailto:)/i.test(link.target)) {
+          window.open(link.target, '_blank', 'noopener,noreferrer');
+          return;
+        }
+        const rel = active ? resolveRelative(link.target, active) : null;
+        const found = rel && (fileSet.has(rel) ? rel : fileSet.has(`${rel}.md`) ? `${rel}.md` : null);
+        if (found) openNote(found);
+        else toast('That link does not point to a note in this vault');
         return;
       }
-      const rel = active ? resolveRelative(link.target, active) : null;
-      const found = rel && (fileSet.has(rel) ? rel : fileSet.has(`${rel}.md`) ? `${rel}.md` : null);
-      if (found) openNote(found);
-      else toast('That link does not point to a note in this vault');
-      return;
-    }
-    if (!link.target) {
-      if (active && link.heading) openNote(active, link.heading);
-      return;
-    }
-    const target = resolveLink(link.target, paths, active);
-    if (target) {
-      if (isNote(target) || isImage(target)) openNote(target, link.heading);
-      else window.open(rawUrl(projectId, target), '_blank', 'noopener,noreferrer');
-    } else if (editable) {
-      createNote(newNotePath(link.target), { heading: link.heading });
-    } else {
-      toast(`“${link.target}” has not been written yet`);
-    }
-  };
+      if (!link.target) {
+        if (active && link.heading) openNote(active, link.heading);
+        return;
+      }
+      const target = resolver(link.target, active);
+      if (target) {
+        if (isNote(target) || isImage(target)) openNote(target, link.heading);
+        else window.open(rawUrl(projectId, target), '_blank', 'noopener,noreferrer');
+      } else if (editable) {
+        void createNote(newNotePath(link.target), { heading: link.heading });
+      } else {
+        toast(`“${link.target}” has not been written yet`);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [active, fileSet, openNote, toast, resolver, projectId, editable],
+  );
 
-  // Jump to a heading once the linked note's text is in.
+  // Jump to a pending line or heading once the linked note's text has synced (works in both Edit and Read views).
   useEffect(() => {
-    if (!active || textFor !== active || !pendingHeading.current) return;
-    const wanted = pendingHeading.current.toLowerCase();
-    pendingHeading.current = null;
-    const h = headingsOf(text).find((x) => x.text.trim().toLowerCase() === wanted);
-    if (h) jumpTo(h.line);
-  }, [textFor, active]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const jumpTo = (line: number) => {
-    if (mode === 'edit') {
-      setJump({ line, nonce: Date.now() });
+    if (!active || textFor !== active) return;
+    if (pendingLine.current !== null) {
+      const ln = pendingLine.current;
+      pendingLine.current = null;
+      requestAnimationFrame(() => jumpTo(ln));
       return;
     }
-    const el = scroller.current?.querySelector<HTMLElement>(`.note-reading [data-line="${line}"]`);
-    el?.scrollIntoView({ block: 'start' });
-  };
+    if (pendingHeading.current) {
+      const wanted = pendingHeading.current.toLowerCase();
+      pendingHeading.current = null;
+      const h = headingsOf(text).find((x) => x.text.trim().toLowerCase() === wanted);
+      if (h) requestAnimationFrame(() => jumpTo(h.line));
+    }
+  }, [textFor, active, text, jumpTo, renderReady]);
 
   // ------------------------------------------------------------ keyboard
 
@@ -275,9 +329,12 @@ export function VaultPage({ projectId }: { projectId: string }) {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
-      if (k === 'o') {
+      if (k === 'o' && !e.shiftKey) {
         e.preventDefault();
         setSwitcher(true);
+      } else if (k === 'f' && e.shiftKey) {
+        e.preventDefault();
+        setSearchOpen(true);
       } else if (k === 'e' && !e.shiftKey) {
         e.preventDefault();
         setMode(mode === 'edit' ? 'read' : 'edit');
@@ -304,12 +361,12 @@ export function VaultPage({ projectId }: { projectId: string }) {
           break;
         case 'project-deleted':
           dialog
-            .confirm({ title: 'Vault deleted', message: 'The owner deleted this vault.', confirmLabel: 'Back to vaults' })
+            .alert({ title: 'Vault deleted', message: 'The owner deleted this vault.', confirmLabel: 'Back to vaults' })
             .then(() => navigate('/vaults'));
           break;
         case 'access-removed':
           dialog
-            .confirm({ title: 'You no longer have access', message: 'The owner removed you from this vault.', confirmLabel: 'Back to vaults' })
+            .alert({ title: 'You no longer have access', message: 'The owner removed you from this vault.', confirmLabel: 'Back to vaults' })
             .then(() => navigate('/vaults'));
           break;
         case 'renamed': {
@@ -330,15 +387,13 @@ export function VaultPage({ projectId }: { projectId: string }) {
     [refreshFiles, refreshLinks, loadProject, setActiveStored, toast, dialog],
   );
   const { users, agents, connected } = useProjectEvents(projectId, user, active, onEvent);
-  const others = users.filter((u) => u.clientId !== user.clientId);
+  const others = useMemo(() => users.filter((u) => u.clientId !== user.clientId), [users, user.clientId]);
 
-  // Backlinks follow edits: the index is re-read a moment after the text settles.
   useEffect(() => {
     const t = window.setTimeout(refreshLinks, 1500);
     return () => window.clearTimeout(t);
   }, [text, active, refreshLinks]);
 
-  // Reopen a note whose room was closed (e.g. replaced by an upload) once it is still there.
   const [editorNonce, setEditorNonce] = useState(0);
   useEffect(() => {
     if (syncStatus === 'gone' && active && fileSet.has(active)) setEditorNonce((n) => n + 1);
@@ -346,75 +401,105 @@ export function VaultPage({ projectId }: { projectId: string }) {
 
   // ------------------------------------------------------------ file operations
 
-  const createEntry = async (type: 'file' | 'folder', dir: string) => {
-    if (type === 'file') return newNote(dir);
-    const name = await dialog.prompt({
-      title: 'New folder',
-      message: dir ? `In folder: ${dir}/` : undefined,
-      defaultValue: 'New folder',
-      confirmLabel: 'Create',
-    });
-    if (!name) return;
-    try {
-      await api.createFile(projectId, dir ? `${dir}/${name}` : name, 'folder');
-      await refreshFiles();
-    } catch (err) {
-      fail(err);
-    }
-  };
+  const createEntry = useCallback(
+    async (type: 'file' | 'folder', dir: string) => {
+      if (type === 'file') {
+        await newNote(dir);
+        return;
+      }
+      const name = await dialog.prompt({
+        title: 'New folder',
+        message: dir ? `In folder: ${dir}/` : undefined,
+        defaultValue: 'New folder',
+        confirmLabel: 'Create',
+      });
+      if (!name) return;
+      try {
+        await api.createFile(projectId, dir ? `${dir}/${name}` : name, 'folder');
+        await refreshFiles();
+      } catch (err) {
+        fail(err);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dialog, projectId, refreshFiles, fail, active, paths, mode],
+  );
 
-  const upload = async (dir: string, list: File[]) => {
-    try {
-      const { paths: saved } = await api.upload(projectId, dir, list);
-      await refreshFiles();
-      toast(`Uploaded ${saved.length} file(s)`);
-    } catch (err) {
-      fail(err);
-    }
-  };
+  const upload = useCallback(
+    async (dir: string, list: File[]) => {
+      try {
+        const { paths: saved } = await api.upload(projectId, dir, list);
+        await refreshFiles();
+        toast(`Uploaded ${saved.length} file(s)`);
+      } catch (err) {
+        fail(err);
+      }
+    },
+    [projectId, refreshFiles, toast, fail],
+  );
 
-  const move = async (from: string, to: string) => {
-    try {
-      const { relinked } = await api.rename(projectId, from, to);
-      if (relinked) toast(`Updated links in ${relinked} ${relinked === 1 ? 'note' : 'notes'}`);
-      if (active && (active === from || active.startsWith(from + '/'))) setActiveStored(to + active.slice(from.length));
-      setRecent(recent.map((r) => (r === from || r.startsWith(from + '/') ? to + r.slice(from.length) : r)));
-      await refreshFiles();
-      return true;
-    } catch (err) {
-      fail(err);
-      return false;
-    }
-  };
+  const move = useCallback(
+    async (from: string, to: string) => {
+      try {
+        const { relinked } = await api.rename(projectId, from, to);
+        if (relinked) toast(`Updated links in ${relinked} ${relinked === 1 ? 'note' : 'notes'}`);
+        if (activeRef.current && (activeRef.current === from || activeRef.current.startsWith(from + '/'))) {
+          setActiveStored(to + activeRef.current.slice(from.length));
+        }
+        setRecent(recent.map((r) => (r === from || r.startsWith(from + '/') ? to + r.slice(from.length) : r)));
+        await refreshFiles();
+        return true;
+      } catch (err) {
+        fail(err);
+        return false;
+      }
+    },
+    [projectId, toast, setActiveStored, setRecent, recent, refreshFiles, fail],
+  );
 
-  const rename = async (path: string) => {
-    const to = await dialog.prompt({
-      title: 'Rename / move',
-      message: 'Enter the new path (may include folders, e.g. projects/Plan.md).',
-      defaultValue: path,
-      confirmLabel: 'Rename',
-    });
-    if (to && to !== path) move(path, to);
-  };
+  const rename = useCallback(
+    async (path: string) => {
+      const to = await dialog.prompt({
+        title: 'Rename / move',
+        message: 'Enter the new path (may include folders, e.g. projects/Plan.md).',
+        defaultValue: path,
+        confirmLabel: 'Rename',
+      });
+      if (to && to !== path) void move(path, to);
+    },
+    [dialog, move],
+  );
 
-  const remove = async (path: string) => {
-    const ok = await dialog.confirm({
-      title: 'Delete',
-      message: `Delete “${isNote(path) ? noteName(path) : path}”? This cannot be undone.`,
-      confirmLabel: 'Delete',
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      await api.deleteFile(projectId, path);
-      if (active && (active === path || active.startsWith(path + '/'))) setActiveStored(null);
-      await refreshFiles();
-    } catch (err) {
-      fail(err);
-    }
-  };
+  const remove = useCallback(
+    async (path: string) => {
+      const ok = await dialog.confirm({
+        title: 'Delete',
+        message: `Delete “${isNote(path) ? noteName(path) : path}”? This cannot be undone.`,
+        confirmLabel: 'Delete',
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await api.deleteFile(projectId, path);
+        if (activeRef.current && (activeRef.current === path || activeRef.current.startsWith(path + '/'))) setActiveStored(null);
+        await refreshFiles();
+      } catch (err) {
+        fail(err);
+      }
+    },
+    [dialog, projectId, setActiveStored, refreshFiles, fail],
+  );
 
-  /** The inline title renames the note. */
+  const handleMoveToDir = useCallback(
+    (from: string, dir: string) => {
+      const base = from.split('/').pop()!;
+      void move(from, dir ? `${dir}/${base}` : base);
+    },
+    [move],
+  );
+
+  const noopSetMain = useCallback(() => {}, []);
+
   const renameFromTitle = async (title: string) => {
     if (!active) return false;
     const clean = title.replace(/\s+/g, ' ').trim();
@@ -429,17 +514,20 @@ export function VaultPage({ projectId }: { projectId: string }) {
 
   // ------------------------------------------------------------ derived
 
-  const resolve = useCallback((target: string) => resolveLink(target, pathsRef.current, activeRef.current), []);
+  const resolve = useCallback((target: string) => resolverRef.current(target, activeRef.current), []);
   const preview = useMemo(
     () => ({
       resolve,
       assetUrl: (p: string) => rawUrl(projectId, p),
       relativeAsset: (href: string) => {
         const rel = activeRef.current ? resolveRelative(href, activeRef.current) : null;
-        return rel && pathsRef.current.includes(rel) ? rel : null;
+        return rel && fileSetRef.current.has(rel) ? rel : null;
       },
-      render: (md: string) =>
-        renderNote(md, { path: activeRef.current ?? '', resolve, files: new Set(pathsRef.current), assetUrl: (p) => rawUrl(projectId, p) }),
+      render: (md: string) => {
+        const fn = renderFnRef.current;
+        if (!fn) return '';
+        return fn(md, { path: activeRef.current ?? '', resolve, files: fileSetRef.current, assetUrl: (p) => rawUrl(projectId, p) });
+      },
     }),
     [resolve, projectId],
   );
@@ -449,11 +537,11 @@ export function VaultPage({ projectId }: { projectId: string }) {
     const out: { source: string; items: NoteLink[] }[] = [];
     for (const [source, list] of Object.entries(links)) {
       if (source === active) continue;
-      const items = list.filter((l) => (l.by === 'path' ? l.target : resolveLink(l.target, paths, source)) === active);
+      const items = list.filter((l) => (l.by === 'path' ? l.target : resolver(l.target, source)) === active);
       if (items.length) out.push({ source, items });
     }
     return out.sort((a, b) => noteName(a.source).localeCompare(noteName(b.source)));
-  }, [links, active, paths]);
+  }, [links, active, resolver]);
 
   const liveText = textFor === active ? text : '';
   const headings = useMemo(() => headingsOf(liveText), [liveText]);
@@ -461,9 +549,10 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const currentHeading = headings.reduce((acc, h, i) => (h.line <= cursorLine ? i : acc), -1);
 
   const html = useMemo(() => {
-    if (mode !== 'read' || !active || !isNote(active) || textFor !== active) return '';
-    return renderNote(text, { path: active, resolve, files: fileSet, assetUrl: (p) => rawUrl(projectId, p) });
-  }, [mode, active, text, textFor, resolve, fileSet, projectId]);
+    const fn = renderFnRef.current;
+    if (!fn || mode !== 'read' || !active || !isNote(active) || textFor !== active) return '';
+    return fn(text, { path: active, resolve, files: fileSet, assetUrl: (p) => rawUrl(projectId, p) });
+  }, [mode, active, text, textFor, resolve, fileSet, projectId, renderReady]);
 
   const onReadingClick = (e: React.MouseEvent) => {
     const a = (e.target as HTMLElement).closest('a');
@@ -475,6 +564,22 @@ export function VaultPage({ projectId }: { projectId: string }) {
     else openNote(target, heading);
   };
 
+  const handleNoteText = useCallback(
+    (t: string) => {
+      setText(t);
+      setTextFor(activeRef.current);
+    },
+    [],
+  );
+
+  const handleNoteStatus = useCallback((s: SyncStatus) => {
+    setSyncStatus(s);
+    if (s === 'synced' && focusOnSync.current) {
+      focusOnSync.current = false;
+      editor.current?.focus('start');
+    }
+  }, []);
+
   // ------------------------------------------------------------ render
 
   if (loadError) {
@@ -482,7 +587,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
       <div className="center-page">
         <h2>Could not open this vault</h2>
         <p className="muted">{loadError}</p>
-        <a className="btn" href="/vaults">Back to vaults</a>
+        <a className="btn btn-primary" href="/vaults">← Back to vaults</a>
       </div>
     );
   }
@@ -495,17 +600,32 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const toggleLeft = () => (phone ? setLeftFloat(!leftFloat) : setLeftPref(!leftPref));
   const toggleRight = () => (narrow ? setRightFloat(!rightFloat) : setRightPref(!rightPref));
 
+  const clampLeft = (w: number) => Math.min(440, Math.max(180, w));
+  const leftLatest = useRef(leftW);
+  leftLatest.current = leftW;
+  const onDragLeft = (x: number) => setLeftW(clampLeft(x - vaultRoot.current!.getBoundingClientRect().left - 46), false);
+  const onEndLeft = () => setLeftW(leftLatest.current, true);
+
+  const clampRight = (w: number) => Math.min(440, Math.max(190, w));
+  const rightLatest = useRef(rightW);
+  rightLatest.current = rightW;
+  const onDragRight = (x: number) => setRightW(clampRight(vaultRoot.current!.getBoundingClientRect().right - x), false);
+  const onEndRight = () => setRightW(rightLatest.current, true);
+
   return (
-    <div className="vault">
+    <div className="vault" ref={vaultRoot}>
       <nav className="ribbon" aria-label="Vault">
         <a className="ribbon-home" href="/vaults" aria-label="All vaults" title="All vaults">
           <img src="/favicon.svg" alt="" width={28} height={28} />
         </a>
-        <button className="ribbon-btn" onClick={() => setSwitcher(true)} aria-label="Open a note (Ctrl+O)" title="Open a note (Ctrl+O)">
+        <button className="ribbon-btn" onClick={() => setSwitcher(true)} aria-label="Quick switcher (Ctrl+O)" title="Open a note by name (Ctrl+O)">
+          <Icon name="book" size={18} />
+        </button>
+        <button className="ribbon-btn" onClick={() => setSearchOpen(true)} aria-label="Search in vault (Ctrl+Shift+F)" title="Search all notes (Ctrl+Shift+F)">
           <Icon name="search" size={18} />
         </button>
         {editable && (
-          <button className="ribbon-btn" onClick={() => newNote()} aria-label="New note" title="New note">
+          <button className="ribbon-btn" onClick={() => void newNote()} aria-label="New note" title="New note">
             <Icon name="filePlus" size={18} />
           </button>
         )}
@@ -535,6 +655,9 @@ export function VaultPage({ projectId }: { projectId: string }) {
             <Icon name="github" size={17} />
           </button>
         )}
+        <a className="ribbon-btn" href={zipUrl(projectId)} aria-label="Download vault as .zip" title="Download vault (.zip)">
+          <Icon name="download" size={18} />
+        </a>
         <button className="ribbon-btn" onClick={() => setShareOpen(true)} aria-label="Share" title="Share">
           <Icon name="share" size={18} />
         </button>
@@ -542,24 +665,33 @@ export function VaultPage({ projectId }: { projectId: string }) {
       </nav>
 
       {leftOpen && (
-        <aside className={`vault-side ${phone ? 'floating' : ''}`} aria-label="Notes">
-          <FileTree
-            notes
-            title={project.name}
-            files={files}
-            mainFile=""
-            activeFile={active}
-            presence={users.filter((u) => u.clientId !== user.clientId)}
-            onOpen={(p) => openNote(p)}
-            onCreate={createEntry}
-            onUpload={upload}
-            onRename={rename}
-            onMove={(from, dir) => move(from, dir ? `${dir}/${from.split('/').pop()}` : from.split('/').pop()!)}
-            onDelete={remove}
-            onSetMain={() => {}}
-            readOnly={!editable}
-          />
-        </aside>
+        <>
+          <aside
+            className={`vault-side ${phone ? 'floating' : 'resized'}`}
+            style={phone ? undefined : { width: leftW }}
+            aria-label="Notes"
+          >
+            <FileTree
+              notes
+              title={project.name}
+              files={files}
+              mainFile=""
+              activeFile={active}
+              presence={others}
+              onOpen={(p) => openNote(p)}
+              onCreate={createEntry}
+              onUpload={upload}
+              onRename={rename}
+              onMove={handleMoveToDir}
+              onDelete={remove}
+              onSetMain={noopSetMain}
+              readOnly={!editable}
+            />
+          </aside>
+          {!phone && (
+            <Divider label="Resize notes sidebar" onDrag={onDragLeft} onDragEnd={onEndLeft} onNudge={(dx) => setLeftW(clampLeft(leftW + dx))} />
+          )}
+        </>
       )}
 
       <main className="vault-main">
@@ -606,7 +738,6 @@ export function VaultPage({ projectId }: { projectId: string }) {
           className="note-scroll"
           ref={scroller}
           onMouseDown={() => {
-            // Floating panels close when the note is touched.
             if (leftFloat) setLeftFloat(false);
             if (rightFloat) setRightFloat(false);
           }}
@@ -615,7 +746,6 @@ export function VaultPage({ projectId }: { projectId: string }) {
             <div
               className="note-column"
               onMouseDown={(e) => {
-                // A click in the empty space under a short note puts the cursor at its end.
                 if (e.target === e.currentTarget && mode === 'edit' && editable) {
                   e.preventDefault();
                   editor.current?.focus('end');
@@ -631,7 +761,6 @@ export function VaultPage({ projectId }: { projectId: string }) {
                 onCommit={renameFromTitle}
                 onEnter={(renamed) => {
                   if (mode !== 'edit') return;
-                  // A renamed note reopens under its new path: focus it once it has loaded.
                   if (renamed) focusOnSync.current = true;
                   else editor.current?.focus('start');
                 }}
@@ -647,18 +776,9 @@ export function VaultPage({ projectId }: { projectId: string }) {
                   filesVersion={filesVersion}
                   preview={preview}
                   onOpenLink={followLink}
-                  onText={(t) => {
-                    setText(t);
-                    setTextFor(active);
-                  }}
+                  onText={handleNoteText}
                   onCursorLine={setCursorLine}
-                  onStatus={(s) => {
-                    setSyncStatus(s);
-                    if (s === 'synced' && focusOnSync.current) {
-                      focusOnSync.current = false;
-                      editor.current?.focus('start');
-                    }
-                  }}
+                  onStatus={handleNoteStatus}
                   jump={jump}
                   handle={editor}
                 />
@@ -680,10 +800,10 @@ export function VaultPage({ projectId }: { projectId: string }) {
             <div className="note-empty">
               <p className="note-empty-title">No note open</p>
               <p className="muted">
-                Pick a note from the list, or press <kbd>Ctrl</kbd> <kbd>O</kbd> to find one by name.
+                Pick a note from the list, press <kbd>Ctrl</kbd>+<kbd>O</kbd> to jump by name, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> to search text.
               </p>
               {editable && (
-                <button className="btn btn-primary" onClick={() => newNote('')}>
+                <button className="btn btn-primary" onClick={() => void newNote('')}>
                   <Icon name="plus" />
                   New note
                 </button>
@@ -694,54 +814,59 @@ export function VaultPage({ projectId }: { projectId: string }) {
       </main>
 
       {rightOpen && (
-        <aside className={`vault-panel ${narrow ? 'floating' : ''}`} aria-label="Links and outline">
-          <section className="panel-section">
-            <h2 className="panel-header">
-              <span>Backlinks</span>
-              {backlinks.length > 0 && <span className="panel-count tabular">{backlinks.reduce((n, b) => n + b.items.length, 0)}</span>}
-            </h2>
-            <div className="panel-scroll">
-              {!isActiveNote && <p className="panel-empty">No note open.</p>}
-              {isActiveNote && backlinks.length === 0 && <p className="panel-empty">No notes link here yet.</p>}
-              {backlinks.map((b) => (
-                <div key={b.source} className="backlink">
-                  <button className="backlink-note" onClick={() => openNote(b.source)}>{noteName(b.source)}</button>
-                  {b.items.map((l, i) => (
-                    <button
-                      key={i}
-                      className="backlink-line"
-                      onClick={() => {
-                        openNote(b.source);
-                        if (b.source === active) jumpTo(l.line);
-                        else window.setTimeout(() => setJump({ line: l.line, nonce: Date.now() }), 0);
-                      }}
-                      title={`Line ${l.line}`}
-                    >
-                      {plainSnippet(l.text)}
-                    </button>
-                  ))}
-                </div>
-              ))}
-            </div>
-          </section>
-          <section className="panel-section">
-            <h2 className="panel-header">Outline</h2>
-            <nav className="panel-scroll" aria-label="Note outline">
-              {isActiveNote && headings.length === 0 && <p className="panel-empty">No headings in this note.</p>}
-              {headings.map((h, i) => (
-                <button
-                  key={`${h.line}-${i}`}
-                  className={`outline-item ${i === currentHeading && mode === 'edit' ? 'active' : ''}`}
-                  style={{ paddingLeft: 12 + (h.level - minLevel) * 14 }}
-                  onClick={() => jumpTo(h.line)}
-                  title={h.text}
-                >
-                  {h.text}
-                </button>
-              ))}
-            </nav>
-          </section>
-        </aside>
+        <>
+          {!narrow && (
+            <Divider label="Resize backlinks panel" onDrag={onDragRight} onDragEnd={onEndRight} onNudge={(dx) => setRightW(clampRight(rightW - dx))} />
+          )}
+          <aside
+            className={`vault-panel ${narrow ? 'floating' : 'resized'}`}
+            style={narrow ? undefined : { width: rightW }}
+            aria-label="Links and outline"
+          >
+            <section className="panel-section">
+              <h2 className="panel-header">
+                <span>Backlinks</span>
+                {backlinks.length > 0 && <span className="panel-count tabular">{backlinks.reduce((n, b) => n + b.items.length, 0)}</span>}
+              </h2>
+              <div className="panel-scroll">
+                {!isActiveNote && <p className="panel-empty">No note open.</p>}
+                {isActiveNote && backlinks.length === 0 && <p className="panel-empty">No notes link here yet.</p>}
+                {backlinks.map((b) => (
+                  <div key={b.source} className="backlink">
+                    <button className="backlink-note" onClick={() => openNote(b.source)}>{noteName(b.source)}</button>
+                    {b.items.map((l, i) => (
+                      <button
+                        key={i}
+                        className="backlink-line"
+                        onClick={() => openNote(b.source, null, l.line)}
+                        title={`Line ${l.line}`}
+                      >
+                        {plainSnippet(l.text)}
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </section>
+            <section className="panel-section">
+              <h2 className="panel-header">Outline</h2>
+              <nav className="panel-scroll" aria-label="Note outline">
+                {isActiveNote && headings.length === 0 && <p className="panel-empty">No headings in this note.</p>}
+                {headings.map((h, i) => (
+                  <button
+                    key={`${h.line}-${i}`}
+                    className={`outline-item ${i === currentHeading && mode === 'edit' ? 'active' : ''}`}
+                    style={{ paddingLeft: 12 + (h.level - minLevel) * 14 }}
+                    onClick={() => jumpTo(h.line)}
+                    title={h.text}
+                  >
+                    {h.text}
+                  </button>
+                ))}
+              </nav>
+            </section>
+          </aside>
+        </>
       )}
 
       {switcher && (
@@ -757,10 +882,19 @@ export function VaultPage({ projectId }: { projectId: string }) {
             editable
               ? (name) => {
                   setSwitcher(false);
-                  createNote(newNotePath(name));
+                  void createNote(newNotePath(name));
                 }
               : undefined
           }
+        />
+      )}
+
+      {searchOpen && (
+        <SearchDialog
+          projectId={projectId}
+          kind="vault"
+          onOpen={(p, line) => openNote(p, null, line)}
+          onClose={() => setSearchOpen(false)}
         />
       )}
 
@@ -788,7 +922,6 @@ export function VaultPage({ projectId }: { projectId: string }) {
   );
 }
 
-/** A line of Markdown as plain words, for the backlinks list. */
 function plainSnippet(line: string): string {
   return line
     .replace(/!?\[\[([^\]|#]*)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g, (_m, target: string, alias?: string) => alias || target)
@@ -797,7 +930,6 @@ function plainSnippet(line: string): string {
     .replace(/(\*\*|__|~~|\*|`)/g, '');
 }
 
-/** The note's name above its text, set like a document title; editing it renames the note. */
 function InlineTitle({
   name,
   editable,
@@ -820,7 +952,6 @@ function InlineTitle({
     if (el.current && el.current.textContent !== name) el.current.textContent = name;
   }, [name]);
 
-  // A new note: select its "Untitled" name so typing replaces it.
   useEffect(() => {
     if (!select || !el.current) return;
     onSelected();

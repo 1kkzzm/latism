@@ -10,7 +10,7 @@
  * would be duplicated. Restoring the same Yjs history avoids that. If the file was
  * changed outside the editor, the difference is applied on top of the stored state.
  */
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import * as Y from 'yjs';
@@ -152,13 +152,26 @@ const stateDir = (projectId: string) => path.join(projectDir(projectId), 'yjs');
 const statePath = (projectId: string, filePath: string) =>
   path.join(stateDir(projectId), encodeURIComponent(filePath) + '.bin');
 
-/** Deletes stored Yjs state for a path and everything below it. */
-function removeState(projectId: string, prefix: string) {
+/** Moves stored Yjs state along with a renamed/moved file or folder so Undo history survives. */
+function moveState(projectId: string, fromPrefix: string, toPrefix?: string) {
   const dir = stateDir(projectId);
   if (!existsSync(dir)) return;
   for (const name of readdirSync(dir)) {
-    const file = decodeURIComponent(name.replace(/.bin$/, ''));
-    if (file === prefix || file.startsWith(prefix + '/')) rmSync(path.join(dir, name), { force: true });
+    if (!name.endsWith('.bin')) continue;
+    const file = decodeURIComponent(name.slice(0, -4));
+    if (file !== fromPrefix && !file.startsWith(fromPrefix + '/')) continue;
+    const src = path.join(dir, name);
+    if (!toPrefix) {
+      rmSync(src, { force: true });
+      continue;
+    }
+    const dst = statePath(projectId, toPrefix + file.slice(fromPrefix.length));
+    try {
+      rmSync(dst, { force: true });
+      renameSync(src, dst);
+    } catch {
+      rmSync(src, { force: true });
+    }
   }
 }
 
@@ -299,16 +312,23 @@ export function flushProject(projectId: string) {
   for (const room of roomsUnder(projectId)) room.save();
 }
 
-/** Saves and closes rooms affected by a rename/move; clients will reopen under the new path. */
-export function closeForMove(projectId: string, prefix: string) {
+/** Saves and closes rooms affected by a rename/move; clients reopen under the new path with history intact. */
+export function closeForMove(projectId: string, prefix: string, toPrefix?: string) {
   for (const room of roomsUnder(projectId, prefix)) room.close(CLOSE_MOVED, 'moved', true);
-  removeState(projectId, prefix);
+  moveState(projectId, prefix, toPrefix);
 }
 
 /** Closes rooms for deleted or overwritten files without saving pending edits. */
 export function closeForDelete(projectId: string, prefix?: string) {
   for (const room of roomsUnder(projectId, prefix)) room.close(CLOSE_DELETED, 'deleted', false);
-  if (prefix !== undefined) removeState(projectId, prefix);
+  if (prefix !== undefined) moveState(projectId, prefix);
+}
+
+/** Whether at least one browser currently has this file open in a live Yjs room. */
+export function hasOpenRoom(projectId: string, filePath: string): boolean {
+  const { rel } = resolveInProject(projectId, filePath);
+  const room = rooms.get(roomKey(projectId, rel));
+  return !!room && !room.closed;
 }
 
 /**

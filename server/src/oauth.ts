@@ -168,6 +168,14 @@ export async function registerClient(body: unknown) {
   }
   if (Object.keys(store.clients).length >= MAX_CLIENTS) await save();
   if (Object.keys(store.clients).length >= MAX_CLIENTS) {
+    // Evict the oldest unauthenticated registration that has never completed a token exchange.
+    const usedClients = new Set(Object.values(store.tokens).map((g) => g.client));
+    const evictable = Object.entries(store.clients)
+      .filter(([cid, c]) => c.usedAt === null && !usedClients.has(cid))
+      .sort((a, b) => a[1].createdAt - b[1].createdAt)[0];
+    if (evictable) delete store.clients[evictable[0]];
+  }
+  if (Object.keys(store.clients).length >= MAX_CLIENTS) {
     throw new OAuthError('temporarily_unavailable', 'Too many registered clients, try again later', 503);
   }
   const name = typeof b.client_name === 'string' && b.client_name.trim() ? b.client_name.trim().slice(0, 80) : 'An MCP client';
@@ -365,21 +373,39 @@ function page(title: string, body: string): string {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(title)} – Latism</title>
 <style>
-  @font-face { font-family: LM; src: url(/fonts/latin-modern-roman-400.otf); }
-  @font-face { font-family: LMCaps; src: url(/fonts/latin-modern-roman-caps-400.otf); }
-  html { color-scheme: light; }
-  body { margin: 0; min-height: 100vh; display: flex; justify-content: center; align-items: flex-start; padding: 48px 16px; box-sizing: border-box; background: #e6e7e2; color: #16181d; font: 16px/1.55 system-ui, sans-serif; }
-  main { width: min(100%, 540px); background: #fff; box-shadow: 0 0 0 1px #d2d3ce; padding: 40px 48px 36px; box-sizing: border-box; }
-  header { padding-bottom: 6px; border-bottom: 1px solid #16181d; font: 16px LMCaps, serif; letter-spacing: .04em; text-transform: lowercase; }
-  h1 { margin: 40px 0 14px; font: 400 28px/1.2 LM, serif; text-wrap: balance; }
-  p { margin: 0 0 12px; text-wrap: pretty; }
-  .note { color: #565a62; font-size: 14px; }
+  @font-face { font-family: LM; src: url(/fonts/latin-modern-roman-400.otf); font-display: swap; }
+  @font-face { font-family: LMCaps; src: url(/fonts/latin-modern-roman-caps-400.otf); font-display: swap; }
+  @font-face { font-family: Sans; font-weight: 400; src: url(/fonts/source-sans-3-400-latin.woff2) format('woff2'); font-display: swap; }
+  @font-face { font-family: Sans; font-weight: 600; src: url(/fonts/source-sans-3-600-latin.woff2) format('woff2'); font-display: swap; }
+  :root {
+    --ground: #e6e7e2; --sheet: #ffffff; --edge: #d2d3ce; --ink: #16181d; --ink-2: #565a62;
+    --btn-bg: linear-gradient(180deg, #ffffff 0%, #fafaf8 100%); --btn-border: #c4c6c0;
+    --primary-bg: linear-gradient(180deg, #3557c2 0%, #2a47a6 100%); --primary-hover: linear-gradient(180deg, #2d4db3 0%, #233d94 100%);
+    --primary-border: #243e94; --primary-text: #ffffff; --focus: #2f4fb3;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --ground: #0f1115; --sheet: #15181d; --edge: #272b33; --ink: #e4e6ea; --ink-2: #a7acb5;
+      --btn-bg: linear-gradient(180deg, #1c2027 0%, #161a20 100%); --btn-border: #363b45;
+      --primary-bg: linear-gradient(180deg, #a2b4ff 0%, #879dff 100%); --primary-hover: linear-gradient(180deg, #b2c1ff 0%, #98abff 100%);
+      --primary-border: #879dff; --primary-text: #0f1115; --focus: #93a8ff;
+    }
+  }
+  body { margin: 0; min-height: 100vh; display: flex; justify-content: center; align-items: flex-start; padding: 48px 16px; box-sizing: border-box; background: var(--ground); color: var(--ink); font: 16px/1.55 Sans, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { width: min(100%, 540px); background: var(--sheet); box-shadow: 0 0 0 1px var(--edge); border-radius: 5px; padding: 40px 48px 36px; box-sizing: border-box; }
+  header { padding-bottom: 6px; border-bottom: 1px solid var(--ink); font: 16px LMCaps, serif; letter-spacing: .04em; text-transform: lowercase; }
+  h1 { margin: 36px 0 14px; font: 400 22px/1.25 LM, serif; text-wrap: balance; }
+  p { margin: 0 0 12px; font-size: 14px; text-wrap: pretty; }
+  .note { color: var(--ink-2); font-size: 12px; }
   form { display: flex; gap: 10px; margin-top: 28px; }
-  button { height: 40px; padding: 0 20px; border: 1px solid #c9cac4; border-radius: 4px; background: #fff; color: #16181d; font: inherit; cursor: pointer; }
-  button.primary { background: #2f4fb3; border-color: #2f4fb3; color: #fff; }
-  button.primary:hover { background: #26419a; }
-  button:focus-visible { outline: 2px solid #2f4fb3; outline-offset: 2px; }
-  @media (max-width: 520px) { body { padding: 12px 8px; } main { padding: 28px 22px; } form { flex-direction: column; } }
+  button { height: 36px; padding: 0 18px; border: 1px solid var(--btn-border); border-radius: 5px; background: var(--btn-bg); color: var(--ink); font: 600 14px/1 Sans, system-ui, sans-serif; box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), 0 1px 2px rgba(0,0,0,0.06); cursor: pointer; transition: transform .08s, filter .14s, border-color .14s; }
+  button:hover { filter: brightness(0.98); }
+  button:active { transform: translateY(0.5px); }
+  button.primary { background: var(--primary-bg); border-color: var(--primary-border); color: var(--primary-text); box-shadow: inset 0 1px 0 rgba(255,255,255,0.22), 0 1px 2px rgba(16,24,48,0.2); }
+  button.primary:hover { background: var(--primary-hover); filter: none; }
+  button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  @media (max-width: 520px) { body { padding: 12px 8px; } main { padding: 28px 22px; } form { flex-direction: column; } button { height: 40px; } }
 </style></head>
 <body><main><header>Latism</header>${body}</main></body></html>`;
 }

@@ -1,4 +1,4 @@
-/** Notes, wikilinks and how a link finds its note. */
+/** Notes, wikilinks, fast link resolution and accent-insensitive fuzzy matching. */
 
 export const isNote = (path: string) => /\.md$/i.test(path);
 export const isImage = (path: string) => /\.(png|jpe?g|gif|svg|webp|bmp|avif)$/i.test(path);
@@ -9,6 +9,11 @@ export const dirOf = (path: string) => (path.includes('/') ? path.slice(0, path.
 /** "folder/My note.md" -> "My note". Other files keep their extension. */
 export const noteName = (path: string) => (isNote(path) ? base(path).slice(0, -3) : base(path));
 
+/** Lowercase without accents/diacritics, so "ke hoach" matches "Kế hoạch" and "dang" matches "Đặng". */
+export function foldText(s: string): string {
+  return s.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd').replace(/Đ/g, 'd').toLowerCase();
+}
+
 export interface Wikilink {
   target: string;
   heading: string | null;
@@ -18,11 +23,13 @@ export interface Wikilink {
 /** Splits the inside of [[...]]: "target#heading|alias". */
 export function parseWikilink(inner: string): Wikilink {
   let rest = inner;
-  let alias: string | null = null;
+  let alias: string | null;
   const bar = rest.indexOf('|');
   if (bar !== -1) {
     alias = rest.slice(bar + 1).trim() || null;
     rest = rest.slice(0, bar);
+  } else {
+    alias = null;
   }
   let heading: string | null = null;
   const hash = rest.indexOf('#');
@@ -37,33 +44,61 @@ export function parseWikilink(inner: string): Wikilink {
 export const linkLabel = (l: Wikilink) => l.alias ?? (l.target ? noteName(l.target) : (l.heading ?? ''));
 
 /**
- * Finds the file a link points to. "Name" matches any note called Name (the one closest to the
- * linking note wins, then the shortest path); "folder/Name" matches that path from the vault root
- * or from the linking note's folder. Embeds may name any file, so "image.png" matches too.
+ * Pre-indexed link resolver: turns repeated `resolveLink` lookups during live preview and backlink
+ * rendering from O(files) per link into O(1) Map lookups.
  */
-export function resolveLink(target: string, files: string[], from?: string | null): string | null {
-  const t = target.trim().replace(/^\.\//, '').replace(/^\/+/, '');
-  if (!t) return null;
-  const lower = t.toLowerCase();
-  const wanted = [lower, `${lower}.md`];
-  if (t.includes('/')) {
-    const fromDir = from ? dirOf(from) : '';
-    const rel = fromDir ? `${fromDir}/${t}`.toLowerCase() : null;
-    return (
-      files.find((f) => wanted.includes(f.toLowerCase())) ??
-      (rel ? files.find((f) => [rel, `${rel}.md`].includes(f.toLowerCase())) : undefined) ??
-      // A partial path ("sub/Name") may sit in a deeper folder.
-      files.find((f) => wanted.some((w) => f.toLowerCase().endsWith(`/${w}`))) ??
-      null
-    );
+export function buildLinkResolver(files: string[]): (target: string, from?: string | null) => string | null {
+  const byExact = new Map<string, string>();
+  const byBase = new Map<string, string[]>();
+  const lowerFiles = files.map((f) => ({ raw: f, lower: f.toLowerCase() }));
+
+  for (const { raw, lower } of lowerFiles) {
+    if (!byExact.has(lower)) byExact.set(lower, raw);
+    const b = base(lower);
+    let list = byBase.get(b);
+    if (!list) byBase.set(b, (list = []));
+    list.push(raw);
   }
-  const matches = files.filter((f) => wanted.includes(base(f).toLowerCase()));
-  if (matches.length <= 1) return matches[0] ?? null;
-  const fromDir = from ? dirOf(from) : null;
-  return (
-    matches.find((f) => fromDir !== null && dirOf(f) === fromDir) ??
-    [...matches].sort((a, b) => a.split('/').length - b.split('/').length || a.length - b.length || (a < b ? -1 : 1))[0]
-  );
+
+  for (const list of byBase.values()) {
+    if (list.length > 1) {
+      list.sort((a, b) => a.split('/').length - b.split('/').length || a.length - b.length || (a < b ? -1 : 1));
+    }
+  }
+
+  return (target: string, from?: string | null): string | null => {
+    const t = target.trim().replace(/^\.\//, '').replace(/^\/+/, '');
+    if (!t) return null;
+    const lower = t.toLowerCase();
+    const lowerMd = `${lower}.md`;
+
+    if (t.includes('/')) {
+      const exact = byExact.get(lower) ?? byExact.get(lowerMd);
+      if (exact) return exact;
+      const fromDir = from ? dirOf(from).toLowerCase() : '';
+      if (fromDir) {
+        const rel = byExact.get(`${fromDir}/${lower}`) ?? byExact.get(`${fromDir}/${lowerMd}`);
+        if (rel) return rel;
+      }
+      const sufA = `/${lower}`;
+      const sufB = `/${lowerMd}`;
+      return lowerFiles.find((f) => f.lower.endsWith(sufA) || f.lower.endsWith(sufB))?.raw ?? null;
+    }
+
+    const matches = [...(byBase.get(lower) ?? []), ...(lower.endsWith('.md') ? [] : (byBase.get(lowerMd) ?? []))];
+    if (matches.length <= 1) return matches[0] ?? null;
+    const fromDir = from ? dirOf(from) : null;
+    if (fromDir !== null) {
+      const sameDir = matches.find((f) => dirOf(f) === fromDir);
+      if (sameDir) return sameDir;
+    }
+    return [...matches].sort((a, b) => a.split('/').length - b.split('/').length || a.length - b.length || (a < b ? -1 : 1))[0];
+  };
+}
+
+/** Convenience wrapper when a pre-built resolver is not held. */
+export function resolveLink(target: string, files: string[], from?: string | null): string | null {
+  return buildLinkResolver(files)(target, from);
 }
 
 /** Where a link to a note that does not exist yet creates it: at the vault root, as "<target>.md". */
@@ -81,7 +116,7 @@ export function resolveRelative(href: string, from: string): string | null {
   } catch {
     return null;
   }
-  const parts = (decoded.startsWith('/') ? [] : dirOf(from).split('/').filter(Boolean));
+  const parts = decoded.startsWith('/') ? [] : dirOf(from).split('/').filter(Boolean);
   for (const part of decoded.split('/')) {
     if (!part || part === '.') continue;
     if (part === '..') {
@@ -116,10 +151,10 @@ export function headingsOf(text: string): Heading[] {
   return out;
 }
 
-/** Ranks names for the quick switcher: every query character in order, earlier and tighter is better. */
+/** Ranks names for the quick switcher (case- and accent-insensitive). */
 export function fuzzyScore(query: string, text: string): number | null {
-  const q = query.toLowerCase();
-  const t = text.toLowerCase();
+  const q = foldText(query);
+  const t = foldText(text);
   if (!q) return 0;
   const direct = t.indexOf(q);
   if (direct !== -1) return 1000 - direct * 2 - (t.length - q.length) * 0.1 + (direct === 0 ? 200 : 0);

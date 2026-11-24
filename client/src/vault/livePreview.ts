@@ -5,18 +5,17 @@ import katex from 'katex';
 import { isImage, linkLabel, parseWikilink } from './links';
 
 /**
- * Live preview: Markdown shows formatted while you write. The marks (#, **, [[ ]], `...`) are hidden
- * on every line the cursor is not on, and come back as soon as it moves onto that line.
+ * Live preview: Markdown shows formatted while you write. Marks (#, **, [[ ]], `...`) are hidden
+ * on every line the cursor is not on, and come back as soon as the cursor enters that line.
+ *
+ * Pure cursor movements across lines update ONLY the affected lines / blocks in O(1) instead of
+ * rebuilding decorations for the entire note.
  */
 
 export interface LivePreviewOptions {
-  /** Finds the file a [[link]] points to, or null when the note does not exist yet. */
   resolve: (target: string) => string | null;
-  /** URL of a vault file (images). */
   assetUrl: (path: string) => string;
-  /** An image path from ![](...) relative to the open note, or null when it is not in the vault. */
   relativeAsset: (href: string) => string | null;
-  /** Sanitized HTML for a piece of Markdown (tables). */
   render: (markdown: string) => string;
 }
 
@@ -67,7 +66,6 @@ class TableWidget extends WidgetType {
   toDOM() {
     const el = document.createElement('div');
     el.className = 'cm-md-table';
-    // Sanitized by the same DOMPurify pass as the reading view.
     el.innerHTML = this.render(this.source);
     return el;
   }
@@ -117,24 +115,33 @@ class CheckboxWidget extends WidgetType {
 const hide = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new BulletWidget() });
 
-// ------------------------------------------------------------ building the decorations
+// ------------------------------------------------------------ building decorations
 
 const CODE_NODES = new Set(['FencedCode', 'CodeBlock', 'InlineCode']);
 
 function overlaps(ranges: { from: number; to: number }[], from: number, to: number) {
-  return ranges.some((r) => from < r.to && to > r.from);
+  for (let i = 0; i < ranges.length; i++) {
+    const r = ranges[i];
+    if (r.from >= to) break;
+    if (from < r.to && to > r.from) return true;
+  }
+  return false;
 }
-const inside = (ranges: { from: number; to: number }[], from: number, to: number) =>
-  ranges.some((r) => from >= r.from && to <= r.to);
+function inside(ranges: { from: number; to: number }[], from: number, to: number) {
+  for (let i = 0; i < ranges.length; i++) {
+    const r = ranges[i];
+    if (r.from > from) break;
+    if (from >= r.from && to <= r.to) return true;
+  }
+  return false;
+}
 
 const setFocus = StateEffect.define<boolean>();
-/** Whether the editor has focus: an unfocused note shows no Markdown marks at all. */
 const focused = StateField.define<boolean>({
   create: () => false,
   update: (v, tr) => tr.effects.reduce((acc, e) => (e.is(setFocus) ? e.value : acc), v),
 });
 
-/** Lines that hold part of a selection while the editor has focus: their marks stay visible. */
 function activeLines(state: EditorState): Set<number> {
   const lines = new Set<number>();
   if (!state.field(focused, false)) return lines;
@@ -146,9 +153,36 @@ function activeLines(state: EditorState): Set<number> {
   return lines;
 }
 
-function build(state: EditorState, opts: LivePreviewOptions): DecorationSet {
+interface MultiBlock {
+  from: number;
+  to: number;
+  startLine: number;
+  endLine: number;
+}
+
+interface PreviewState {
+  deco: DecorationSet;
+  active: Set<number>;
+  /** Multi-line blocks (tables, fenced code, $$ math) so cursor entry/exit updates the whole block. */
+  blocks: MultiBlock[];
+}
+
+const INLINE_MATH = /(?<![\\$])\$(?!\s|\$)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g;
+const WIKILINK = /(!?)\[\[([^[\]\n]+)\]\]/g;
+
+/**
+ * Builds decorations within `[rangeFrom, rangeTo]`. When `collectBlocks` is true (full build), also
+ * records multi-line blocks so subsequent cursor moves can update incrementally in O(1).
+ */
+function buildRange(
+  state: EditorState,
+  opts: LivePreviewOptions,
+  active: Set<number>,
+  rangeFrom: number,
+  rangeTo: number,
+  blocksOut?: MultiBlock[],
+): Range<Decoration>[] {
   const doc = state.doc;
-  const active = activeLines(state);
   const isActive = (from: number, to: number) => {
     const a = doc.lineAt(from).number;
     const b = doc.lineAt(to).number;
@@ -158,20 +192,28 @@ function build(state: EditorState, opts: LivePreviewOptions): DecorationSet {
   const out: Range<Decoration>[] = [];
   const tree = syntaxTree(state);
 
-  // 1. Code is left alone by everything below.
-  // Tables the cursor is not in show as tables, and are left alone too.
   const code: { from: number; to: number }[] = [];
   const tables: { from: number; to: number }[] = [];
   tree.iterate({
+    from: rangeFrom,
+    to: rangeTo,
     enter: (node) => {
       if (CODE_NODES.has(node.name)) {
         code.push({ from: node.from, to: node.to });
+        if (blocksOut && node.name !== 'InlineCode') {
+          const sl = doc.lineAt(node.from).number;
+          const el = doc.lineAt(node.to).number;
+          if (el > sl) blocksOut.push({ from: doc.line(sl).from, to: doc.line(el).to, startLine: sl, endLine: el });
+        }
         return false;
       }
       if (node.name === 'Table') {
-        const from = doc.lineAt(node.from).from;
-        const to = doc.lineAt(node.to).to;
-        if (!isActive(from, to)) {
+        const sl = doc.lineAt(node.from).number;
+        const el = doc.lineAt(node.to).number;
+        const from = doc.line(sl).from;
+        const to = doc.line(el).to;
+        if (blocksOut && el > sl) blocksOut.push({ from, to, startLine: sl, endLine: el });
+        if (from >= rangeFrom && to <= rangeTo && !isActive(from, to)) {
           tables.push({ from, to });
           code.push({ from, to });
           out.push(Decoration.replace({ widget: new TableWidget(doc.sliceString(from, to), opts.render), block: true }).range(from, to));
@@ -180,98 +222,122 @@ function build(state: EditorState, opts: LivePreviewOptions): DecorationSet {
       }
     },
   });
+  code.sort((a, b) => a.from - b.from);
+  tables.sort((a, b) => a.from - b.from);
 
-  // 2. Math ($...$, $$...$$) and [[links]], found in the text.
   const taken: { from: number; to: number }[] = [...tables];
-  const text = doc.toString();
-  for (let n = 1; n <= doc.lines; n++) {
+  const firstLine = doc.lineAt(rangeFrom).number;
+  const lastLine = doc.lineAt(rangeTo).number;
+
+  // Display math ($$ ... $$) and line-level inline math / wikilinks
+  for (let n = firstLine; n <= lastLine; n++) {
     const line = doc.line(n);
-    if (!line.text.trimStart().startsWith('$$') || overlaps(code, line.from, line.to)) continue;
-    const startTrim = line.from + (line.text.length - line.text.trimStart().length);
-    let endLine = line;
-    const rest = line.text.trim().slice(2);
-    if (!(rest.length >= 2 && rest.endsWith('$$'))) {
-      let m = n + 1;
-      for (; m <= doc.lines; m++) if (doc.line(m).text.trim().endsWith('$$')) break;
-      if (m > doc.lines) continue;
-      endLine = doc.line(m);
-    }
-    const from = line.from;
-    const to = endLine.to;
-    const body = doc.sliceString(startTrim + 2, endLine.from + endLine.text.trimEnd().length - 2);
-    taken.push({ from, to });
-    if (!isActive(from, to) && body.trim()) {
-      out.push(Decoration.replace({ widget: new MathWidget(body, true), block: true }).range(from, to));
-    } else {
-      for (let k = line.number; k <= endLine.number; k++) out.push(Decoration.line({ class: 'cm-md-mathsrc' }).range(doc.line(k).from));
-    }
-    n = endLine.number;
-  }
-  const inlineMath = /(?<![\\$])\$(?!\s|\$)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g;
-  const wikilink = /(!?)\[\[([^[\]\n]+)\]\]/g;
-  for (const m of text.matchAll(wikilink)) {
-    const from = m.index;
-    const to = from + m[0].length;
-    if (overlaps(code, from, to) || overlaps(taken, from, to)) continue;
-    taken.push({ from, to });
-    const link = parseWikilink(m[2]);
-    const resolved = link.target ? opts.resolve(link.target) : null;
-    const embed = m[1] === '!';
-    if (isActive(from, to)) {
-      out.push(Decoration.mark({ class: 'cm-wikilink-src', attributes: { 'data-wikilink': link.target } }).range(from, to));
-      continue;
-    }
-    if (embed && resolved && isImage(resolved)) {
-      const width = link.alias && /^\d+$/.test(link.alias) ? Number(link.alias) : null;
-      out.push(Decoration.replace({ widget: new ImageWidget(opts.assetUrl(resolved), link.target, width) }).range(from, to));
-      continue;
-    }
-    // Show only the label: hide "[[target|" and "]]".
-    const label = linkLabel(link);
-    const inner = m[2];
-    const labelStart = link.alias !== null ? from + m[1].length + 2 + inner.lastIndexOf('|') + 1 : from + m[1].length + 2;
-    const labelEnd = to - 2;
-    const attrs = { 'data-wikilink': link.target, ...(link.heading ? { 'data-heading': link.heading } : {}) };
-    out.push(hide.range(from, labelStart));
-    if (link.alias === null && link.heading && !link.target) {
-      out.push(Decoration.mark({ class: 'cm-wikilink', attributes: attrs }).range(labelStart, labelEnd));
-    } else if (labelEnd > labelStart) {
-      const cls = resolved ? 'cm-wikilink' : 'cm-wikilink unresolved';
-      if (link.alias === null && (link.heading || link.target !== label)) {
-        // "[[folder/Note#Part]]": show just "Note" (or the part) by hiding the rest of the inside.
-        const shownAt = inner.indexOf(label);
-        if (shownAt > 0) out.push(hide.range(labelStart, labelStart + shownAt));
-        const shownFrom = labelStart + Math.max(0, shownAt);
-        out.push(Decoration.mark({ class: cls, attributes: attrs }).range(shownFrom, shownFrom + label.length));
-        if (shownFrom + label.length < labelEnd) out.push(hide.range(shownFrom + label.length, labelEnd));
-      } else {
-        out.push(Decoration.mark({ class: cls, attributes: attrs }).range(labelStart, labelEnd));
+    if (line.text.trimStart().startsWith('$$') && !overlaps(code, line.from, line.to)) {
+      const startTrim = line.from + (line.text.length - line.text.trimStart().length);
+      let endLine = line;
+      const rest = line.text.trim().slice(2);
+      if (!(rest.length >= 2 && rest.endsWith('$$'))) {
+        let m = n + 1;
+        for (; m <= doc.lines; m++) if (doc.line(m).text.trim().endsWith('$$')) break;
+        if (m <= doc.lines) endLine = doc.line(m);
+        else endLine = line;
+      }
+      if (endLine !== line || (rest.length >= 2 && rest.endsWith('$$'))) {
+        const from = line.from;
+        const to = endLine.to;
+        if (blocksOut && endLine.number > line.number) {
+          blocksOut.push({ from, to, startLine: line.number, endLine: endLine.number });
+        }
+        if (from >= rangeFrom && to <= rangeTo) {
+          const body = doc.sliceString(startTrim + 2, endLine.from + endLine.text.trimEnd().length - 2);
+          taken.push({ from, to });
+          if (!isActive(from, to) && body.trim()) {
+            out.push(Decoration.replace({ widget: new MathWidget(body, true), block: true }).range(from, to));
+          } else {
+            for (let k = line.number; k <= endLine.number; k++) {
+              out.push(Decoration.line({ class: 'cm-md-mathsrc' }).range(doc.line(k).from));
+            }
+          }
+        }
+        n = endLine.number;
+        continue;
       }
     }
-    out.push(hide.range(labelEnd, to));
-  }
-  for (const m of text.matchAll(inlineMath)) {
-    const from = m.index;
-    const to = from + m[0].length;
-    if (overlaps(code, from, to) || overlaps(taken, from, to)) continue;
-    taken.push({ from, to });
-    if (isActive(from, to)) out.push(Decoration.mark({ class: 'cm-md-mathsrc' }).range(from, to));
-    else out.push(Decoration.replace({ widget: new MathWidget(m[1], false) }).range(from, to));
-  }
 
-  // 3. Markdown structure from the syntax tree.
+    // Fast path: skip regex matching on lines without `[[` or `$`
+    if (line.text.includes('[[')) {
+      for (const m of line.text.matchAll(WIKILINK)) {
+        const from = line.from + m.index!;
+        const to = from + m[0].length;
+        if (overlaps(code, from, to) || overlaps(taken, from, to)) continue;
+        taken.push({ from, to });
+        const link = parseWikilink(m[2]);
+        const resolved = link.target ? opts.resolve(link.target) : null;
+        const embed = m[1] === '!';
+        if (active.has(n)) {
+          out.push(Decoration.mark({ class: 'cm-wikilink-src', attributes: { 'data-wikilink': link.target } }).range(from, to));
+          continue;
+        }
+        if (embed && resolved && isImage(resolved)) {
+          const width = link.alias && /^\d+$/.test(link.alias) ? Number(link.alias) : null;
+          out.push(Decoration.replace({ widget: new ImageWidget(opts.assetUrl(resolved), link.target, width) }).range(from, to));
+          continue;
+        }
+        const label = linkLabel(link);
+        const inner = m[2];
+        const labelStart = link.alias !== null ? from + m[1].length + 2 + inner.lastIndexOf('|') + 1 : from + m[1].length + 2;
+        const labelEnd = to - 2;
+        const attrs = { 'data-wikilink': link.target, ...(link.heading ? { 'data-heading': link.heading } : {}) };
+        out.push(hide.range(from, labelStart));
+        if (link.alias === null && link.heading && !link.target) {
+          out.push(Decoration.mark({ class: 'cm-wikilink', attributes: attrs }).range(labelStart, labelEnd));
+        } else if (labelEnd > labelStart) {
+          const cls = resolved ? 'cm-wikilink' : 'cm-wikilink unresolved';
+          if (link.alias === null && (link.heading || link.target !== label)) {
+            const shownAt = inner.indexOf(label);
+            if (shownAt > 0) out.push(hide.range(labelStart, labelStart + shownAt));
+            const shownFrom = labelStart + Math.max(0, shownAt);
+            out.push(Decoration.mark({ class: cls, attributes: attrs }).range(shownFrom, shownFrom + label.length));
+            if (shownFrom + label.length < labelEnd) out.push(hide.range(shownFrom + label.length, labelEnd));
+          } else {
+            out.push(Decoration.mark({ class: cls, attributes: attrs }).range(labelStart, labelEnd));
+          }
+        }
+        out.push(hide.range(labelEnd, to));
+      }
+    }
+
+    if (line.text.includes('$')) {
+      for (const m of line.text.matchAll(INLINE_MATH)) {
+        const from = line.from + m.index!;
+        const to = from + m[0].length;
+        if (overlaps(code, from, to) || overlaps(taken, from, to)) continue;
+        taken.push({ from, to });
+        if (active.has(n)) out.push(Decoration.mark({ class: 'cm-md-mathsrc' }).range(from, to));
+        else out.push(Decoration.replace({ widget: new MathWidget(m[1], false) }).range(from, to));
+      }
+    }
+  }
+  taken.sort((a, b) => a.from - b.from);
+
   tree.iterate({
+    from: rangeFrom,
+    to: rangeTo,
     enter: (node) => {
       const { from, to, name } = node;
       if (name !== 'Document' && inside(taken, from, to)) return false;
       const lineActive = () => isActive(from, to);
       const heading = /^ATXHeading(\d)$/.exec(name) ?? /^SetextHeading(\d)$/.exec(name);
       if (heading) {
-        out.push(Decoration.line({ class: `cm-md-h cm-md-h${heading[1]}` }).range(doc.lineAt(from).from));
+        const lineFrom = doc.lineAt(from).from;
+        if (lineFrom >= rangeFrom && lineFrom <= rangeTo) {
+          out.push(Decoration.line({ class: `cm-md-h cm-md-h${heading[1]}` }).range(lineFrom));
+        }
         return;
       }
       switch (name) {
         case 'HeaderMark': {
+          if (from < rangeFrom || to > rangeTo) return;
           if (lineActive()) {
             out.push(Decoration.mark({ class: 'cm-md-mark' }).range(from, to));
             return;
@@ -281,19 +347,22 @@ function build(state: EditorState, opts: LivePreviewOptions): DecorationSet {
           return;
         }
         case 'Emphasis':
-          out.push(Decoration.mark({ class: 'cm-md-em' }).range(from, to));
+          if (from >= rangeFrom && to <= rangeTo) out.push(Decoration.mark({ class: 'cm-md-em' }).range(from, to));
           return;
         case 'StrongEmphasis':
-          out.push(Decoration.mark({ class: 'cm-md-strong' }).range(from, to));
+          if (from >= rangeFrom && to <= rangeTo) out.push(Decoration.mark({ class: 'cm-md-strong' }).range(from, to));
           return;
         case 'Strikethrough':
-          out.push(Decoration.mark({ class: 'cm-md-strike' }).range(from, to));
+          if (from >= rangeFrom && to <= rangeTo) out.push(Decoration.mark({ class: 'cm-md-strike' }).range(from, to));
           return;
         case 'EmphasisMark':
         case 'StrikethroughMark':
-          out.push(lineActive() ? Decoration.mark({ class: 'cm-md-mark' }).range(from, to) : hide.range(from, to));
+          if (from >= rangeFrom && to <= rangeTo) {
+            out.push(lineActive() ? Decoration.mark({ class: 'cm-md-mark' }).range(from, to) : hide.range(from, to));
+          }
           return;
         case 'InlineCode': {
+          if (from < rangeFrom || to > rangeTo) return false;
           out.push(Decoration.mark({ class: 'cm-md-code' }).range(from, to));
           if (!lineActive()) {
             const c = node.node;
@@ -305,11 +374,14 @@ function build(state: EditorState, opts: LivePreviewOptions): DecorationSet {
         case 'CodeBlock': {
           const first = doc.lineAt(from).number;
           const last = doc.lineAt(to).number;
+          const startL = Math.max(first, firstLine);
+          const endL = Math.min(last, lastLine);
           if (name === 'FencedCode' && !isActive(from, to)) {
-            // The fences' backticks go; the language name stays as a quiet label.
-            for (let ch = node.node.firstChild; ch; ch = ch.nextSibling) if (ch.name === 'CodeMark') out.push(hide.range(ch.from, ch.to));
+            for (let ch = node.node.firstChild; ch; ch = ch.nextSibling) {
+              if (ch.name === 'CodeMark' && ch.from >= rangeFrom && ch.to <= rangeTo) out.push(hide.range(ch.from, ch.to));
+            }
           }
-          for (let n = first; n <= last; n++) {
+          for (let n = startL; n <= endL; n++) {
             const cls = ['cm-md-codeblock', n === first && 'first', n === last && 'last', name === 'FencedCode' && (n === first || n === last) && 'fence']
               .filter(Boolean)
               .join(' ');
@@ -318,19 +390,20 @@ function build(state: EditorState, opts: LivePreviewOptions): DecorationSet {
           return false;
         }
         case 'Blockquote': {
-          const first = doc.lineAt(from).number;
-          const last = doc.lineAt(to).number;
+          const first = Math.max(doc.lineAt(from).number, firstLine);
+          const last = Math.min(doc.lineAt(to).number, lastLine);
           for (let n = first; n <= last; n++) out.push(Decoration.line({ class: 'cm-md-quote' }).range(doc.line(n).from));
           return;
         }
         case 'QuoteMark': {
+          if (from < rangeFrom || to > rangeTo) return;
           if (lineActive()) out.push(Decoration.mark({ class: 'cm-md-mark' }).range(from, to));
           else out.push(hide.range(from, doc.sliceString(to, to + 1) === ' ' ? to + 1 : to));
           return;
         }
         case 'ListMark': {
+          if (from < rangeFrom || to > rangeTo) return;
           const mark = doc.sliceString(from, to);
-          // Wrapped lines of an item hang under its text, not under the bullet.
           const line = doc.lineAt(from);
           const lead = from - line.from;
           const hang = (to - from + 1) * 0.55;
@@ -344,12 +417,12 @@ function build(state: EditorState, opts: LivePreviewOptions): DecorationSet {
           return;
         }
         case 'Task': {
+          if (from < rangeFrom || to > rangeTo) return false;
           const marker = node.node.getChild('TaskMarker');
           if (!marker) return;
           const checked = /x/i.test(doc.sliceString(marker.from, marker.to));
           if (checked) out.push(Decoration.mark({ class: 'cm-md-done' }).range(marker.to, to));
           if (!lineActive()) {
-            // Hide the list mark too, so the box sits where the bullet was.
             const listMark = node.node.parent?.getChild('ListMark');
             if (listMark) out.push(hide.range(listMark.from, marker.from));
             out.push(Decoration.replace({ widget: new CheckboxWidget(checked, marker.from) }).range(marker.from, marker.to));
@@ -357,6 +430,7 @@ function build(state: EditorState, opts: LivePreviewOptions): DecorationSet {
           return false;
         }
         case 'HorizontalRule':
+          if (from < rangeFrom || to > rangeTo) return;
           if (lineActive()) out.push(Decoration.mark({ class: 'cm-md-mark' }).range(from, to));
           else {
             out.push(Decoration.line({ class: 'cm-md-hr' }).range(doc.lineAt(from).from));
@@ -364,7 +438,7 @@ function build(state: EditorState, opts: LivePreviewOptions): DecorationSet {
           }
           return;
         case 'Image': {
-          if (lineActive()) return false;
+          if (from < rangeFrom || to > rangeTo || lineActive()) return false;
           const url = node.node.getChild('URL');
           const href = url ? doc.sliceString(url.from, url.to) : '';
           const local = opts.relativeAsset(href);
@@ -373,6 +447,7 @@ function build(state: EditorState, opts: LivePreviewOptions): DecorationSet {
           return false;
         }
         case 'Link': {
+          if (from < rangeFrom || to > rangeTo) return false;
           const url = node.node.getChild('URL');
           const marks = node.node.getChildren('LinkMark');
           if (!url || marks.length < 2) return false;
@@ -390,7 +465,7 @@ function build(state: EditorState, opts: LivePreviewOptions): DecorationSet {
           return false;
         }
         case 'URL': {
-          // A bare autolinked URL.
+          if (from < rangeFrom || to > rangeTo) return;
           const href = doc.sliceString(from, to).replace(/^<|>$/g, '');
           out.push(Decoration.mark({ class: 'cm-md-link', attributes: { 'data-href': href } }).range(from, to));
           return;
@@ -399,30 +474,86 @@ function build(state: EditorState, opts: LivePreviewOptions): DecorationSet {
     },
   });
 
-  return Decoration.set(out, true);
+  return out;
+}
+
+function buildFull(state: EditorState, opts: LivePreviewOptions): PreviewState {
+  const active = activeLines(state);
+  const blocks: MultiBlock[] = [];
+  const ranges = buildRange(state, opts, active, 0, state.doc.length, blocks);
+  return { deco: Decoration.set(ranges, true), active, blocks };
+}
+
+function sameSet(a: Set<number>, b: Set<number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const x of a) if (!b.has(x)) return false;
+  return true;
+}
+
+/** Merges overlapping `[from, to]` intervals so incremental cursor updates never duplicate ranges. */
+function mergeIntervals(intervals: { from: number; to: number }[]): { from: number; to: number }[] {
+  if (!intervals.length) return [];
+  intervals.sort((a, b) => a.from - b.from || a.to - b.to);
+  const out = [{ ...intervals[0] }];
+  for (let i = 1; i < intervals.length; i++) {
+    const cur = intervals[i];
+    const last = out[out.length - 1];
+    if (cur.from <= last.to) last.to = Math.max(last.to, cur.to);
+    else out.push({ ...cur });
+  }
+  return out;
 }
 
 export interface LinkClick {
-  /** A [[wikilink]] target, or the href of a Markdown link. */
   target: string;
   heading: string | null;
   wiki: boolean;
 }
 
-/**
- * Builds the live preview. Rendered links open on click; while the cursor is in a link,
- * Ctrl/Cmd+click opens it.
- */
 const refresh = StateEffect.define<null>();
 
 export function livePreview(opts: LivePreviewOptions, onOpen: (link: LinkClick) => void): Extension {
-  const field = StateField.define<{ deco: DecorationSet; lines: string }>({
-    create: (state) => ({ deco: build(state, opts), lines: [...activeLines(state)].join(',') }),
-    update(value, tr) {
-      const lines = [...activeLines(tr.state)].join(',');
+  const field = StateField.define<PreviewState>({
+    create: (state) => buildFull(state, opts),
+    update(prev, tr) {
       const forced = tr.effects.some((e) => e.is(refresh));
-      if (!forced && !tr.docChanged && lines === value.lines && syntaxTree(tr.state) === syntaxTree(tr.startState)) return value;
-      return { deco: build(tr.state, opts), lines };
+      if (forced || tr.docChanged || syntaxTree(tr.state) !== syntaxTree(tr.startState)) {
+        return buildFull(tr.state, opts);
+      }
+      const nextActive = activeLines(tr.state);
+      if (sameSet(prev.active, nextActive)) return prev;
+
+      // Pure cursor/focus move: only rebuild the lines (and any multi-line block containing them)
+      // whose active status actually changed!
+      const dirtyLines = new Set<number>();
+      for (const l of prev.active) if (!nextActive.has(l)) dirtyLines.add(l);
+      for (const l of nextActive) if (!prev.active.has(l)) dirtyLines.add(l);
+
+      const doc = tr.state.doc;
+      const rawIntervals: { from: number; to: number }[] = [];
+      for (const l of dirtyLines) {
+        if (l < 1 || l > doc.lines) continue;
+        const line = doc.line(l);
+        rawIntervals.push({ from: line.from, to: line.to });
+        for (const blk of prev.blocks) {
+          if (l >= blk.startLine && l <= blk.endLine) rawIntervals.push({ from: blk.from, to: blk.to });
+        }
+      }
+      const intervals = mergeIntervals(rawIntervals);
+      if (!intervals.length) return { ...prev, active: nextActive };
+
+      const added: Range<Decoration>[] = [];
+      for (const iv of intervals) {
+        added.push(...buildRange(tr.state, opts, nextActive, iv.from, iv.to));
+      }
+      added.sort((a, b) => a.from - b.from || a.value.startSide - b.value.startSide);
+
+      const deco = prev.deco.update({
+        filter: (from, to) => !intervals.some((iv) => from <= iv.to && to >= iv.from && (from >= iv.from || to <= iv.to)),
+        add: added,
+        sort: true,
+      });
+      return { deco, active: nextActive, blocks: prev.blocks };
     },
     provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
   });
@@ -444,7 +575,6 @@ export function livePreview(opts: LivePreviewOptions, onOpen: (link: LinkClick) 
   return [focused, EditorView.focusChangeEffect.of((_state, focus) => setFocus.of(focus)), field, clicks];
 }
 
-/** Rebuilds the decorations, e.g. after the file list changed and links resolve differently. */
 export function refreshPreview(view: EditorView) {
   view.dispatch({ effects: refresh.of(null) });
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
@@ -80,7 +80,7 @@ interface Props {
   onAssistant?: () => void;
 }
 
-export function Editor(props: Props) {
+export const Editor = memo(function Editor(props: Props) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const [synced, setSynced] = useState(false);
@@ -287,4 +287,4 @@ export function Editor(props: Props) {
       {!synced && <div className="editor-loading">Loading…</div>}
     </div>
   );
-}
+});

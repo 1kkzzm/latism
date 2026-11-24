@@ -7,26 +7,47 @@
 .vault { position: relative; display: flex; height: 100%; background: var(--surface); }
 
 /* ------------------------------------------------------------ ribbon */
-.ribbon { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 44px; flex-shrink: 0; padding: 8px 0 10px; background: var(--shell); border-right: 1px solid var(--shell-line); color: var(--shell-text-2); }
+.ribbon { display: flex; flex-direction: column; align-items: center; gap: 5px; width: 46px; flex-shrink: 0; padding: 9px 0 10px; background: var(--shell); border-right: 1px solid var(--shell-line); color: var(--shell-text-2); }
 .ribbon :focus-visible { outline-color: var(--shell-focus); }
-.ribbon-home { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin-bottom: 6px; border-radius: var(--radius); }
-.ribbon-home img { display: block; border-radius: var(--radius); }
-.ribbon-home:hover img { box-shadow: 0 0 0 1px var(--shell-text-2); }
-.ribbon-btn { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: none; border-radius: var(--radius); background: transparent; color: var(--shell-text-2); cursor: pointer; transition: background 0.12s, color 0.12s; }
-.ribbon-btn:hover { background: var(--shell-hover); color: var(--shell-text); }
+.ribbon-home { display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; margin-bottom: 6px; border-radius: var(--radius); transition: transform 0.08s; }
+.ribbon-home img { display: block; border-radius: var(--radius-sm); }
+.ribbon-home:hover img { box-shadow: 0 0 0 1px var(--shell-btn-border-hover); }
+.ribbon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--shell-text-2);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.14s var(--ease-out), border-color 0.14s var(--ease-out), color 0.14s var(--ease-out), transform 0.08s ease;
+}
+.ribbon-btn:hover {
+  background: var(--shell-btn-hover-bg);
+  border-color: var(--shell-btn-border);
+  color: var(--shell-text);
+}
+.ribbon-btn:active { transform: scale(0.95); }
 .ribbon-people { display: flex; flex-direction: column; align-items: center; margin-bottom: 4px; }
 .ribbon-people .avatar + .avatar { margin-top: -7px; }
 .ribbon .conn-dot { margin: 2px 0 6px; }
 
 /* ------------------------------------------------------------ side panels */
 .vault-side { display: flex; flex-direction: column; width: 250px; flex-shrink: 0; min-width: 0; background: var(--paper); border-right: 1px solid var(--line); }
+.vault-side.resized { border-right: none; }
 /* The vault's name heads the list in the document voice, not as a small-caps label. */
 .vault-side .panel-title { font-family: var(--serif); font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--text); }
 .vault-side .tree-row { gap: 5px; }
 .vault-panel { display: flex; flex-direction: column; width: 260px; flex-shrink: 0; min-width: 0; background: var(--paper); border-left: 1px solid var(--line); }
+.vault-panel.resized { border-left: none; }
 .vault-side.floating, .vault-panel.floating { position: absolute; top: 0; bottom: 0; z-index: 30; box-shadow: var(--shadow-pop); }
-.vault-side.floating { left: 44px; width: min(300px, calc(100vw - 64px)); }
-.vault-panel.floating { right: 0; width: min(300px, calc(100vw - 64px)); }
+.vault-side.floating { left: 46px; width: min(300px, calc(100vw - 64px)) !important; border-right: 1px solid var(--line); }
+.vault-panel.floating { right: 0; width: min(300px, calc(100vw - 64px)) !important; border-left: 1px solid var(--line); }
 .panel-section { display: flex; flex-direction: column; flex: 1 1 50%; min-height: 0; }
 .panel-section + .panel-section { border-top: 1px solid var(--line); }
 .vault-panel h2.panel-header { margin: 0; font-weight: 400; }
@@ -43,13 +64,13 @@
 
 /* ------------------------------------------------------------ note pane */
 .vault-main { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; background: var(--surface); }
-.view-header { display: flex; align-items: center; gap: 2px; height: 38px; flex-shrink: 0; padding: 0 6px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.view-header { display: flex; align-items: center; gap: 3px; height: 40px; flex-shrink: 0; padding: 0 8px; border-bottom: 1px solid var(--line); background: var(--paper); }
 .view-title { flex: 1; min-width: 0; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; color: var(--text); }
 .crumb { color: var(--text-2); }
 .crumb-sep { margin: 0 6px; color: var(--text-3); }
 .view-header .sync-status { max-width: 40%; }
 .view-only-note { display: inline-flex; align-items: center; gap: 5px; margin: 0 6px; font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
-.icon-btn[aria-pressed='true'] { color: var(--text); }
+.icon-btn[aria-pressed='true'] { background: var(--selected); border-color: var(--line-strong); color: var(--text); }
 .note-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; }
 .note-column { max-width: 720px; margin: 0 auto; padding: 44px 36px 30vh; }
 .inline-title { margin: 0 0 18px; font-family: var(--serif); font-size: 32px; font-weight: 400; line-height: 1.2; letter-spacing: -0.005em; color: var(--text); overflow-wrap: anywhere; caret-color: var(--accent); }
@@ -79,7 +100,7 @@
 .note-editor .cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--accent); color: var(--on-accent); }
 .note-editor .cm-completionDetail { margin-left: 10px; font-style: normal; font-size: 12px; opacity: 0.75; }
 .note-editor .cm-panels { background: var(--paper); color: var(--text); border-color: var(--line); font-family: var(--font); }
-.note-editor .cm-panels input, .note-editor .cm-panels button { font: inherit; font-size: 12px; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 2px; }
+.note-editor .cm-panels input, .note-editor .cm-panels button { font: inherit; font-size: 12px; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 3px; }
 .note-editor .cm-searchMatch { background: var(--warning-soft); outline: 1px solid var(--warning-text); }
 
 .cm-md-h { font-weight: 700; line-height: 1.3; }
@@ -92,13 +113,12 @@
 .cm-md-em { font-style: italic; }
 .cm-md-strong { font-weight: 700; }
 .cm-md-strike { text-decoration: line-through; color: var(--text-2); }
-.cm-md-code { font-family: var(--mono); font-size: 0.82em; padding: 1px 3px; border-radius: 2px; background: var(--surface-2); }
+.cm-md-code { font-family: var(--mono); font-size: 0.82em; padding: 1px 4px; border-radius: 3px; background: var(--surface-2); }
 .note-editor .cm-line.cm-md-codeblock { padding: 0 14px; font-family: var(--mono); font-size: 14px; line-height: 1.6; background: var(--surface-2); }
 .note-editor .cm-line.cm-md-codeblock.first { padding-top: 6px; border-radius: var(--radius) var(--radius) 0 0; }
 .note-editor .cm-line.cm-md-codeblock.last { padding-bottom: 6px; border-radius: 0 0 var(--radius) var(--radius); }
 .note-editor .cm-line.cm-md-codeblock.first.last { border-radius: var(--radius); }
 .cm-md-codeblock.fence { color: var(--text-3); }
-/* Quotations are indented, as TeX's quote environment sets them, not ruled. */
 .note-editor .cm-line.cm-md-quote { padding-left: 1.5em; color: var(--text-2); }
 .cm-md-bullet { display: inline-block; width: 0.32em; height: 0.32em; margin: 0 0.12em; border-radius: 50%; background: var(--text-2); vertical-align: 0.18em; }
 .cm-md-task { width: 15px; height: 15px; margin: 0 0.35em 0 0; vertical-align: -2px; accent-color: var(--accent); cursor: pointer; }
@@ -107,7 +127,6 @@
 .cm-md-hr::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--line-strong); }
 .cm-md-link, .cm-wikilink { color: var(--accent-text); text-decoration: underline 1px; text-decoration-color: color-mix(in srgb, var(--accent-text) 45%, transparent); text-underline-offset: 3px; cursor: pointer; }
 .cm-md-link:hover, .cm-wikilink:hover { text-decoration-color: currentColor; }
-/* A link to a note that is not written yet: still clickable (it creates the note), but quieter. */
 .cm-wikilink.unresolved { color: var(--text-2); text-decoration-style: dotted; text-decoration-color: var(--text-3); }
 .cm-wikilink-src { color: var(--accent-text); }
 .cm-md-img { display: block; max-width: 100%; margin: 8px 0; box-shadow: 0 0 0 1px var(--page-edge); }
@@ -159,8 +178,8 @@
 .switcher-field { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 14px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
 .switcher-icon { color: var(--text-3); }
 .switcher-input { flex: 1; min-width: 0; height: 100%; border: none; outline: none; background: transparent; font: inherit; font-size: 16px; color: var(--text); }
-.switcher-list { list-style: none; margin: 0; padding: 4px; max-height: min(420px, 55vh); overflow: auto; }
-.switcher-item { display: flex; align-items: baseline; gap: 10px; padding: 7px 10px; border-radius: var(--radius); cursor: pointer; }
+.switcher-list { list-style: none; margin: 0; padding: 5px; max-height: min(420px, 55vh); overflow: auto; }
+.switcher-item { display: flex; align-items: baseline; gap: 10px; padding: 8px 10px; border-radius: var(--radius-sm); cursor: pointer; }
 .switcher-item .icon { align-self: center; color: var(--text-2); }
 .switcher-item.active { background: var(--accent-soft); color: var(--accent-text); }
 .switcher-item.active .icon { color: inherit; }

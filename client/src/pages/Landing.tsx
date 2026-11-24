@@ -5,12 +5,12 @@ import { signInUrl } from '../session';
  * justified lines stay even in browsers that do not hyphenate on their own.
  */
 const ABOUT = (
-  'Latism is a LaTeX ed|i|tor in the brows|er for teams writ|ing a re|port, a the|sis or slides. ' +
-  'Ev|ery|one types in the same file at once and sees where the oth|ers are. Af|ter an ed|it, ' +
-  'a re|port re|com|piles in about three sec|onds, with no short time lim|it, and the PDF sits ' +
-  'be|side the source. Start from a re|port or the|sis tem|plate set in Times New Ro|man, or ' +
-  'bring a proj|ect over from Over|leaf; the as|sis|tant tid|ies a pas|sage or fix|es an ' +
-  'er|ror, and shows its chang|es be|fore it writes any of them.'
+  'Latism is a LaTeX ed|i|tor and Mark|down vault in the brows|er for teams writ|ing a re|port, ' +
+  'a the|sis, slides or linked notes. Ev|ery|one types in the same file at once and sees where ' +
+  'the oth|ers are. Af|ter an ed|it, a doc|u|ment re|com|piles in a sec|ond, with the PDF ' +
+  'be|side the source. Start from a the|sis tem|plate, sync with Git|Hub, or con|nect your AI ' +
+  'a|gent; the as|sis|tant tid|ies a pas|sage or fix|es an er|ror and shows a diff be|fore it ' +
+  'writes any change.'
 ).replaceAll('|', String.fromCharCode(0xad));
 
 /**

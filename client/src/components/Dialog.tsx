@@ -8,15 +8,18 @@ interface PromptOptions {
   placeholder?: string;
   confirmLabel?: string;
   danger?: boolean;
-  /** Without an input it is a confirmation dialog. */
+  /** Without an input it is a confirmation or alert dialog. */
   input?: boolean;
+  /** Single-button notice (hides Cancel). */
+  alertOnly?: boolean;
 }
 
 type Pending = PromptOptions & { resolve: (value: string | null) => void };
 
 interface DialogApi {
-  prompt: (opts: Omit<PromptOptions, 'input'>) => Promise<string | null>;
-  confirm: (opts: Omit<PromptOptions, 'input' | 'defaultValue' | 'placeholder'>) => Promise<boolean>;
+  prompt: (opts: Omit<PromptOptions, 'input' | 'alertOnly'>) => Promise<string | null>;
+  confirm: (opts: Omit<PromptOptions, 'input' | 'defaultValue' | 'placeholder' | 'alertOnly'>) => Promise<boolean>;
+  alert: (opts: Pick<PromptOptions, 'title' | 'message' | 'confirmLabel'>) => Promise<void>;
 }
 
 const Ctx = createContext<DialogApi | null>(null);
@@ -38,6 +41,10 @@ export function DialogProvider({ children }: { children: ReactNode }) {
     (opts) => new Promise((resolve) => setPending({ ...opts, input: false, resolve: (v) => resolve(v !== null) })),
     [],
   );
+  const alert = useCallback<DialogApi['alert']>(
+    (opts) => new Promise((resolve) => setPending({ ...opts, input: false, alertOnly: true, resolve: () => resolve() })),
+    [],
+  );
 
   const close = (value: string | null) => {
     pending?.resolve(value);
@@ -45,7 +52,7 @@ export function DialogProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <Ctx.Provider value={{ prompt, confirm }}>
+    <Ctx.Provider value={{ prompt, confirm, alert }}>
       {children}
       {pending && <DialogView key={pending.title} pending={pending} onClose={close} />}
     </Ctx.Provider>
@@ -60,7 +67,6 @@ function DialogView({ pending, onClose }: { pending: Pending; onClose: (v: strin
     const el = input.current;
     if (!el) return;
     el.focus();
-    // Select the file name without its extension, like most file managers.
     const dot = el.value.lastIndexOf('.');
     const slash = el.value.lastIndexOf('/');
     el.setSelectionRange(slash + 1, dot > slash + 1 ? dot : el.value.length);
@@ -85,7 +91,7 @@ function DialogView({ pending, onClose }: { pending: Pending; onClose: (v: strin
         />
       )}
       <div className="dialog-actions">
-        <button className="btn" onClick={() => onClose(null)}>Cancel</button>
+        {!pending.alertOnly && <button className="btn" onClick={() => onClose(null)}>Cancel</button>}
         <button className={`btn ${pending.danger ? 'btn-danger' : 'btn-primary'}`} onClick={submit} autoFocus={!pending.input}>
           {pending.confirmLabel ?? 'OK'}
         </button>
@@ -103,10 +109,8 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   const box = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
-  // Read during the first render, before autoFocus inside the dialog moves focus.
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
 
-  // Keep Tab inside the dialog, close on Escape, and hand focus back to the opener afterwards.
   useEffect(() => {
     const el = box.current!;
     const token = {};
