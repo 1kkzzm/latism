@@ -7,6 +7,7 @@ import { AppearanceToggle } from '../components/Marks';
 import { ShareByEmailDialog, ShareDialog } from '../components/Share';
 import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
 import { AgentChips } from '../components/AgentChips';
+import { GitHubDialog } from '../components/GitHub';
 import { useSession } from '../session';
 import { useUser } from '../user';
 import { NoteEditor, type NoteEditorHandle, type SyncStatus } from '../vault/NoteEditor';
@@ -95,6 +96,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const [links, setLinks] = useState<Record<string, NoteLink[]>>({});
   const [switcher, setSwitcher] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [githubOpen, setGithubOpen] = useState(false);
   const [shareVersion, setShareVersion] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [history, setHistory] = useState<{ back: string[]; forward: string[] }>({ back: [], forward: [] });
@@ -527,6 +529,11 @@ export function VaultPage({ projectId }: { projectId: string }) {
           aria-label={connected ? 'Connected' : 'Disconnected, retrying'}
           title={connected ? 'Connected' : 'Disconnected, retrying…'}
         />
+        {editable && (
+          <button className="ribbon-btn" onClick={() => setGithubOpen(true)} aria-label="GitHub" title="Push to and pull from GitHub">
+            <Icon name="github" size={17} />
+          </button>
+        )}
         <button className="ribbon-btn" onClick={() => setShareOpen(true)} aria-label="Share" title="Share">
           <Icon name="share" size={18} />
         </button>
@@ -756,6 +763,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
         />
       )}
 
+      {githubOpen && <GitHubDialog project={project} onClose={() => setGithubOpen(false)} onChanged={() => void loadProject()} />}
       {shareOpen &&
         (session.auth === 'access' ? (
           <ShareByEmailDialog

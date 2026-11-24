@@ -361,6 +361,19 @@ h1, h2 { margin: 0; }
 .connect-steps code { font-family: var(--mono); font-size: 12px; color: var(--text); }
 .connect-heading { margin: 22px 0 8px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; font-weight: 600; }
 .connected-apps { list-style: none; margin: 0; padding: 0; }
+/* GitHub sync dialog. */
+.github-account { display: flex; align-items: center; gap: 6px; margin: 0 0 12px; }
+.github-account .link-btn { margin-left: auto; font-weight: 400; }
+.github-link a { font-weight: 600; color: var(--accent-text); }
+.github-times { margin: -6px 0 4px; }
+.github-actions { align-items: center; }
+.github-note { margin: 12px 0 0; }
+.github-note.ok { color: var(--success); }
+.github-form .checkbox { margin-top: 2px; }
+.github-repos { list-style: none; margin: 8px 0 0; padding: 0; max-height: 320px; overflow: auto; }
+.github-repo { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 6px; border: none; border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.github-repo:hover { background: var(--hover); }
+.github-repo .muted { margin-left: auto; }
 .connected-apps li { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
 .connected-apps li + li { border-top: 1px solid var(--line); }
 .connected-apps .connected-name { font-weight: 600; }

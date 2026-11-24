@@ -22,6 +22,7 @@ import { broadcast, closeChannel, createEventServer, disconnectUser as disconnec
 import { relinkAfterMove } from './relink.js';
 import { backlinksTo, searchProject } from './search.js';
 import { handleMcp } from './mcp.js';
+import { githubRoutes } from './github.js';
 import {
   OAuthError, appsFor, authorizationServerMetadata, disconnectApp, checkAuthorize, consentPage, errorPage, exchangeToken, issueCode,
   protectedResourceMetadata, redirectWith, registerClient, siteOrigin, type AuthorizeRequest,
@@ -575,6 +576,9 @@ api.get('/projects/:id/synctex/reverse', async (req, res) => {
   const result = await synctexReverse(id(req), Number(req.query.page), Number(req.query.x), Number(req.query.y));
   res.json(result);
 });
+
+// GitHub sync: connecting accounts, creating, pushing, pulling and importing repositories.
+githubRoutes(api, { userOf, roleOf, mayCreate, siteOrigin });
 
 // Outside Access: MCP clients call these from their own servers. /mcp checks its own bearer tokens.
 app.get(['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp'], (req, res) =>

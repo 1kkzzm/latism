@@ -120,6 +120,24 @@ email header directly. Projects created before sign-in was enabled have no owner
 can **Claim** them. Removing someone in **Share** disconnects them immediately; changing their permission applies
 to open editors right away. Requests and WebSockets from other sites are refused.
 
+### GitHub sync
+
+Like Overleaf: each person connects their own GitHub account, a project or vault can create a GitHub
+repository and **Push** to it (a commit with a message) or **Pull** changes made on GitHub (merged; if the same
+lines changed on both sides, nothing is pulled and the files are named), and the projects list can import a
+repository as a new project. Pulled changes reach open editors live.
+
+It needs a GitHub OAuth App, made once by the server's admin:
+
+1. On GitHub: *Settings → Developer settings → OAuth Apps → New OAuth App*. Homepage URL `https://<your host>`,
+   Authorization callback URL `https://<your host>/api/github/callback`.
+2. Generate a client secret, then put both in the server's environment and restart:
+   `GITHUB_CLIENT_ID=…` and `GITHUB_CLIENT_SECRET=…` (on the VPS: `/etc/latism/latism.env`).
+
+People's GitHub tokens (scope `repo`) stay on the server (`data/github.json`, readable by the server only) and
+never reach the browser; Disconnect also revokes the grant on GitHub. git runs with hooks off and symlinks
+checked out as plain files, so a repository cannot run code or point outside its project.
+
 ## Architecture
 
 ```

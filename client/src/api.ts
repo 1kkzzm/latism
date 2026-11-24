@@ -15,6 +15,8 @@ export interface ProjectMeta {
   /** Present when sign-in is enabled. */
   owner?: string;
   members?: string[];
+  /** The GitHub repository it syncs with. */
+  github?: GithubLink;
   /** How the current user relates to the project. */
   role?: Role;
 }
@@ -133,6 +135,21 @@ const json = (method: string, body: unknown): RequestInit => ({
 
 const p = (id: string) => `/api/projects/${id}`;
 
+/** GitHub sync: is it set up on the server, and the GitHub account this person connected. */
+export interface GithubStatus {
+  configured: boolean;
+  login: string | null;
+}
+
+export interface GithubLink {
+  /** "owner/name" */
+  repo: string;
+  branch: string;
+  by: string | null;
+  pushedAt?: string;
+  pulledAt?: string;
+}
+
 export interface ConnectedApp {
   id: string;
   name: string;
@@ -180,6 +197,17 @@ export const api = {
     for (const f of files) form.append('files', f, f.name);
     return request<{ paths: string[] }>(`${p(id)}/upload`, { method: 'POST', body: form });
   },
+  github: () => request<GithubStatus>('/api/github'),
+  /** A page to go to (not fetch): GitHub's sign-in, then back to `next` here. */
+  githubConnectUrl: (next: string) => `/api/github/connect?next=${encodeURIComponent(next)}`,
+  githubDisconnect: () => request<void>('/api/github', { method: 'DELETE' }),
+  githubRepos: () => request<{ repo: string; private: boolean; updatedAt: string }[]>('/api/github/repos'),
+  githubImport: (repo: string, kind: ProjectKind) => request<ProjectMeta>('/api/github/import', json('POST', { repo, kind })),
+  githubCreate: (id: string, name: string, isPrivate: boolean) =>
+    request<{ repo: string; url: string }>(`${p(id)}/github/create`, json('POST', { name, private: isPrivate })),
+  githubPush: (id: string, message: string) => request<{ pushed: boolean; message: string }>(`${p(id)}/github/push`, json('POST', { message })),
+  githubPull: (id: string) => request<{ files: number; message: string }>(`${p(id)}/github/pull`, { method: 'POST' }),
+  githubUnlink: (id: string) => request<void>(`${p(id)}/github`, { method: 'DELETE' }),
   /** AI apps (MCP clients) the signed-in person has connected. */
   connectedApps: () => request<ConnectedApp[]>('/api/oauth/apps'),
   disconnectApp: (client: string) => request<void>(`/api/oauth/apps/${encodeURIComponent(client)}`, { method: 'DELETE' }),

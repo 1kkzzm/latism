@@ -17,6 +17,7 @@ import { ShareByEmailDialog, ShareDialog } from '../components/Share';
 import { AppearanceToggle, Slug, Wordmark, type Severity } from '../components/Marks';
 import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
 import { AgentChips } from '../components/AgentChips';
+import { GitHubDialog } from '../components/GitHub';
 import { nameFromEmail, useSession } from '../session';
 import { displayName, setUserName, useUser } from '../user';
 
@@ -133,6 +134,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const [pdfRatio, setPdfRatio] = useStored('latex-studio:pdf-ratio', 0.5);
   const [outlineOpen, setOutlineOpen] = useStored('latex-studio:outline-open', true);
   const [shareOpen, setShareOpen] = useState(false);
+  const [githubOpen, setGithubOpen] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const body = useRef<HTMLDivElement>(null);
   // Below this width the three panes don't fit side by side; show one at a time.
@@ -568,6 +570,12 @@ export function EditorPage({ projectId }: { projectId: string }) {
             title={connected ? 'Connected' : 'Disconnected, retrying…'}
           />
         </div>
+        {editable && (
+          <button className="btn topbar-btn" onClick={() => setGithubOpen(true)} title="Push to and pull from GitHub">
+            <Icon name="github" />
+            <span className="btn-label">GitHub</span>
+          </button>
+        )}
         <button className="btn topbar-btn" onClick={() => setShareOpen(true)} title="Share for real-time editing">
           <Icon name="share" />
           <span className="btn-label">Share</span>
@@ -797,6 +805,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
         />
       )}
 
+      {githubOpen && <GitHubDialog project={project} onClose={() => setGithubOpen(false)} onChanged={() => void loadProject()} />}
       {shareOpen &&
         (session.auth === 'access' ? (
           <ShareByEmailDialog

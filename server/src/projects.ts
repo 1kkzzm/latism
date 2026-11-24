@@ -25,6 +25,18 @@ export interface ProjectMeta {
   members?: string[];
   /** Emails the project is shared with read-only. */
   viewers?: string[];
+  /** The GitHub repository the project syncs with (github.ts). */
+  github?: GithubLink;
+}
+
+export interface GithubLink {
+  /** "owner/name" */
+  repo: string;
+  branch: string;
+  /** Who linked it. */
+  by: string | null;
+  pushedAt?: string;
+  pulledAt?: string;
 }
 
 export interface FileEntry {
@@ -287,6 +299,15 @@ export async function updateProject(
       meta.mainFile = rel;
     }
     meta.updatedAt = new Date().toISOString();
+  });
+}
+
+/** Links the project to a GitHub repository (or unlinks it with null), or records a sync. */
+export async function setGithubLink(id: string, change: (link: GithubLink | undefined) => GithubLink | null): Promise<ProjectMeta> {
+  return mutateMeta(id, (meta) => {
+    const next = change(meta.github);
+    if (next) meta.github = next;
+    else delete meta.github;
   });
 }
 

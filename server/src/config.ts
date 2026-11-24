@@ -62,3 +62,13 @@ export const AI_MODEL = process.env.AI_MODEL ?? '';
 /** Thinking level passed to omp (off, minimal, low, medium, high). Empty: omp's default. */
 export const AI_THINKING = process.env.AI_THINKING ?? 'low';
 export const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS ?? 300_000);
+
+// GitHub sync (github.ts): a GitHub OAuth App's client ID and secret. Without them the feature is off.
+export const GITHUB_CLIENT_ID = process.env.GITHUB_CLIENT_ID ?? '';
+export const GITHUB_CLIENT_SECRET = process.env.GITHUB_CLIENT_SECRET ?? '';
+/** For tests against a stand-in: the website (OAuth), the REST API and where git remotes live. */
+export const GITHUB_WEB = (process.env.GITHUB_WEB || 'https://github.com').replace(/\/+$/, '');
+export const GITHUB_API = (process.env.GITHUB_API || 'https://api.github.com').replace(/\/+$/, '');
+export const GITHUB_GIT = (process.env.GITHUB_GIT || 'https://github.com').replace(/\/+$/, '');
+/** Repositories larger than this (as GitHub reports them) are not imported. */
+export const GITHUB_MAX_REPO_MB = Number(process.env.GITHUB_MAX_REPO_MB ?? 200);

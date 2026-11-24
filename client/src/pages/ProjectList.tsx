@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, canEdit, canManage, kindOf, zipUrl, type ProjectKind, type ProjectMeta, type TemplateInfo } from '../api';
 import { Modal, useDialog } from '../components/Dialog';
 import { ConnectAiDialog } from '../components/ConnectAi';
+import { ImportGitHubDialog } from '../components/GitHub';
 import { Icon } from '../components/Icon';
 import { AppearanceToggle, Wordmark } from '../components/Marks';
 import { SIGN_OUT_URL, useSession } from '../session';
@@ -49,6 +50,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [fromGithub, setFromGithub] = useState(false);
   const [query, setQuery] = useState('');
   const zipInput = useRef<HTMLInputElement>(null);
 
@@ -143,6 +145,10 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
               <button className="btn" onClick={() => zipInput.current?.click()} title={sec.importTitle}>
                 <Icon name="upload" />
                 Import .zip
+              </button>
+              <button className="btn" onClick={() => setFromGithub(true)} title={`Import a GitHub repository as a ${sec.noun}`}>
+                <Icon name="github" />
+                GitHub
               </button>
               <input
                 ref={zipInput}
@@ -290,6 +296,16 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
       </main>
 
       {connecting && <ConnectAiDialog onClose={() => setConnecting(false)} />}
+      {fromGithub && (
+        <ImportGitHubDialog
+          kind={section}
+          onClose={() => setFromGithub(false)}
+          onImported={(p) => {
+            setFromGithub(false);
+            location.hash = openUrl(p);
+          }}
+        />
+      )}
       {creating && (
         <NewProjectDialog
           kind={section}
