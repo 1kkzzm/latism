@@ -211,11 +211,8 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
         )}
         {projects && mine.length === 0 && !canCreate && (
           <div className="empty-state">
-            <h2>Nothing shared with you yet</h2>
-            <p className="muted">
-              This Latism server is invite-only. When someone shares a project with {session.email ?? 'your email'}, it
-              appears here, and you can start projects of your own.
-            </p>
+            <h2>Nothing here yet</h2>
+            <p className="muted">Sign in to start projects of your own. Projects shared with your email appear here.</p>
           </div>
         )}
         {mine.length > 0 && filtered.length === 0 && (

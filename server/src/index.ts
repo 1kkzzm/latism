@@ -94,17 +94,13 @@ api.use('/projects/:id', async (req, res, next) => {
 });
 
 /**
- * Who may start projects of their own (and so compile them and use the assistant): admins, and anyone a
- * project has been shared with. Access may let any Google account sign in; this keeps strangers to an
- * empty list until an owner shares a project with them.
+ * Who may start projects of their own (and so compile them and use the assistant): everyone who signs
+ * in. Who can sign in at all is set in Cloudflare Access.
  */
 async function mayCreate(user: Identity): Promise<boolean> {
-  if (user.admin) return true;
-  const email = user.email;
-  if (!email) return false;
-  return (await listProjects()).some((p) => p.members?.includes(email) || p.viewers?.includes(email));
+  return user.admin || !!user.email;
 }
-const INVITE_ONLY = 'This Latism server is invite-only: you can start projects once someone shares a project with you.';
+const INVITE_ONLY = 'Sign in to start projects of your own.';
 
 api.get('/me', async (_req, res) => {
   const canCreate = await mayCreate(userOf(res));

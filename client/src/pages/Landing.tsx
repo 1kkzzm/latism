@@ -30,7 +30,7 @@ export function Landing() {
           <h1>Latism</h1>
           <p className="sheet-subtitle">Write LaTeX together, in the browser</p>
           <a className="btn btn-primary sheet-signin" href={signInUrl()}>Sign in with Google</a>
-          <p className="sheet-note">Sign in, then ask a project's owner to share it with your email.</p>
+          <p className="sheet-note">Sign in to start a project, or open one shared with your email.</p>
         </div>
         <p className="sheet-text">{ABOUT}</p>
         <footer className="sheet-folio" aria-hidden="true">1</footer>
