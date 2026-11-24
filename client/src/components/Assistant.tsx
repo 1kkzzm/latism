@@ -170,9 +170,9 @@ export function AssistantDialog({ projectId, file, target, errors, onApply, onCl
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}
             onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                run();
+                void run();
               }
             }}
           />
@@ -188,7 +188,7 @@ export function AssistantDialog({ projectId, file, target, errors, onApply, onCl
           )}
           <div className="dialog-actions">
             <button className="btn" onClick={onClose}>Cancel</button>
-            <button className="btn btn-primary" onClick={run} disabled={!instruction.trim() || tooLong} title="Ctrl+Enter">
+            <button className="btn btn-primary" onClick={run} disabled={!instruction.trim() || tooLong} title="Enter (Shift+Enter for new line)">
               <Icon name="sparkle" />
               Rewrite
             </button>
