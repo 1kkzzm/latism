@@ -580,6 +580,11 @@ export function VaultPage({ projectId }: { projectId: string }) {
     }
   }, []);
 
+  const leftLatest = useRef(leftW);
+  leftLatest.current = leftW;
+  const rightLatest = useRef(rightW);
+  rightLatest.current = rightW;
+
   // ------------------------------------------------------------ render
 
   if (loadError) {
@@ -601,14 +606,10 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const toggleRight = () => (narrow ? setRightFloat(!rightFloat) : setRightPref(!rightPref));
 
   const clampLeft = (w: number) => Math.min(440, Math.max(180, w));
-  const leftLatest = useRef(leftW);
-  leftLatest.current = leftW;
   const onDragLeft = (x: number) => setLeftW(clampLeft(x - vaultRoot.current!.getBoundingClientRect().left - 46), false);
   const onEndLeft = () => setLeftW(leftLatest.current, true);
 
   const clampRight = (w: number) => Math.min(440, Math.max(190, w));
-  const rightLatest = useRef(rightW);
-  rightLatest.current = rightW;
   const onDragRight = (x: number) => setRightW(clampRight(vaultRoot.current!.getBoundingClientRect().right - x), false);
   const onEndRight = () => setRightW(rightLatest.current, true);
 

@@ -637,6 +637,11 @@ export function EditorPage({ projectId }: { projectId: string }) {
     ],
   );
 
+  const sidebarLatest = useRef(sidebarW);
+  sidebarLatest.current = sidebarW;
+  const ratioLatest = useRef(pdfRatio);
+  ratioLatest.current = pdfRatio;
+
   if (loadError) {
     return (
       <div className="center-page">
@@ -649,14 +654,10 @@ export function EditorPage({ projectId }: { projectId: string }) {
   if (!project) return <div className="center-page muted">Loading project…</div>;
 
   const clampSidebar = (w: number) => Math.min(500, Math.max(160, w));
-  const sidebarLatest = useRef(sidebarW);
-  sidebarLatest.current = sidebarW;
   const onDragSidebar = (x: number) => setSidebarW(clampSidebar(x - body.current!.getBoundingClientRect().left), false);
   const onEndSidebar = () => setSidebarW(sidebarLatest.current, true);
 
   const clampRatio = (r: number) => Math.min(0.8, Math.max(0.2, r));
-  const ratioLatest = useRef(pdfRatio);
-  ratioLatest.current = pdfRatio;
   const onDragPdf = (x: number) => {
     const rect = body.current!.getBoundingClientRect();
     const left = rect.left + sidebarW;
