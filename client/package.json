@@ -1,5 +1,5 @@
 {
-  "name": "@latex-studio/client",
+  "name": "@latism/client",
   "private": true,
   "type": "module",
   "scripts": {
