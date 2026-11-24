@@ -544,29 +544,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
         ) : (
           <span className="project-name static">{project.name}</span>
         )}
-        {editable ? (
-          <div className="topbar-group compile-group">
-            <select
-              className="select"
-              value={project.engine}
-              onChange={(e) => updateProject({ engine: e.target.value as Engine })}
-              aria-label="Compiler"
-              title="Compiler"
-            >
-              {(Object.keys(ENGINE_LABEL) as Engine[]).map((e) => (
-                <option key={e} value={e}>{ENGINE_LABEL[e]}</option>
-              ))}
-            </select>
-            <button className="btn btn-primary compile-btn" onClick={compile} disabled={!!compiling} title="Compile (Ctrl+S)">
-              {compiling ? <span className="spinner" aria-hidden="true" /> : <Icon name="play" size={14} />}
-              {compiling ? 'Compiling…' : 'Compile'}
-            </button>
-            <label className="checkbox" title="Recompile 2 seconds after you stop typing">
-              <input type="checkbox" checked={autoCompile} onChange={(e) => setAutoCompile(e.target.checked)} />
-              Auto
-            </label>
-          </div>
-        ) : (
+        {!editable && (
           <span className="view-only-badge" title="The owner shared this project with you read-only">
             <Icon name="eye" size={14} />
             View only
@@ -726,6 +704,25 @@ export function EditorPage({ projectId }: { projectId: string }) {
               compiling={!!compiling}
               toolbarStart={
                 <>
+                  {editable && (
+                    <>
+                      <button className="btn-small btn-primary compile-btn" onClick={compile} disabled={!!compiling} title="Compile (Ctrl+S)">
+                        {compiling ? <span className="spinner" aria-hidden="true" /> : <Icon name="play" size={13} />}
+                        {compiling ? 'Compiling…' : 'Compile'}
+                      </button>
+                      <select
+                        className="select select-small engine-select"
+                        value={project.engine}
+                        onChange={(e) => updateProject({ engine: e.target.value as Engine })}
+                        aria-label="Compiler"
+                        title="Compiler"
+                      >
+                        {(Object.keys(ENGINE_LABEL) as Engine[]).map((e) => (
+                          <option key={e} value={e}>{ENGINE_LABEL[e]}</option>
+                        ))}
+                      </select>
+                    </>
+                  )}
                   <button
                     className={`btn-small ${showLog ? 'active' : ''}`}
                     aria-pressed={showLog}
@@ -747,6 +744,12 @@ export function EditorPage({ projectId }: { projectId: string }) {
                       </span>
                     )}
                   </button>
+                  {editable && (
+                    <label className="checkbox auto-compile" title="Recompile 2 seconds after you stop typing">
+                      <input type="checkbox" checked={autoCompile} onChange={(e) => setAutoCompile(e.target.checked)} />
+                      Auto
+                    </label>
+                  )}
                   <span role="status" className="compile-status">
                     {compiling && compiling !== me ? (
                       <span className="muted small">{compiling} is compiling…</span>

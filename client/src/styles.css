@@ -486,7 +486,13 @@ h1, h2 { margin: 0; }
 .project-name.static { cursor: default; }
 .project-name.static:hover { border-color: transparent; }
 .topbar-group { display: flex; align-items: center; gap: 8px; margin-left: 8px; }
-.compile-btn { min-width: 120px; justify-content: center; }
+/* Compile, the compiler and the log sit together in the PDF toolbar. */
+.compile-btn { min-width: 92px; justify-content: center; font-weight: 600; }
+.btn-small.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn-small.btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn-small.btn-primary:disabled:hover { background: var(--accent); border-color: var(--accent); }
+.engine-select { max-width: 110px; }
+.auto-compile { font-size: 12px; color: var(--text-2); }
 .view-only-badge { display: inline-flex; align-items: center; gap: 6px; margin-left: 8px; padding: 0 10px; height: 28px; border: 1px solid var(--shell-line); border-radius: var(--radius); color: var(--shell-text-2); font-size: 12px; font-weight: 600; }
 .avatars { display: flex; align-items: center; margin-right: 6px; }
 .avatar { width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: #fff; font-weight: 700; font-size: 12px; border: 2px solid var(--shell); }
@@ -654,6 +660,11 @@ h1, h2 { margin: 0; }
   .status-pill { display: none; }
   .main-select { max-width: 104px; }
 }
+/* With Compile and the compiler here too, a phone-wide toolbar takes two rows rather than squeezing. */
+@container (max-width: 520px) {
+  .pdf-toolbar { flex-wrap: wrap; height: auto; min-height: 38px; row-gap: 6px; padding-top: 6px; padding-bottom: 6px; }
+  .pdf-toolbar .compile-btn { flex: 1; }
+}
 .pdf-scroll { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center; padding-bottom: 24px; transition: opacity 0.2s; }
 /* Nothing vanishes on recompile: the previous build stays readable until the new one lands. */
 .pdf-scroll.stale { opacity: 0.55; }
@@ -745,8 +756,6 @@ h1, h2 { margin: 0; }
   .topbar .menu-caret, .conn-dot { display: none; }
   .topbar-btn, .topbar-icon { width: 34px; padding: 0; justify-content: center; }
   .user-chip { padding: 4px; }
-  .compile-group { order: 10; width: 100%; margin-left: 0; }
-  .compile-group .compile-btn { flex: 1; }
   .avatars { margin-right: 0; }
 
   .list-page { padding: 28px 16px 48px; }
