@@ -505,6 +505,7 @@ h1, h2 { margin: 0; }
 .agent-chip svg { flex-shrink: 0; }
 .agent-chip .agent-name { color: var(--shell-text); font-weight: 600; }
 .agent-chip .agent-doing { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.agent-chip .agent-time { font-variant-numeric: tabular-nums; }
 .agent-chip.active svg { color: var(--shell-text); animation: agent-pulse 1.6s ease-in-out infinite; }
 @keyframes agent-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .agent-chip.active svg { animation: none; } }

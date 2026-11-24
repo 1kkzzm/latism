@@ -19,6 +19,8 @@ export interface LatismApi {
   site: string;
   /** Called with the model name the agent gives (see `agent` below), before the tool runs. */
   agent?(model: string): void;
+  /** Called when a tool call has finished (whether it worked or not). */
+  toolDone?(): void;
 }
 
 /** An error whose message is meant for the agent as is. */
@@ -119,7 +121,7 @@ export function registerTools(server: McpServer, api: LatismApi): void {
     server.registerTool(name, { ...config, inputSchema: { ...config.inputSchema, agent: agentField } }, ((args: { agent?: string }) => {
       const model = typeof args?.agent === 'string' ? args.agent.trim() : '';
       if (model) api.agent?.(model);
-      return cb(args);
+      return cb(args).finally(() => api.toolDone?.());
     }) as never);
 
   const project = z.string().describe('Project or vault id, or its exact name');

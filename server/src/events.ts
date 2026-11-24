@@ -36,10 +36,14 @@ export interface AgentStatus {
   model: string | null;
   /** Whose agent it is. */
   by: string | null;
-  /** What it is doing: "reading", "editing", "compiling", ... */
+  /** What it is doing, or last did: "reading", "editing", "compiling", ... */
   action: string;
   path: string | null;
-  /** Server time (ms) of the action. */
+  /** True while the action is running; false once it is done and the agent waits. */
+  working: boolean;
+  /** Server time (ms) the action started. */
+  since: number;
+  /** Server time (ms) of the last change (start, or end of the action). */
   at: number;
 }
 

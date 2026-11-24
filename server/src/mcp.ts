@@ -54,28 +54,44 @@ function activity(method: string, route: string, body: unknown): { projectId: st
   return null;
 }
 
-/** Shows the action to the project's people, only if this person can open the project. */
-async function report(agent: Agent, method: string, route: string, body: unknown) {
-  const act = activity(method, route, body);
-  if (!act || !isProjectId(act.projectId)) return;
-  try {
-    if (!roleFor(await getProject(act.projectId), agent.user)) return;
-  } catch {
-    return; // no such project
-  }
-  reportAgent(act.projectId, {
-    id: agent.id,
-    client: agent.client,
-    model: models.get(agent.id) ?? null,
-    by: agent.user.email,
-    action: act.action,
-    path: act.path,
+/** One tool call: what it is doing in which project, shown while it runs and after it ends. */
+interface Call {
+  agent: Agent;
+  current: { projectId: string; action: string; path: string | null; since: number } | null;
+}
+
+function publish(call: Call, working: boolean) {
+  const c = call.current;
+  if (!c) return;
+  reportAgent(c.projectId, {
+    id: call.agent.id,
+    client: call.agent.client,
+    model: models.get(call.agent.id) ?? null,
+    by: call.agent.user.email,
+    action: c.action,
+    path: c.path,
+    working,
+    since: c.since,
     at: Date.now(),
   });
 }
 
-async function callApi(agent: Agent, method: string, route: string, body?: unknown): Promise<globalThis.Response> {
-  await report(agent, method, route, body);
+/** Shows the action to the project's people, only if this person can open the project. */
+async function report(call: Call, method: string, route: string, body: unknown) {
+  const act = activity(method, route, body);
+  if (!act || !isProjectId(act.projectId)) return;
+  try {
+    if (!roleFor(await getProject(act.projectId), call.agent.user)) return;
+  } catch {
+    return; // no such project
+  }
+  call.current = { ...act, since: Date.now() };
+  publish(call, true);
+}
+
+async function callApi(call: Call, method: string, route: string, body?: unknown): Promise<globalThis.Response> {
+  await report(call, method, route, body);
+  const agent = call.agent;
   const headers: Record<string, string> = internalHeaders(agent.user.email);
   if (body !== undefined) headers['content-type'] = 'application/json';
   const res = await fetch(API + route, {
@@ -109,15 +125,22 @@ export async function handleMcp(req: Request, res: Response): Promise<void> {
     return;
   }
   const agent: Agent = {
-    id: createHash('sha256').update(`${who.clientId}\n${who.user.email ?? ''}`).digest('base64url').slice(0, 16),
+    // One chip per app and person: signing in again (a new client) is still the same agent.
+    id: createHash('sha256').update(`${who.clientName}\n${who.user.email ?? ''}`).digest('base64url').slice(0, 16),
     client: who.clientName,
     user: who.user,
   };
+  const call: Call = { agent, current: null };
   const server = new McpServer({ name: 'latism', version: '0.3.0' });
   registerTools(server, {
     site: siteOrigin(req),
-    call: (method, route, body) => callApi(agent, method, route, body),
+    call: (method, route, body) => callApi(call, method, route, body),
     agent: (model) => void models.set(agent.id, model.slice(0, 80)),
+    // The tool is done: the agent is now thinking or waiting, not touching the project.
+    toolDone: () => {
+      publish(call, false);
+      call.current = null;
+    },
   });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on('close', () => {
