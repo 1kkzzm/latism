@@ -14,13 +14,13 @@ import {
 import { tags } from '@lezer/highlight';
 import { closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
-import { lintGutter, lintKeymap, setDiagnostics, type Diagnostic } from '@codemirror/lint';
+import { lintGutter, lintKeymap, setDiagnostics, type Action, type Diagnostic } from '@codemirror/lint';
 import type { CompileEntry } from '../api';
 import { wsUrl } from '../api';
 import { latexCompletion, latexLanguage, latexLanguageData, formattingKeymap, type ProjectSymbols } from '../editor/latex';
 import { latexHover } from '../editor/hover';
-import { lintBib, lintLatex, type LiveDiagnostic } from '../editor/lint';
-import { extractPastedImages } from '../editor/clipboard';
+import { lintBib, lintLatex, type LiveDiagnostic, type QuickFix } from '../editor/lint';
+import { extractPastedImages, extractPastedTableLatex } from '../editor/clipboard';
 import { ensurePackages } from '../editor/templates';
 import { diffLines, hunksOf } from '../diff';
 import { displayName, type LocalUser } from '../user';
@@ -50,7 +50,21 @@ export interface EditorHandle {
    * when someone changed that part in the meantime, or the editor was reopened since.
    */
   apply(target: EditTarget, text: string): 'applied' | 'changed' | 'gone';
+  append(text: string): void;
   focus(): void;
+}
+
+/** Remembered cursor offset & vertical scroll position per `projectId:filePath` across file switches. */
+const savedViewState = new Map<string, { pos: number; scrollTop: number }>();
+
+function inVerbatimBlock(docText: string, pos: number): boolean {
+  const before = docText.slice(0, pos);
+  for (const env of ['verbatim', 'verbatim*', 'lstlisting', 'minted']) {
+    const open = before.lastIndexOf(`\\begin{${env}}`);
+    const close = before.lastIndexOf(`\\end{${env}}`);
+    if (open !== -1 && open > close) return true;
+  }
+  return false;
 }
 
 /** LaTeX colours come from CSS variables, so the same style follows the light and dark appearance. */
@@ -153,10 +167,37 @@ interface TrackedCompile {
 
 const LEVEL_RANK: Record<CompileEntry['level'], number> = { error: 3, warning: 2, typesetting: 1 };
 
+function toQuickFixActions(fix: QuickFix | undefined, onReLint: (view: EditorView) => void): readonly Action[] | undefined {
+  if (!fix) return undefined;
+  return [
+    {
+      name: fix.label,
+      apply(view, from, to) {
+        if (view.state.readOnly) return;
+        if (fix.addPackage) {
+          ensurePackages(view, [fix.addPackage], from);
+        } else if (fix.insert !== undefined) {
+          const f = fix.from ?? from;
+          const t = fix.to ?? to;
+          if (f >= 0 && t <= view.state.doc.length && f <= t) {
+            view.dispatch({
+              changes: { from: f, to: t, insert: fix.insert },
+              userEvent: 'input.quickfix',
+            });
+          }
+        }
+        onReLint(view);
+      },
+    },
+  ];
+}
+
 function mergeDiagnostics(
   doc: EditorState['doc'],
   live: LiveDiagnostic[],
   compileTracked: TrackedCompile[],
+  readOnly: boolean,
+  onReLint: (view: EditorView) => void,
 ): { cm: Diagnostic[]; entries: CompileEntry[] } {
   const cm: Diagnostic[] = [];
   const entries: CompileEntry[] = [];
@@ -166,12 +207,14 @@ function mergeDiagnostics(
     if (d.line !== null) {
       liveByLine.set(d.line, Math.max(liveByLine.get(d.line) ?? 0, LEVEL_RANK[d.level]));
     }
+    const actions = !readOnly ? toQuickFixActions(d.fix, onReLint) : undefined;
     cm.push({
       from: d.from,
       to: d.to,
       severity: d.level === 'error' ? 'error' : d.level === 'warning' ? 'warning' : 'info',
       markClass: !d.exact && d.level === 'error' ? 'cm-lintRange-line' : undefined,
       message: d.message,
+      ...(actions ? { actions } : {}),
     });
     entries.push({ level: d.level, message: d.message, file: d.file, line: d.line, content: d.content });
   }
@@ -203,7 +246,8 @@ interface Props {
   /** Change `nonce` to move the cursor to `line` again. */
   jump: { line: number; nonce: number } | null;
   symbols: () => ProjectSymbols;
-  symbolsLoaded?: boolean;
+  /** Incremented whenever project symbols reload so live lint refreshes cross-file refs/citations. */
+  symbolsVersion?: number;
   onLiveDiagnostics?: (entries: CompileEntry[]) => void;
   onCompile: () => void;
   onLocalEdit: () => void;
@@ -218,6 +262,8 @@ interface Props {
   onAssistant?: () => void;
   /** Paste images from clipboard: uploads to images/ and returns saved paths. */
   onPasteImages?: (files: File[]) => Promise<string[]>;
+  /** Called after a spreadsheet/HTML table is pasted and converted to booktabs LaTeX. */
+  onTablePasted?: () => void;
   /** Jump to another project file and line (used by \ref / \cite hover cards). */
   onOpenFile?: (file: string, line: number) => void;
 }
@@ -228,6 +274,7 @@ export const Editor = memo(function Editor(props: Props) {
   const compileTrackedRef = useRef<TrackedCompile[]>([]);
   const prevDiagRef = useRef<{ diagnostics: CompileEntry[]; synced: boolean }>({ diagnostics: [], synced: false });
   const suppressedCursorRef = useRef<number | null>(null);
+  const restoredKeyRef = useRef<string | null>(null);
   const [synced, setSynced] = useState(false);
   // Callbacks change on every render; keep the latest in a ref so the editor is not rebuilt.
   const cb = useRef(props);
@@ -244,7 +291,7 @@ export const Editor = memo(function Editor(props: Props) {
       live = lintLatex(text, {
         filePath,
         symbols: cb.current.symbols(),
-        symbolsLoaded: !!cb.current.symbolsLoaded,
+        symbolsLoaded: (cb.current.symbolsVersion ?? 0) > 0,
         cursorPos,
       });
       const sliceBefore = doc.sliceString(Math.max(0, cursorPos - 32), cursorPos);
@@ -255,7 +302,9 @@ export const Editor = memo(function Editor(props: Props) {
     } else {
       suppressedCursorRef.current = null;
     }
-    const { cm, entries } = mergeDiagnostics(doc, live, compileTrackedRef.current);
+    const { cm, entries } = mergeDiagnostics(doc, live, compileTrackedRef.current, !!cb.current.readOnly, (v) =>
+      runLiveLintRef.current(v),
+    );
     view.dispatch(setDiagnostics(view.state, cm));
     cb.current.onLiveDiagnostics?.(entries);
   };
@@ -265,6 +314,8 @@ export const Editor = memo(function Editor(props: Props) {
     compileTrackedRef.current = [];
     prevDiagRef.current = { diagnostics: [], synced: false };
     suppressedCursorRef.current = null;
+    restoredKeyRef.current = null;
+    const stateKey = `${props.projectId}:${props.filePath}`;
     const ydoc = new Y.Doc();
     const ytext = ydoc.getText('content');
     const room = `${props.projectId}/${encodeURIComponent(props.filePath)}`;
@@ -327,11 +378,33 @@ export const Editor = memo(function Editor(props: Props) {
         }),
         EditorView.domEventHandlers({
           paste(e, v) {
-            if (v.state.readOnly || !cb.current.onPasteImages) return false;
-            const imgs = extractPastedImages(e);
-            if (!imgs.length) return false;
+            if (v.state.readOnly) return false;
+            const imgs = cb.current.onPasteImages ? extractPastedImages(e) : [];
+            if (!imgs.length) {
+              if (/\.tex$/i.test(cb.current.filePath)) {
+                const sel = v.state.selection.main;
+                if (!inVerbatimBlock(v.state.doc.toString(), sel.from)) {
+                  const tableTex = extractPastedTableLatex(e);
+                  if (tableTex) {
+                    e.preventDefault();
+                    const shift = ensurePackages(v, ['booktabs'], sel.from);
+                    const at = sel.from + shift;
+                    const to = sel.to + shift;
+                    v.dispatch({
+                      changes: { from: at, to, insert: tableTex },
+                      selection: { anchor: at + tableTex.length },
+                      scrollIntoView: true,
+                      userEvent: 'input.paste',
+                    });
+                    cb.current.onTablePasted?.();
+                    return true;
+                  }
+                }
+              }
+              return false;
+            }
             e.preventDefault();
-            void cb.current.onPasteImages(imgs).then((paths) => {
+            void cb.current.onPasteImages!(imgs).then((paths) => {
               if (viewRef.current !== v || !paths.length) return;
               const sel = v.state.selection.main;
               const curLine = v.state.doc.lineAt(sel.from);
@@ -515,11 +588,29 @@ export const Editor = memo(function Editor(props: Props) {
         });
         return 'applied';
       },
+      append(text) {
+        const doc = view.state.doc;
+        const raw = doc.toString();
+        const needsLead = raw.length > 0 ? (raw.endsWith('\n\n') ? '' : raw.endsWith('\n') ? '\n' : '\n\n') : '';
+        const insert = needsLead + text.trimEnd() + '\n';
+        const pos = doc.length;
+        view.dispatch({
+          changes: { from: pos, to: pos, insert },
+          selection: { anchor: pos + needsLead.length },
+          scrollIntoView: true,
+          userEvent: 'input.bib',
+        });
+        view.focus();
+      },
       focus: () => view.focus(),
     };
     if (props.handle) props.handle.current = handle;
 
     return () => {
+      savedViewState.set(stateKey, {
+        pos: view.state.selection.main.head,
+        scrollTop: view.scrollDOM.scrollTop,
+      });
       window.clearTimeout(textTimer);
       if (props.handle?.current === handle) props.handle.current = null;
       viewRef.current = null;
@@ -547,20 +638,36 @@ export const Editor = memo(function Editor(props: Props) {
         });
     }
     runLiveLintRef.current(view);
-  }, [props.diagnostics, props.symbolsLoaded, props.symbols, synced]);
+  }, [props.diagnostics, props.symbolsVersion, props.symbols, synced]);
 
-  // Jump to a line (from the log, outline or SyncTeX) once the document has loaded.
+  // Jump to a line (from the log, outline or SyncTeX) or restore saved cursor/scroll once synced.
   useEffect(() => {
     const view = viewRef.current;
-    if (!view || !synced || !props.jump) return;
-    const n = Math.min(Math.max(1, props.jump.line), view.state.doc.lines);
-    const line = view.state.doc.line(n);
-    view.dispatch({
-      selection: { anchor: line.from },
-      effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
-    });
-    view.focus();
-  }, [props.jump, synced]);
+    if (!view || !synced) return;
+    const stateKey = `${props.projectId}:${props.filePath}`;
+    if (props.jump) {
+      restoredKeyRef.current = stateKey;
+      const n = Math.min(Math.max(1, props.jump.line), view.state.doc.lines);
+      const line = view.state.doc.line(n);
+      view.dispatch({
+        selection: { anchor: line.from },
+        effects: EditorView.scrollIntoView(line.from, { y: 'center' }),
+      });
+      view.focus();
+      return;
+    }
+    if (restoredKeyRef.current !== stateKey) {
+      restoredKeyRef.current = stateKey;
+      const saved = savedViewState.get(stateKey);
+      if (saved) {
+        const pos = Math.min(saved.pos, view.state.doc.length);
+        view.dispatch({ selection: { anchor: pos } });
+        requestAnimationFrame(() => {
+          if (viewRef.current === view) view.scrollDOM.scrollTop = saved.scrollTop;
+        });
+      }
+    }
+  }, [props.jump, synced, props.projectId, props.filePath]);
 
   return (
     <div className="editor-host" ref={host}>

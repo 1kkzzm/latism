@@ -16,7 +16,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Request } from 'express';
 import { ADMIN_EMAILS, DATA_DIR } from './config.js';
-import type { Identity } from './auth.js';
+import { allowedEmail, type Identity } from './auth.js';
 
 const ACCESS_TTL_S = 60 * 60;
 const REFRESH_TTL_S = 60 * 24 * 60 * 60;
@@ -279,6 +279,11 @@ export async function exchangeToken(body: Record<string, unknown>) {
     const hash = sha256(str(body.refresh_token));
     const g = store.tokens[hash];
     if (!g || g.kind !== 'refresh' || g.expires < Date.now()) throw new OAuthError('invalid_grant', 'The refresh token is invalid or has expired');
+    if (g.email !== null && !allowedEmail(g.email)) {
+      delete store.tokens[hash];
+      await save();
+      throw new OAuthError('invalid_grant', 'Access is not allowed for this email');
+    }
     if (clientId && clientId !== g.client) throw new OAuthError('invalid_grant', 'The refresh token was issued to another client');
     delete store.tokens[hash]; // refresh tokens change on every use
     return issueTokens(g.client, g.email);
@@ -293,6 +298,7 @@ export async function exchangeToken(body: Record<string, unknown>) {
 export function identityForToken(token: string): { user: Identity; clientId: string; clientName: string } | null {
   const g = store.tokens[sha256(token)];
   if (!g || g.kind !== 'access' || g.expires < Date.now()) return null;
+  if (g.email !== null && !allowedEmail(g.email)) return null;
   return {
     user: { email: g.email, admin: g.email === null ? true : ADMIN_EMAILS.has(g.email) },
     clientId: g.client,

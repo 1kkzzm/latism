@@ -1,15 +1,37 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../router';
-import { api, canEdit, canManage, kindOf, zipUrl, type ProjectKind, type ProjectMeta, type TemplateInfo } from '../api';
+import { api, AuthExpiredError, canEdit, canManage, kindOf, zipUrl, type ProjectKind, type ProjectMeta, type TemplateInfo } from '../api';
 import { Modal, useDialog } from '../components/Dialog';
 import { ConnectAiDialog } from '../components/ConnectAi';
 import { ImportGitHubDialog } from '../components/GitHub';
 import { SnapshotsDialog } from '../components/Snapshots';
 import { Icon } from '../components/Icon';
 import { AppearanceToggle, Wordmark } from '../components/Marks';
-import { signOut, signOutUrl, useSession } from '../session';
+import { signInUrl, signOut, signOutUrl, useSession } from '../session';
 import { displayName, useUser } from '../user';
 import { foldText } from '../vault/links';
+
+const PINNED_KEY = 'latism:pinned-projects';
+const SORT_KEY = 'latism:list-sort';
+
+function loadPinned(): Set<string> {
+  try {
+    const raw = localStorage.getItem(PINNED_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.filter((x): x is string => typeof x === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function loadSort(): 'updated' | 'name' {
+  try {
+    return localStorage.getItem(SORT_KEY) === 'name' ? 'name' : 'updated';
+  } catch {
+    return 'updated';
+  }
+}
 
 const ENGINE_LABEL = { pdflatex: 'pdfLaTeX', xelatex: 'XeLaTeX', lualatex: 'LuaLaTeX' } as const;
 
@@ -51,6 +73,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   const [templates, setTemplates] = useState<TemplateInfo[]>([]);
   const [texInfo, setTexInfo] = useState<string | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+  const [authExpired, setAuthExpired] = useState(false);
   const [creating, setCreating] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -58,9 +81,35 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   const [exportingId, setExportingId] = useState<string | null>(null);
   const [fromGithub, setFromGithub] = useState(false);
   const [query, setQuery] = useState('');
+  const [pinnedIds, setPinnedIds] = useState<Set<string>>(loadPinned);
+  const [ownerFilter, setOwnerFilter] = useState<'all' | 'mine' | 'shared'>('all');
+  const [sortBy, setSortBy] = useState<'updated' | 'name'>(loadSort);
+
+  const togglePin = useCallback((id: string) => {
+    setPinnedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        localStorage.setItem(PINNED_KEY, JSON.stringify([...next]));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }, []);
 
   const load = () =>
-    api.projects().then(setProjects).catch((e) => setError(e.message));
+    api
+      .projects()
+      .then((list) => {
+        setProjects(list);
+        setAuthExpired(false);
+      })
+      .catch((e) => {
+        setAuthExpired(e instanceof AuthExpiredError);
+        setError(e.message);
+      });
 
   useEffect(() => {
     load();
@@ -123,9 +172,25 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
     }
   };
 
-  const mine = (projects ?? []).filter((p) => kindOf(p) === section);
+  const mine = useMemo(() => (projects ?? []).filter((p) => kindOf(p) === section), [projects, section]);
+  const hasShared = useMemo(() => mine.some((p) => p.role === 'editor' || p.role === 'viewer'), [mine]);
+  const activeOwnerFilter = hasShared ? ownerFilter : 'all';
   const foldedQuery = foldText(query.trim());
-  const filtered = foldedQuery ? mine.filter((p) => foldText(p.name).includes(foldedQuery)) : mine;
+  const filtered = useMemo(() => {
+    const list = mine.filter((p) => {
+      if (activeOwnerFilter === 'mine' && (p.role === 'editor' || p.role === 'viewer')) return false;
+      if (activeOwnerFilter === 'shared' && p.role !== 'editor' && p.role !== 'viewer') return false;
+      if (foldedQuery && !foldText(p.name).includes(foldedQuery)) return false;
+      return true;
+    });
+    return [...list].sort((a, b) => {
+      const ap = pinnedIds.has(a.id) ? 0 : 1;
+      const bp = pinnedIds.has(b.id) ? 0 : 1;
+      if (ap !== bp) return ap - bp;
+      if (sortBy === 'name') return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+    });
+  }, [mine, activeOwnerFilter, foldedQuery, pinnedIds, sortBy]);
   // Signed in but not invited yet: nothing to start, only what gets shared later.
   const canCreate = session.canCreate !== false;
 
@@ -194,7 +259,15 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
       )}
       {error && (
         <div className="banner banner-error" role="alert">
-          <span>{error}</span>
+          <span>
+            {error}
+            {authExpired && (
+              <>
+                {' · '}
+                <a className="link-btn" href={signInUrl()}>Sign in again</a>
+              </>
+            )}
+          </span>
           <button className="icon-btn" onClick={() => setError(null)} aria-label="Dismiss">
             <Icon name="close" />
           </button>
@@ -203,17 +276,50 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
 
       <main className="list-main">
         {mine.length > 0 && (
-          <label className="search">
-            <Icon name="search" className="search-icon" />
-            <input
-              className="text-input"
-              type="search"
-              aria-label={`Search ${sec.noun}s`}
-              placeholder={`Search ${sec.noun}s…`}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </label>
+          <div className="list-controls">
+            <label className="search">
+              <Icon name="search" className="search-icon" />
+              <input
+                className="text-input"
+                type="search"
+                aria-label={`Search ${sec.noun}s`}
+                placeholder={`Search ${sec.noun}s…`}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </label>
+            {hasShared && (
+              <div className="filter-pills" role="group" aria-label="Filter by ownership">
+                {(['all', 'mine', 'shared'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    className={`filter-pill ${activeOwnerFilter === f ? 'active' : ''}`}
+                    onClick={() => setOwnerFilter(f)}
+                  >
+                    {f === 'all' ? 'All' : f === 'mine' ? 'Mine' : 'Shared with me'}
+                  </button>
+                ))}
+              </div>
+            )}
+            <select
+              className="select select-small list-sort"
+              aria-label="Sort order"
+              value={sortBy}
+              onChange={(e) => {
+                const next = e.target.value === 'name' ? 'name' : 'updated';
+                setSortBy(next);
+                try {
+                  localStorage.setItem(SORT_KEY, next);
+                } catch {
+                  /* ignore */
+                }
+              }}
+            >
+              <option value="updated">Last modified</option>
+              <option value="name">Name (A–Z)</option>
+            </select>
+          </div>
         )}
         {projects === null && <p className="muted">Loading…</p>}
         {projects && mine.length === 0 && canCreate && (
@@ -233,7 +339,9 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
           </div>
         )}
         {mine.length > 0 && filtered.length === 0 && (
-          <p className="muted no-results">No {sec.noun} matches “{query.trim()}”.</p>
+          <p className="muted no-results">
+            {query.trim() ? `No ${sec.noun} matches “${query.trim()}”.` : `No ${sec.noun} matches the selected filter.`}
+          </p>
         )}
         {filtered.length > 0 && (
           <div className={`project-table ${section === 'vault' ? 'vaults' : ''}`} role="table" aria-label={section === 'vault' ? 'Vaults' : 'Projects'}>
@@ -273,6 +381,15 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
                   {relativeTime(p.updatedAt)}
                 </span>
                 <span role="cell" className="row-actions">
+                  <button
+                    className={`row-action ${pinnedIds.has(p.id) ? 'pinned' : ''}`}
+                    onClick={() => togglePin(p.id)}
+                    aria-pressed={pinnedIds.has(p.id)}
+                    aria-label={pinnedIds.has(p.id) ? `Unpin ${p.name}` : `Pin ${p.name}`}
+                    title={pinnedIds.has(p.id) ? 'Unpin' : 'Pin to top'}
+                  >
+                    <Icon name="star" />
+                  </button>
                   {canEdit(p.role) && (
                     <button className="row-action" onClick={() => rename(p)} aria-label={`Rename ${p.name}`} title="Rename">
                       <Icon name="pencil" />
@@ -580,11 +697,11 @@ function GuideDialog({ onClose }: { onClose: () => void }) {
           <h3>LaTeX editor</h3>
           <ul className="guide-list">
             <li><kbd>Ctrl</kbd>+<kbd>S</kbd> or <kbd>Ctrl</kbd>+<kbd>Enter</kbd> — Quick 1-pass compile of the open <code>.tex</code> file</li>
-            <li><kbd>Ctrl</kbd>+click PDF — SyncTeX jump between source line and PDF</li>
-            <li><kbd>Ctrl</kbd>+<kbd>V</kbd> screenshot — Auto-save to <code>images/</code> and insert a <code>figure</code></li>
-            <li>Hover <code>\ref</code>, <code>\cite</code>, images, or math — Live preview card in place</li>
-            <li><kbd>Ctrl</kbd>+<kbd>K</kbd> or <b>Fix with AI</b> on a compile error — Diff-reviewed AI fix</li>
-            <li><code>/</code> at line start — Insert tables, subfigures, theorems, slides, and equations</li>
+            <li><kbd>Ctrl</kbd>+<kbd>P</kbd> / <kbd>Ctrl</kbd>+<kbd>\</kbd> — Quick file switcher / toggle file tree</li>
+            <li><kbd>Ctrl</kbd>+<kbd>F</kbd> in PDF / <kbd>Ctrl</kbd>+click — Find text in PDF &amp; SyncTeX jump</li>
+            <li><kbd>Ctrl</kbd>+<kbd>V</kbd> screenshot or spreadsheet cells — Save PNGs or paste Excel/Sheets tables as <code>booktabs</code></li>
+            <li><code>+ DOI / arXiv</code> in <code>.bib</code> files — Auto-fetch formatted BibTeX entries</li>
+            <li>Live lint quick fixes, <code>/</code> slash templates &amp; <kbd>Ctrl</kbd>+<kbd>K</kbd> AI rewrite</li>
           </ul>
         </section>
         <section className="guide-section">
@@ -592,10 +709,10 @@ function GuideDialog({ onClose }: { onClose: () => void }) {
           <ul className="guide-list">
             <li><kbd>Ctrl</kbd>+<kbd>O</kbd> — Quick switcher to jump to or create any note</li>
             <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> — Accent-insensitive search across all files</li>
-            <li><code>[[</code> — Link notes (accent-insensitive) with live backlinks &amp; outline</li>
+            <li><code>[[</code> — Link notes (accent-insensitive) with live backlinks &amp; whole-project outline</li>
             <li><b>Export to LaTeX</b> — Turn any vault note + images into a LaTeX project (icon in row or editor header)</li>
             <li><b>History</b> — Bookmark snapshots, compare line diffs, and safely restore files or whole projects</li>
-            <li>Toolbar live word count — Tracks words, characters, and reading time</li>
+            <li>Star/pin important projects and filter or sort the home dashboard</li>
           </ul>
         </section>
       </div>

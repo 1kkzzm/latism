@@ -3,7 +3,7 @@
  * (commands, project macros, environments, smart \end, \usepackage, \ref labels, \cite keys)
  * and formatting shortcuts.
  */
-import type { CitationDetail, LabelDetail } from '../api';
+import type { CitationDetail, LabelDetail, OutlineItem } from '../api';
 import { StreamLanguage } from '@codemirror/language';
 import { stex } from '@codemirror/legacy-modes/mode/stex';
 import {
@@ -215,6 +215,7 @@ export interface ProjectSymbols {
   commands?: string[];
   labelDetails?: Record<string, LabelDetail>;
   citationDetails?: Record<string, CitationDetail>;
+  outline?: OutlineItem[];
   files: string[];
 }
 
@@ -382,6 +383,7 @@ export function latexCompletion(getSymbols: () => ProjectSymbols): Extension {
 /** Wraps each selection in \cmd{...}, or unwraps it if it is already wrapped. */
 export function wrapWith(cmd: string) {
   return (view: EditorView): boolean => {
+    if (view.state.readOnly) return false;
     const prefix = `\\${cmd}{`;
     const changes = view.state.changeByRange((range) => {
       const doc = view.state.doc;

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../router';
 import {
-  api, canEdit, isImageFile, isTextFile, pdfDownloadUrl, pdfUrl, rawUrl, zipUrl,
+  api, AuthExpiredError, canEdit, isImageFile, isTextFile, pdfDownloadUrl, pdfUrl, rawUrl, zipUrl,
   type CitationDetail, type CompileEntry, type CompileResult, type Engine, type FileEntry,
-  type LabelDetail, type ProjectMeta, type SyncTexPosition,
+  type LabelDetail, type OutlineItem, type ProjectMeta, type SyncTexPosition,
 } from '../api';
 import { AssistantDialog } from '../components/Assistant';
 import { Editor, type EditTarget, type EditorHandle, type SyncStatus } from '../components/Editor';
+import { FileSwitcher } from '../components/FileSwitcher';
 import { FileTree } from '../components/FileTree';
 import { LogPanel } from '../components/LogPanel';
 import { Outline } from '../components/Outline';
@@ -24,7 +25,7 @@ import { GitHubDialog } from '../components/GitHub';
 import { SnapshotsDialog } from '../components/Snapshots';
 import { uploadPastedImages } from '../editor/clipboard';
 import { countLatexWords } from '../wordCount';
-import { nameFromEmail, useSession } from '../session';
+import { nameFromEmail, signInUrl, useSession } from '../session';
 import { displayName, setUserName, useUser } from '../user';
 
 const ENGINE_LABEL: Record<Engine, string> = { pdflatex: 'pdfLaTeX', xelatex: 'XeLaTeX', lualatex: 'LuaLaTeX' };
@@ -72,6 +73,7 @@ interface Toast {
   id: number;
   text: string;
   kind: 'info' | 'error';
+  action?: { label: string; href: string };
 }
 
 export function EditorPage({ projectId }: { projectId: string }) {
@@ -116,15 +118,24 @@ export function EditorPage({ projectId }: { projectId: string }) {
     commands?: string[];
     labelDetails?: Record<string, LabelDetail>;
     citationDetails?: Record<string, CitationDetail>;
+    outline?: OutlineItem[];
   }>({
     labels: [],
     citations: [],
     commands: [],
+    outline: [],
   });
 
   const [sidebarW, setSidebarW] = useStored('latex-studio:sidebar-w', 240);
   const [pdfRatio, setPdfRatio] = useStored('latex-studio:pdf-ratio', 0.5);
   const [outlineOpen, setOutlineOpen] = useStored('latex-studio:outline-open', true);
+  const [sidebarOpen, setSidebarOpen] = useStored('latism:sidebar-open', true);
+  const [pdfOpen, setPdfOpen] = useStored('latism:pdf-open', true);
+  const [recentFiles, setRecentFiles] = useStored<string[]>(`latism:project:${projectId}:recent`, []);
+  const sidebarOpenRef = useRef(sidebarOpen);
+  sidebarOpenRef.current = sidebarOpen;
+  const recentRef = useRef(recentFiles);
+  recentRef.current = recentFiles;
   const outlineOpenRef = useRef(outlineOpen);
   outlineOpenRef.current = outlineOpen;
   const latestTextRef = useRef('');
@@ -133,17 +144,27 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const [githubOpen, setGithubOpen] = useState(false);
   const [snapshotsOpen, setSnapshotsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [authExpired, setAuthExpired] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const body = useRef<HTMLDivElement>(null);
   const narrow = useMedia('(max-width: 900px)');
   const [view, setView] = useState<View>('source');
 
-  const toast = useCallback((text: string, kind: Toast['kind'] = 'info') => {
+  const toast = useCallback((text: string, kind: Toast['kind'] = 'info', action?: Toast['action']) => {
     const id = Date.now() + Math.random();
-    setToasts((t) => [...t, { id, text, kind }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 6000 : 3500);
+    setToasts((t) => [...t, { id, text, kind, action }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 10000 : kind === 'error' ? 6000 : 3500);
   }, []);
-  const fail = useCallback((err: unknown) => toast(err instanceof Error ? err.message : String(err), 'error'), [toast]);
+  const fail = useCallback(
+    (err: unknown) =>
+      toast(
+        err instanceof Error ? err.message : String(err),
+        'error',
+        err instanceof AuthExpiredError ? { label: 'Sign in again', href: signInUrl() } : undefined,
+      ),
+    [toast],
+  );
 
   // ------------------------------------------------------------ loading
 
@@ -158,16 +179,20 @@ export function EditorPage({ projectId }: { projectId: string }) {
       }
       setProject(p);
       setFiles(p.files);
+      setAuthExpired(false);
       loadedOnce.current = true;
       return p;
     } catch (err) {
-      if (!loadedOnce.current) setLoadError(err instanceof Error ? err.message : String(err));
+      if (!loadedOnce.current) {
+        setAuthExpired(err instanceof AuthExpiredError);
+        setLoadError(err instanceof Error ? err.message : String(err));
+      }
       return null;
     }
   }, [projectId]);
 
   const refreshFiles = useCallback(() => api.files(projectId).then(setFiles).catch(fail), [projectId, fail]);
-  const [symbolsLoaded, setSymbolsLoaded] = useState(false);
+  const [symbolsVersion, setSymbolsVersion] = useState(0);
   const [liveDiagnostics, setLiveDiagnostics] = useState<CompileEntry[]>([]);
   const refreshSymbols = useCallback(
     () =>
@@ -175,14 +200,14 @@ export function EditorPage({ projectId }: { projectId: string }) {
         .symbols(projectId)
         .then((s) => {
           symbols.current = s;
-          setSymbolsLoaded(true);
+          setSymbolsVersion((v) => v + 1);
         })
         .catch(() => {}),
     [projectId],
   );
 
   useEffect(() => {
-    setSymbolsLoaded(false);
+    setSymbolsVersion(0);
     setLiveDiagnostics([]);
     loadProject().then((p) => {
       if (!p) return;
@@ -257,7 +282,10 @@ export function EditorPage({ projectId }: { projectId: string }) {
           setHasPdf(false);
           setBuildId(null);
         }
-        if (r.status === 'failure' || r.status === 'timeout' || !r.pdf) setShowLog(true);
+        if (r.status === 'failure' || r.status === 'timeout' || !r.pdf) {
+          setShowLog(true);
+          setPdfOpen(true);
+        }
         refreshSymbols();
       } catch (err) {
         fail(err);
@@ -284,13 +312,23 @@ export function EditorPage({ projectId }: { projectId: string }) {
   }, [autoCompile, quickCompile]);
   useEffect(() => () => window.clearTimeout(autoTimer.current), []);
 
-  // Global keyboard shortcuts: Ctrl+S / Ctrl+Enter compile; Ctrl+Shift+F searches all project files.
+  // Global keyboard shortcuts: Ctrl+S / Ctrl+Enter compile; Ctrl+Shift+F searches all project files; Ctrl+P quick file switcher; Ctrl+\ toggle sidebar.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       if (e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         setSearchOpen(true);
+        return;
+      }
+      if (!e.shiftKey && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        setSwitcherOpen(true);
+        return;
+      }
+      if (!e.shiftKey && (e.key === '\\' || e.code === 'Backslash')) {
+        e.preventDefault();
+        setSidebarOpen(!sidebarOpenRef.current);
         return;
       }
       if (!e.shiftKey && (e.key === 's' || e.key === 'Enter')) {
@@ -301,7 +339,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [quickCompile]);
+  }, [quickCompile, setSidebarOpen]);
 
   // ------------------------------------------------------------ collaboration events
 
@@ -335,7 +373,8 @@ export function EditorPage({ projectId }: { projectId: string }) {
         case 'renamed': {
           const cur = activeRef.current;
           if (cur && (cur === e.from || cur.startsWith(e.from + '/'))) setActiveFile(e.to + cur.slice(e.from.length));
-          if (compiledFileRef.current === e.from) setCompiledFile(e.to);
+          const comp = compiledFileRef.current;
+          if (comp && (comp === e.from || comp.startsWith(e.from + '/'))) setCompiledFile(e.to + comp.slice(e.from.length));
           break;
         }
         case 'deleted': {
@@ -400,13 +439,22 @@ export function EditorPage({ projectId }: { projectId: string }) {
     setCursorLine((prev) => (prev === line ? prev : line));
   }, []);
 
+  const recordRecent = useCallback(
+    (path: string) => {
+      const next = [path, ...recentRef.current.filter((p) => p !== path)].slice(0, 12);
+      setRecentFiles(next);
+    },
+    [setRecentFiles],
+  );
+
   const openFile = useCallback(
     (path: string, line?: number) => {
+      recordRecent(path);
       setActiveFile(path);
       setView('source');
       if (line) setJump({ line, nonce: Date.now() });
     },
-    [setActiveFile],
+    [recordRecent, setActiveFile],
   );
 
   const forwardSync = async () => {
@@ -659,6 +707,24 @@ export function EditorPage({ projectId }: { projectId: string }) {
     [projectId, refreshFiles, toast, fail],
   );
 
+  const insertBibEntry = useCallback(async () => {
+    const q = await dialog.prompt({
+      title: 'Insert BibTeX from DOI or arXiv',
+      message: 'Paste a DOI (e.g. 10.1038/nature14539) or arXiv ID / URL (e.g. 2301.07041).',
+      placeholder: '10.1038/nature14539 or 2301.07041',
+      confirmLabel: 'Insert',
+    });
+    if (!q) return;
+    try {
+      const res = await api.bibLookup(projectId, q);
+      editorHandle.current?.append(res.bibtex);
+      refreshSymbols();
+      toast(`Inserted @${res.key} (${res.source.toUpperCase()})`);
+    } catch (err) {
+      fail(err);
+    }
+  }, [dialog, projectId, refreshSymbols, toast, fail]);
+
   const me = displayName(user);
   const statusLabel = result
     ? result.status === 'success' && result.settled === false
@@ -762,7 +828,10 @@ export function EditorPage({ projectId }: { projectId: string }) {
       <div className="center-page">
         <h2>Could not open the project</h2>
         <p className="muted">{loadError}</p>
-        <a className="btn btn-primary" href="/">← Back to projects</a>
+        <div className="center-actions">
+          {authExpired && <a className="btn btn-primary" href={signInUrl()}>Sign in again</a>}
+          <a className={authExpired ? 'btn' : 'btn btn-primary'} href="/">← Back to projects</a>
+        </div>
       </div>
     );
   }
@@ -775,12 +844,14 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const clampRatio = (r: number) => Math.min(0.8, Math.max(0.2, r));
   const onDragPdf = (x: number) => {
     const rect = body.current!.getBoundingClientRect();
-    const left = rect.left + sidebarW;
+    const sw = sidebarOpen ? sidebarW : 0;
+    const left = rect.left + sw;
     setPdfRatio(clampRatio(1 - (x - left) / (rect.right - left)), false);
   };
   const onEndPdf = () => setPdfRatio(ratioLatest.current, true);
   const onNudgePdf = (dx: number) => {
-    const width = body.current!.getBoundingClientRect().width - sidebarW;
+    const sw = sidebarOpen ? sidebarW : 0;
+    const width = body.current!.getBoundingClientRect().width - sw;
     setPdfRatio(clampRatio(pdfRatio - dx / width), true);
   };
 
@@ -791,11 +862,33 @@ export function EditorPage({ projectId }: { projectId: string }) {
           <a className="brand" href="/" aria-label="All projects" title="All projects">
             <Wordmark />
           </a>
+          {!narrow && (
+            <>
+              <button
+                className={`btn topbar-btn topbar-icon ${sidebarOpen ? 'active' : ''}`}
+                aria-pressed={sidebarOpen}
+                onClick={() => setSidebarOpen(!sidebarOpen)}
+                aria-label="Toggle file panel (Ctrl+\)"
+                title="Toggle file panel (Ctrl+\)"
+              >
+                <Icon name="panelLeft" />
+              </button>
+              <button
+                className={`btn topbar-btn topbar-icon ${pdfOpen ? 'active' : ''}`}
+                aria-pressed={pdfOpen}
+                onClick={() => setPdfOpen(!pdfOpen)}
+                aria-label="Toggle PDF preview"
+                title="Toggle PDF preview"
+              >
+                <Icon name="panelRight" />
+              </button>
+            </>
+          )}
           <button
             className="btn topbar-btn topbar-icon"
             onClick={() => setSearchOpen(true)}
             aria-label="Search in project (Ctrl+Shift+F)"
-            title="Search in project (Ctrl+Shift+F)"
+            title="Search in project (Ctrl+Shift+F) · Quick file open (Ctrl+P)"
           >
             <Icon name="search" />
           </button>
@@ -906,7 +999,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
       )}
 
       <div className={`workspace ${narrow ? `narrow view-${view}` : ''}`} ref={body}>
-        <aside className="sidebar" style={narrow ? undefined : { width: sidebarW }} aria-label="Project files">
+        <aside className="sidebar" style={narrow ? undefined : sidebarOpen ? { width: sidebarW } : { display: 'none' }} aria-label="Project files">
           <FileTree
             files={files}
             mainFile={project.mainFile}
@@ -922,19 +1015,33 @@ export function EditorPage({ projectId }: { projectId: string }) {
             readOnly={!editable}
             issues={issues}
           />
-          {activeIsText && (
+          {(activeIsText || (symbols.current.outline && symbols.current.outline.length > 0)) && (
             <div className={`outline-wrap ${outlineOpen ? 'open' : ''}`}>
               <button className="outline-toggle" aria-expanded={outlineOpen} onClick={() => setOutlineOpen(!outlineOpen)}>
                 <Icon name={outlineOpen ? 'chevronDown' : 'chevronRight'} size={14} />
-                File outline
+                Outline
               </button>
-              {outlineOpen && <Outline text={text} currentLine={cursorLine} onJump={(line) => openFile(activeFile!, line)} />}
+              {outlineOpen && (
+                <Outline
+                  text={activeIsText ? text : ''}
+                  currentLine={cursorLine}
+                  activeFile={activeFile}
+                  projectOutline={symbols.current.outline}
+                  onJump={(file, line) => openFile(file ?? activeFile ?? project.mainFile, line)}
+                />
+              )}
             </div>
           )}
         </aside>
-        <Divider label="Resize file panel" onDrag={onDragSidebar} onDragEnd={onEndSidebar} onNudge={(dx) => setSidebarW(clampSidebar(sidebarW + dx))} />
+        {(narrow || sidebarOpen) && (
+          <Divider label="Resize file panel" onDrag={onDragSidebar} onDragEnd={onEndSidebar} onNudge={(dx) => setSidebarW(clampSidebar(sidebarW + dx))} />
+        )}
 
-        <section className="editor-pane" style={narrow ? undefined : { flexBasis: `${(1 - pdfRatio) * 100}%` }} aria-label="Source">
+        <section
+          className="editor-pane"
+          style={narrow ? undefined : { flexBasis: pdfOpen ? `${(1 - pdfRatio) * 100}%` : '100%' }}
+          aria-label="Source"
+        >
           <div className="pane-toolbar">
             <span className="file-path" title={activeFile ?? undefined}>{activeFile ?? '—'}</span>
             {activeIsText && syncStatus !== 'synced' && (
@@ -943,6 +1050,18 @@ export function EditorPage({ projectId }: { projectId: string }) {
               </span>
             )}
             <span className="spacer" />
+            {!narrow && !pdfOpen && editable && (
+              <button className="btn-small btn-primary" onClick={compile} disabled={!!compiling} title="Compile (Ctrl+S for quick pass)">
+                {compiling ? <span className="spinner" aria-hidden="true" /> : <Icon name="play" size={13} />}
+                {compiling ? 'Compiling…' : 'Compile'}
+              </button>
+            )}
+            {!narrow && !pdfOpen && (
+              <button className="btn-small" onClick={() => setPdfOpen(true)} title="Show PDF preview">
+                <Icon name="panelRight" size={14} />
+                Show PDF
+              </button>
+            )}
             {activeIsText && (
               <>
                 <span
@@ -951,6 +1070,15 @@ export function EditorPage({ projectId }: { projectId: string }) {
                 >
                   {wordStats.words.toLocaleString()} {wordStats.words === 1 ? 'word' : 'words'} · Ln {cursorLine}
                 </span>
+                {activeFile && /\.bib$/i.test(activeFile) && editable && (
+                  <button
+                    className="btn-small"
+                    onClick={insertBibEntry}
+                    title="Look up a DOI or arXiv ID and insert formatted BibTeX"
+                  >
+                    + DOI / arXiv
+                  </button>
+                )}
                 <button className="btn-small" onClick={forwardSync} disabled={!hasPdf} title="Find the cursor position in the PDF">
                   <Icon name="locate" size={14} />
                   Go to PDF
@@ -972,7 +1100,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
               filePath={activeFile}
               user={user}
               diagnostics={compileDiagnostics}
-              symbolsLoaded={symbolsLoaded}
+              symbolsVersion={symbolsVersion}
               onLiveDiagnostics={setLiveDiagnostics}
               jump={jump}
               symbols={getSymbols}
@@ -984,6 +1112,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
               handle={editorHandle}
               onAssistant={canAssist ? openAssistant : undefined}
               onPasteImages={editable ? pasteImages : undefined}
+              onTablePasted={() => toast('Converted pasted spreadsheet table to LaTeX (booktabs)')}
               onOpenFile={openFile}
             />
           ) : activeFile && isImageFile(activeFile) ? (
@@ -999,9 +1128,13 @@ export function EditorPage({ projectId }: { projectId: string }) {
             <div className="file-preview muted">Select a file to start.</div>
           )}
         </section>
-        <Divider label="Resize PDF panel" onDrag={onDragPdf} onDragEnd={onEndPdf} onNudge={onNudgePdf} />
+        {(narrow || pdfOpen) && <Divider label="Resize PDF panel" onDrag={onDragPdf} onDragEnd={onEndPdf} onNudge={onNudgePdf} />}
 
-        <section className="pdf-pane" style={narrow ? undefined : { flexBasis: `${pdfRatio * 100}%` }} aria-label="PDF preview">
+        <section
+          className="pdf-pane"
+          style={narrow ? undefined : pdfOpen ? { flexBasis: `${pdfRatio * 100}%` } : { display: 'none' }}
+          aria-label="PDF preview"
+        >
           <div className="pdf-area">
             <PdfViewer
               url={hasPdf && buildId ? pdfUrl(projectId, buildId, compiledFile) : null}
@@ -1062,6 +1195,17 @@ export function EditorPage({ projectId }: { projectId: string }) {
         />
       )}
 
+      {switcherOpen && (
+        <FileSwitcher
+          files={files}
+          recent={recentFiles}
+          onOpen={(path) => {
+            setSwitcherOpen(false);
+            openFile(path);
+          }}
+          onClose={() => setSwitcherOpen(false)}
+        />
+      )}
       {searchOpen && <SearchDialog projectId={projectId} kind="latex" onOpen={openFile} onClose={() => setSearchOpen(false)} />}
       {githubOpen && <GitHubDialog project={project} onClose={() => setGithubOpen(false)} onChanged={() => void loadProject()} />}
       {shareOpen &&
@@ -1079,7 +1223,16 @@ export function EditorPage({ projectId }: { projectId: string }) {
 
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className={`toast toast-${t.kind}`}>{t.text}</div>
+          <div key={t.id} className={`toast toast-${t.kind}`}>
+            <span className="toast-row">
+              <span>{t.text}</span>
+              {t.action && (
+                <a className="toast-action" href={t.action.href}>
+                  {t.action.label}
+                </a>
+              )}
+            </span>
+          </div>
         ))}
       </div>
     </div>

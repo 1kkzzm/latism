@@ -1,18 +1,62 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Component, Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
 import { api, type Session } from './api';
 import { DialogProvider } from './components/Dialog';
 import { Landing } from './pages/Landing';
+import { ProjectList } from './pages/ProjectList';
 import { useRoute } from './router';
 import { SessionContext, nameFromEmail } from './session';
 import { setUserName, useUser } from './user';
 
-// Each page loads its own code: the LaTeX editor (CodeMirror, pdf.js, Yjs) and the vault workspace
-// (Markdown, KaTeX, highlighting) are big, the list and the home page are not.
+// Heavy workspaces (CodeMirror, pdf.js, Yjs, highlight.js) load on demand; ProjectList is tiny
+// and loaded eagerly so navigating back home never fails on a stale deployment chunk.
 const loadEditor = () => import('./pages/EditorPage');
 const loadVault = () => import('./pages/VaultPage');
 const EditorPage = lazy(() => loadEditor().then((m) => ({ default: m.EditorPage })));
 const VaultPage = lazy(() => loadVault().then((m) => ({ default: m.VaultPage })));
-const ProjectList = lazy(() => import('./pages/ProjectList').then((m) => ({ default: m.ProjectList })));
+
+const CHUNK_ERR_RE = /Failed to fetch dynamically imported module|Importing a module script failed|ChunkLoadError|error loading dynamically imported module/i;
+
+class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: string }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  componentDidUpdate(prevProps: { resetKey?: string }) {
+    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ error: null });
+    }
+  }
+
+  componentDidCatch(error: Error) {
+    if (CHUNK_ERR_RE.test(error.message)) {
+      try {
+        const prev = Number(sessionStorage.getItem('latism:chunk-reload') ?? '0');
+        if (!prev || Date.now() - prev > 15_000) {
+          sessionStorage.setItem('latism:chunk-reload', String(Date.now()));
+          location.reload();
+        }
+      } catch {
+        /* sessionStorage blocked */
+      }
+    }
+  }
+
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="center-page">
+        <h2>Something went wrong</h2>
+        <p className="muted">{this.state.error.message || 'An unexpected error occurred.'}</p>
+        <div className="dialog-actions">
+          <button className="btn" onClick={() => location.assign('/')}>Back to projects</button>
+          <button className="btn btn-primary" onClick={() => location.reload()}>Reload</button>
+        </div>
+      </div>
+    );
+  }
+}
 
 /** Once the list page is up, prefetch only the workspace matching the current section. */
 function usePrefetch(route: string) {
@@ -30,7 +74,7 @@ function usePrefetch(route: string) {
   }, [route]);
 }
 
-export function App() {
+function AppShell() {
   const route = useRoute();
   const user = useUser();
   // undefined while loading; null when nobody is signed in.
@@ -58,9 +102,17 @@ export function App() {
       </div>
     );
   }
-  if (session === undefined) return null;
+  if (session === undefined) return <div className="center-page muted">Loading…</div>;
   if (session === null) return <Landing />;
   return <Signedin session={session} route={route} />;
+}
+
+export function App() {
+  return (
+    <ErrorBoundary>
+      <AppShell />
+    </ErrorBoundary>
+  );
 }
 
 function Signedin({ session, route }: { session: Session; route: string }) {
@@ -71,15 +123,17 @@ function Signedin({ session, route }: { session: Session; route: string }) {
   return (
     <SessionContext.Provider value={session}>
       <DialogProvider>
-        <Suspense fallback={null}>
-          {project ? (
-            <EditorPage key={project} projectId={project} />
-          ) : vault ? (
-            <VaultPage key={vault} projectId={vault} />
-          ) : (
-            <ProjectList section={route === '/vaults' ? 'vault' : 'latex'} />
-          )}
-        </Suspense>
+        <ErrorBoundary resetKey={route}>
+          <Suspense fallback={<div className="center-page muted">Loading workspace…</div>}>
+            {project ? (
+              <EditorPage key={project} projectId={project} />
+            ) : vault ? (
+              <VaultPage key={vault} projectId={vault} />
+            ) : (
+              <ProjectList section={route === '/vaults' ? 'vault' : 'latex'} />
+            )}
+          </Suspense>
+        </ErrorBoundary>
       </DialogProvider>
     </SessionContext.Provider>
   );

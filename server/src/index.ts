@@ -9,15 +9,17 @@ import multer from 'multer';
 import AdmZip from 'adm-zip';
 import { ACCESS_TEAM_DOMAIN, ADMIN_EMAILS, AI_MODEL, CLIENT_DIST, HOST, MAX_UPLOAD_BYTES, PORT, PROJECTS_DIR } from './config.js';
 import {
-  AI_MAX_CHARS, assistantBusy, assistantVersion, preambleOf, runAssistant, type AssistEvent, type AssistRequest,
+  AI_MAX_CHARS, acquireAssistant, assistantVersion, preambleOf, releaseAssistant, runAssistant,
+  type AssistEvent, type AssistRequest,
 } from './ai.js';
+import { lookupBibtex } from './bib.js';
 import {
   AUTH_MODE, authenticate, canEdit, canManage, finishGoogleLogin, finishLogout, normalizeEmail, roleFor,
   startGoogleLogin, type Identity, type Role, type ShareRole,
 } from './auth.js';
 import {
-  CLOSE_RECONNECT, closeForDelete, closeForMove, createCollabServer, disconnectUser as disconnectEditor, flushAll,
-  flushProject, replaceText,
+  CLOSE_RECONNECT, closeForDelete, closeRoomsForMove, createCollabServer, disconnectUser as disconnectEditor,
+  flushAll, flushProject, moveCollabState, replaceText,
 } from './collab.js';
 import { broadcast, closeChannel, createEventServer, disconnectUser as disconnectEvents } from './events.js';
 import { relinkAfterMove } from './relink.js';
@@ -299,12 +301,30 @@ api.post('/projects/import', upload.fields([{ name: 'file', maxCount: 1 }, { nam
     } catch {
       throw new HttpError(400, 'Invalid .zip file');
     }
+    const MAX_ZIP_ENTRIES = 2000;
+    const MAX_ZIP_UNCOMPRESSED_BYTES = 200 * 1024 * 1024;
     const entries = zip.getEntries().filter((e) => !e.isDirectory && !/(^|\/)(__MACOSX|\.git)\//.test(e.entryName));
     if (entries.length === 0) throw new HttpError(400, 'The .zip archive is empty');
+    if (entries.length > MAX_ZIP_ENTRIES) {
+      throw new HttpError(413, `Archive contains too many files (at most ${MAX_ZIP_ENTRIES})`);
+    }
     // If everything sits inside a single top-level folder, strip it.
     const tops = new Set(entries.map((e) => e.entryName.split('/')[0]));
     const strip = tops.size === 1 && entries.every((e) => e.entryName.includes('/')) ? [...tops][0].length + 1 : 0;
-    const files = entries.map((e) => ({ path: normalizeRel(e.entryName.slice(strip)), data: e.getData() }));
+    let totalBytes = 0;
+    const files: { path: string; data: Buffer }[] = [];
+    for (const e of entries) {
+      totalBytes += e.header.size || 0;
+      if (totalBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
+        throw new HttpError(413, 'Extracted archive is too large (at most 200 MB)');
+      }
+      const data = e.getData();
+      totalBytes += data.length - (e.header.size || 0);
+      if (totalBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
+        throw new HttpError(413, 'Extracted archive is too large (at most 200 MB)');
+      }
+      files.push({ path: normalizeRel(e.entryName.slice(strip)), data });
+    }
     const name = requestedName || utf8Name(incoming[0].originalname).replace(/\.zip$/i, '');
     res.status(201).json(await createProjectFromFiles(name, files, userOf(res).email, kind));
     return;
@@ -475,11 +495,10 @@ api.post('/projects/:id/rename', async (req, res) => {
   const dst = normalizeRel(to);
   const vault = kindOf(await getProject(id(req))) === 'vault';
   const before = vault ? (await listFiles(id(req))).filter((f) => f.type === 'file').map((f) => f.path) : [];
-  // Save open rooms before renaming on disk, then migrate Yjs history once renameEntry succeeds.
-  flushProject(id(req));
-  const result = await renameEntry(id(req), src, dst);
+  // Flush & close matching collab rooms right before the disk rename so no in-flight WS edit resurrects the old file.
+  const result = await renameEntry(id(req), src, dst, () => closeRoomsForMove(id(req), src));
+  moveCollabState(id(req), result.from, result.to);
   if (!vault) await renameCompiledArtifacts(id(req), result.from, result.to);
-  closeForMove(id(req), result.from, result.to);
   // In a vault, links to the moved note (or anything in a moved folder) follow it.
   const relinked = vault ? relinkAfterMove(id(req), before, result.from, result.to) : 0;
   broadcast(id(req), { type: 'renamed', ...result });
@@ -499,7 +518,8 @@ api.delete('/projects/:id/files', async (req, res) => {
 api.get('/projects/:id/raw/*path', async (req, res) => {
   const rel = (req.params as any).path.join('/');
   const { abs } = resolveInProject(id(req), rel);
-  if (!existsSync(abs)) throw new HttpError(404, 'File not found');
+  const st = await fs.stat(abs).catch(() => null);
+  if (!st?.isFile()) throw new HttpError(404, 'File not found');
   if (isTextFile(rel)) flushProject(id(req));
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -632,12 +652,19 @@ api.get('/projects/:id/output.pdf', async (req, res) => {
   res.sendFile(found.pdfPath);
 });
 
+api.post('/projects/:id/bib-lookup', async (req, res) => {
+  await latexOnly(req);
+  const query = typeof req.body?.query === 'string' ? req.body.query : '';
+  res.json(await lookupBibtex(query));
+});
+
 api.get('/projects/:id/download.zip', async (req, res) => {
   flushProject(id(req));
   const meta = await getProject(id(req));
   const zip = new AdmZip();
   zip.addLocalFolder(filesRoot(id(req)));
-  res.attachment(`${meta.name}.zip`);
+  const safeName = (meta.name || 'project').replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').trim() || 'project';
+  res.attachment(`${safeName}.zip`);
   res.send(zip.toBuffer());
 });
 
@@ -662,55 +689,64 @@ api.post('/projects/:id/ai', async (req, res) => {
     throw new HttpError(413, `That is too long for the assistant (${Math.round(text.length / 1000)}k characters, at most ${AI_MAX_CHARS / 1000}k). Select a smaller part of the file.`);
   }
   const who = userOf(res).email ?? req.socket.remoteAddress ?? 'local';
-  const busy = assistantBusy(who);
+  const busy = acquireAssistant(who);
   if (busy) throw new HttpError(429, busy);
 
-  // Unless the piece is the preamble itself, send the main file's preamble along with it.
-  const meta = await getProject(id(req));
-  let preamble: AssistRequest['preamble'] = null;
-  if (!(rel === meta.mainFile && !lineRange(lines)) && !/\\documentclass/.test(text)) {
-    flushProject(id(req));
-    const source = await fs.readFile(resolveInProject(id(req), meta.mainFile).abs, 'utf8').catch(() => '');
-    const found = preambleOf(source);
-    if (found) preamble = { file: meta.mainFile, text: found };
-  }
-  const request: AssistRequest = {
-    instruction: instruction.slice(0, 4000),
-    file: rel,
-    text,
-    lines: lineRange(lines),
-    preamble,
-    errors: (Array.isArray(errors) ? errors : []).slice(0, 30).map((e) => ({
-      line: Number.isInteger(e?.line) ? e.line : null,
-      message: String(e?.message ?? '').slice(0, 500),
-    })),
-  };
+  try {
+    // Unless the piece is the preamble itself, send the main file's preamble along with it.
+    const meta = await getProject(id(req));
+    let preamble: AssistRequest['preamble'] = null;
+    if (!(rel === meta.mainFile && !lineRange(lines)) && !/\\documentclass/.test(text)) {
+      flushProject(id(req));
+      const source = await fs.readFile(resolveInProject(id(req), meta.mainFile).abs, 'utf8').catch(() => '');
+      const found = preambleOf(source);
+      if (found) preamble = { file: meta.mainFile, text: found };
+    }
+    const request: AssistRequest = {
+      instruction: instruction.slice(0, 4000),
+      file: rel,
+      text,
+      lines: lineRange(lines),
+      preamble,
+      errors: (Array.isArray(errors) ? errors : []).slice(0, 30).map((e) => ({
+        line: Number.isInteger(e?.line) ? e.line : null,
+        message: String(e?.message ?? '').slice(0, 500),
+      })),
+    };
 
-  res.writeHead(200, {
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-cache, no-transform',
-    'X-Accel-Buffering': 'no',
-  });
-  res.flushHeaders();
-  const abort = new AbortController();
-  res.on('close', () => !res.writableEnded && abort.abort());
-  // Comments keep proxies (Cloudflare closes idle requests after 100 s) from giving up while the model thinks.
-  const keepAlive = setInterval(() => res.write(': ping\n\n'), 15_000);
-  const started = Date.now();
-  let outcome = 'stopped';
-  await runAssistant(
-    who,
-    request,
-    (e: AssistEvent) => {
-      if (e.type === 'done') outcome = `done (${e.model ?? 'unknown model'})`;
-      if (e.type === 'error') outcome = `error: ${e.message}`;
-      res.write(`data: ${JSON.stringify(e)}\n\n`);
-    },
-    abort.signal,
-  );
-  clearInterval(keepAlive);
-  res.end();
-  console.log(`[ai] ${who} ${id(req)}/${rel} ${text.length} chars: ${outcome}, ${((Date.now() - started) / 1000).toFixed(1)}s`);
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      'X-Accel-Buffering': 'no',
+    });
+    res.flushHeaders();
+    const abort = new AbortController();
+    res.on('close', () => !res.writableEnded && abort.abort());
+    // Comments keep proxies (Cloudflare closes idle requests after 100 s) from giving up while the model thinks.
+    const keepAlive = setInterval(() => {
+      if (!res.writableEnded && !res.destroyed) res.write(': ping\n\n');
+    }, 15_000);
+    const started = Date.now();
+    let outcome = 'stopped';
+    try {
+      await runAssistant(
+        who,
+        request,
+        (e: AssistEvent) => {
+          if (e.type === 'done') outcome = `done (${e.model ?? 'unknown model'})`;
+          if (e.type === 'error') outcome = `error: ${e.message}`;
+          if (!res.writableEnded && !res.destroyed) res.write(`data: ${JSON.stringify(e)}\n\n`);
+        },
+        abort.signal,
+      );
+    } finally {
+      clearInterval(keepAlive);
+    }
+    if (!res.writableEnded) res.end();
+    console.log(`[ai] ${who} ${id(req)}/${rel} ${text.length} chars: ${outcome}, ${((Date.now() - started) / 1000).toFixed(1)}s`);
+  } finally {
+    releaseAssistant(who);
+  }
 });
 
 api.get('/projects/:id/synctex/forward', async (req, res) => {

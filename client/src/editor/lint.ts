@@ -8,10 +8,19 @@
 import type { CompileEntry } from '../api';
 import type { ProjectSymbols } from './latex';
 
+export interface QuickFix {
+  label: string;
+  from?: number;
+  to?: number;
+  insert?: string;
+  addPackage?: string;
+}
+
 export interface LiveDiagnostic extends CompileEntry {
   from: number;
   to: number;
   exact: boolean;
+  fix?: QuickFix;
 }
 
 export interface LintLatexOptions {
@@ -149,13 +158,15 @@ const RAW_ARG_COUNTS: Record<string, number> = {
   url: 1, nolinkurl: 1, path: 1, href: 1,
   label: 1, ref: 1, eqref: 1, autoref: 1, cref: 1, Cref: 1, pageref: 1, nameref: 1, hyperref: 1,
   cite: 1, citep: 1, citet: 1, parencite: 1, textcite: 1, autocite: 1, nocite: 1, citeauthor: 1, citeyear: 1,
-  includegraphics: 1, graphicspath: 1, input: 1, include: 1, subfile: 1,
+  citealp: 1, citealt: 1, footcite: 1, fullcite: 1,
+  includegraphics: 1, graphicspath: 1, input: 1, include: 1, includeonly: 1, subfile: 1,
+  lstinputlisting: 1, includepdf: 1, inputminted: 2, detokenize: 1,
   usepackage: 1, RequirePackage: 1, documentclass: 1, LoadClass: 1, PassOptionsToPackage: 2,
   bibliography: 1, bibliographystyle: 1, addbibresource: 1,
   begin: 1, end: 1,
   definecolor: 3, color: 1, textcolor: 1, colorbox: 1, fcolorbox: 2,
   hypersetup: 1, lstset: 1, captionsetup: 1, pgfplotsset: 1, tikzset: 1,
-  usetikzlibrary: 1, tcbuselibrary: 1, tcbset: 1, setlist: 1, sisetup: 1,
+  usetikzlibrary: 1, usepgfplotslibrary: 1, tcbuselibrary: 1, tcbset: 1, setlist: 1, sisetup: 1,
   geometry: 1, counterwithin: 2, numberwithin: 2, selectlanguage: 1, foreignlanguage: 1,
   setmainfont: 1, setsansfont: 1, setmonofont: 1, newfontfamily: 2, setmathfont: 1,
   newcolumntype: 2,
@@ -165,8 +176,13 @@ const URL_RAW_CMDS = new Set(['url', 'nolinkurl', 'path', 'href']);
 
 const DEF_CMDS_1_BODY = new Set([
   'newcommand', 'renewcommand', 'providecommand', 'DeclareRobustCommand', 'DeclareMathOperator',
+  'NewDocumentCommand', 'RenewDocumentCommand', 'ProvideDocumentCommand', 'DeclareDocumentCommand',
 ]);
-const DEF_CMDS_2_BODY = new Set(['newenvironment', 'renewenvironment']);
+const DEF_CMDS_2_BODY = new Set([
+  'newenvironment', 'renewenvironment',
+  'NewDocumentEnvironment', 'RenewDocumentEnvironment', 'ProvideDocumentEnvironment', 'DeclareDocumentEnvironment',
+]);
+const DELIM_DEF_CMDS = new Set(['DeclarePairedDelimiter', 'DeclarePairedDelimiterX']);
 const PLAIN_DEF_CMDS = new Set(['def', 'gdef', 'edef', 'xdef']);
 
 const MATH_ONLY_CMDS = new Set([
@@ -215,6 +231,7 @@ const CORE_COMMANDS = new Set([
   ...Object.keys(RAW_ARG_COUNTS),
   ...DEF_CMDS_1_BODY,
   ...DEF_CMDS_2_BODY,
+  ...DELIM_DEF_CMDS,
   ...PLAIN_DEF_CMDS,
   ...BOOKTABS_CMDS,
   // Document structure & metadata
@@ -222,19 +239,22 @@ const CORE_COMMANDS = new Set([
   'title', 'subtitle', 'shorttitle', 'author', 'date', 'institute', 'thanks', 'and',
   'email', 'orcid', 'affiliation', 'address', 'keywords', 'maketitle', 'tableofcontents',
   'listoffigures', 'listoftables', 'listofalgorithms', 'appendix', 'frontmatter', 'mainmatter', 'backmatter',
-  'frontmatter', 'pagestyle', 'thispagestyle', 'pagenumbering', 'markboth', 'markright',
-  'fancyhead', 'fancyfoot', 'onehalfspacing', 'doublespacing', 'singlespacing',
+  'pagestyle', 'thispagestyle', 'pagenumbering', 'markboth', 'markright',
+  'fancyhead', 'fancyfoot', 'fancyhf', 'onehalfspacing', 'doublespacing', 'singlespacing', 'addcontentsline',
   // Text & formatting
   'textbf', 'textit', 'texttt', 'textrm', 'textsf', 'textsc', 'textup', 'textsl', 'textmd', 'textnormal',
   'underline', 'emph', 'bfseries', 'itshape', 'ttfamily', 'rmfamily', 'sffamily', 'scshape', 'upshape', 'slshape', 'mdseries', 'normalfont',
   'tiny', 'scriptsize', 'footnotesize', 'small', 'normalsize', 'large', 'Large', 'LARGE', 'huge', 'Huge',
-  'centering', 'raggedright', 'raggedleft', 'noindent', 'indent', 'newline', 'linebreak', 'pagebreak', 'newpage', 'clearpage', 'cleardoublepage',
-  'hspace', 'vspace', 'hfill', 'vfill', 'smallskip', 'medskip', 'bigskip', 'quad', 'qquad', 'enspace', 'thinspace',
+  'centering', 'raggedright', 'raggedleft', 'noindent', 'indent', 'newline', 'linebreak', 'nolinebreak', 'pagebreak', 'nopagebreak', 'newpage', 'clearpage', 'cleardoublepage', 'enlargethispage',
+  'hspace', 'vspace', 'hfill', 'vfill', 'hfil', 'vfil', 'smallskip', 'medskip', 'bigskip', 'quad', 'qquad', 'enspace', 'thinspace',
+  'linewidth', 'textwidth', 'textheight', 'columnwidth', 'thepage', 'newblock', 'subitem',
   'enquote', 'textsuperscript', 'textsubscript', 'textbackslash', 'textasciitilde', 'textasciicircum',
   'textquotedblleft', 'textquotedblright', 'textquoteleft', 'textquoteright', 'textendash', 'textemdash', 'textbullet',
   'textregistered', 'textcopyright', 'texttrademark', 'MakeUppercase', 'MakeLowercase', 'today', 'TeX', 'LaTeX', 'LaTeXe', 'BibTeX',
+  'marginpar', 'footnotemark', 'phantomsection', 'hypertarget', 'hyperlink', 'newgeometry', 'restoregeometry',
   // Figures, tables, floats, lists, boxes
   'caption', 'captionof', 'subcaption', 'includegraphics', 'multicolumn', 'multirow', 'hline', 'cline',
+  'rowcolor', 'cellcolor', 'addlinespace', 'scalebox', 'resizebox', 'rotatebox',
   'arraystretch', 'extrarowheight', 'tabcolsep', 'item', 'bibitem', 'printbibliography',
   'parbox', 'raisebox', 'makebox', 'rule', 'lstinputlisting', 'includepdf',
   // Beamer
@@ -245,17 +265,17 @@ const CORE_COMMANDS = new Set([
   'left', 'right', 'middle', 'big', 'Big', 'bigg', 'Bigg', 'bigl', 'bigr', 'Bigl', 'Bigr', 'biggl', 'biggr', 'Biggl', 'Biggr',
   'overset', 'underset', 'stackrel', 'xrightarrow', 'xleftarrow', 'boxed', 'cancel', 'bcancel', 'xcancel', 'cancelto',
   'phantom', 'hphantom', 'vphantom', 'smash', 'displaystyle', 'textstyle', 'scriptstyle', 'scriptscriptstyle',
-  'limits', 'nolimits', 'displaylimits', 'dots', 'ldots', 'sin', 'cos', 'tan', 'cot', 'sec', 'csc',
+  'limits', 'nolimits', 'displaylimits', 'dots', 'ldots', 'dotsc', 'dotsb', 'dotsm', 'sin', 'cos', 'tan', 'cot', 'sec', 'csc',
   'arcsin', 'arccos', 'arctan', 'sinh', 'cosh', 'tanh', 'coth', 'exp', 'log', 'ln', 'lg',
-  'max', 'min', 'sup', 'inf', 'arg', 'det', 'dim', 'ker', 'hom', 'deg', 'gcd', 'Pr', 'mod', 'bmod', 'pmod', 'pod',
+  'max', 'min', 'sup', 'inf', 'arg', 'det', 'dim', 'ker', 'hom', 'deg', 'gcd', 'Pr', 'mod', 'bmod', 'pmod', 'pod', 'qedhere',
   'aleph', 'hbar', 'ell', 'wp', 'Re', 'Im', 'prime', 'angle', 'triangle', 'square', 'blacksquare', 'lozenge',
   'star', 'bullet', 'circ', 'ast', 'ominus', 'odot', 'oslash', 'bigcirc', 'dagger', 'ddagger', 'amalg',
   'wedge', 'vee', 'uplus', 'sqcap', 'sqcup', 'prec', 'succ', 'preceq', 'succeq', 'nsubseteq', 'sqsubset', 'sqsubseteq',
   'ni', 'models', 'vdash', 'dashv', 'perp', 'parallel', 'mid', 'nmid', 'asymp', 'doteq', 'bowtie',
-  'gets', 'Longleftrightarrow', 'Longrightarrow', 'Longleftarrow', 'longleftrightarrow',
+  'gets', 'Longleftrightarrow', 'Longrightarrow', 'Longleftarrow', 'longleftrightarrow', 'impliedby', 'longmapsto',
   'uparrow', 'downarrow', 'updownarrow', 'Uparrow', 'Downarrow', 'Updownarrow',
   'nearrow', 'searrow', 'swarrow', 'nwarrow', 'hookrightarrow', 'hookleftarrow', 'rightharpoonup', 'rightharpoondown',
-  'top', 'bot', 'operatorname', 'mathcal', 'boldsymbol', 'ensuremath', 'xspace',
+  'top', 'bot', 'operatorname', 'mathcal', 'boldsymbol', 'ensuremath', 'xspace', 'allowdisplaybreaks',
   // Macros, counters, internals, packages
   'newtheorem', 'theoremstyle', 'newtheoremstyle', 'newcounter', 'newlength', 'setlength', 'addtolength',
   'setcounter', 'addtocounter', 'stepcounter', 'refstepcounter', 'value', 'arabic', 'roman', 'Roman', 'alph', 'Alph', 'fnsymbol',
@@ -345,7 +365,7 @@ const KNOWN_ENV_LONG = [...KNOWN_ENVS].filter((e) => e.length >= 5);
 
 const STANDALONE_CLASSES = new Set(['article', 'report', 'book', 'letter']);
 const REF_CMDS = new Set(['ref', 'eqref', 'autoref', 'cref', 'Cref', 'pageref', 'nameref']);
-const CITE_CMDS = new Set(['cite', 'citep', 'citet', 'parencite', 'textcite', 'autocite', 'nocite']);
+const CITE_CMDS = new Set(['cite', 'citep', 'citet', 'parencite', 'textcite', 'autocite', 'nocite', 'citealp', 'citealt', 'footcite', 'fullcite']);
 
 // ------------------------------------------------------------------ pre-scan & helpers
 
@@ -402,10 +422,10 @@ function prescanLatex(text: string): PrescanResult {
   }
 
   const localCommands = new Set<string>();
-  for (const m of clean.matchAll(/\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand|DeclareMathOperator)\*?\{\\([a-zA-Z@]+)\}/g)) {
+  for (const m of clean.matchAll(/\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|NewDocumentCommand|RenewDocumentCommand|ProvideDocumentCommand|DeclareDocumentCommand|DeclarePairedDelimiterX?)\*?\{\\([a-zA-Z@]+)\}/g)) {
     localCommands.add(m[1]);
   }
-  for (const m of clean.matchAll(/\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand)\*?\\([a-zA-Z@]+)/g)) {
+  for (const m of clean.matchAll(/\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand|NewDocumentCommand|RenewDocumentCommand|ProvideDocumentCommand|DeclareDocumentCommand|DeclarePairedDelimiterX?)\*?\\([a-zA-Z@]+)/g)) {
     localCommands.add(m[1]);
   }
   for (const m of clean.matchAll(/\\(?:def|gdef|edef|xdef|let)\\([a-zA-Z@]+)/g)) {
@@ -413,7 +433,7 @@ function prescanLatex(text: string): PrescanResult {
   }
 
   const localEnvs = new Set<string>();
-  for (const m of clean.matchAll(/\\(?:newenvironment|renewenvironment|newtheorem)\*?\{([^}\s]+)\}/g)) {
+  for (const m of clean.matchAll(/\\(?:newenvironment|renewenvironment|NewDocumentEnvironment|RenewDocumentEnvironment|ProvideDocumentEnvironment|DeclareDocumentEnvironment|newtheorem)\*?\{([^}\s]+)\}/g)) {
     localEnvs.add(m[1]);
   }
 
@@ -487,10 +507,13 @@ function resolveImageTarget(
     }
   }
   const base = clean.split('/').pop()!.toLowerCase();
-  return allFiles.some((f) => {
-    const fl = f.toLowerCase();
-    return /\.(png|jpe?g|pdf|eps|svg)$/i.test(fl) && (fl === base || fl.endsWith(`/${base}`) || fl.replace(/\.[^.]+$/, '').endsWith(`/${base}`) || fl.replace(/\.[^.]+$/, '') === base);
-  });
+  if (!clean.includes('/')) {
+    return allFiles.some((f) => {
+      const fl = f.toLowerCase();
+      return /\.(png|jpe?g|pdf|eps|svg)$/i.test(fl) && (fl === base || fl.endsWith(`/${base}`) || fl.replace(/\.[^.]+$/, '').endsWith(`/${base}`) || fl.replace(/\.[^.]+$/, '') === base);
+    });
+  }
+  return false;
 }
 
 /** Checks if `\frac`/`\binom` at `afterCmd` (index right after `\cmd`) has two valid TeX arguments. */
@@ -548,7 +571,7 @@ type MathMode = 'text' | 'inline-math' | 'display-math';
 interface BraceFrame {
   pos: number;
   envDepth: number;
-  kind: 'normal' | 'raw' | 'url-raw' | 'textbox' | 'def';
+  kind: 'normal' | 'raw' | 'url-raw' | 'textbox' | 'mathbox' | 'def';
   prevMode?: MathMode;
   prevMathDelim?: string | null;
   prevMathOpenPos?: number;
@@ -593,7 +616,14 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
     prescan.packages.has('tcolorbox');
   const hasAmsmath = prescan.packages.has('amsmath') || prescan.packages.has('mathtools');
 
-  const pushDiag = (level: CompileEntry['level'], from: number, to: number, message: string, exact = true) => {
+  const pushDiag = (
+    level: CompileEntry['level'],
+    from: number,
+    to: number,
+    message: string,
+    exact = true,
+    fix?: QuickFix,
+  ) => {
     diags.push({
       level,
       message,
@@ -603,6 +633,7 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
       from,
       to: Math.max(from, to),
       exact,
+      ...(fix ? { fix } : {}),
     });
   };
 
@@ -631,7 +662,7 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
   let tikzDepth = 0;
 
   // Pending arguments from the most recent command (e.g. \href{raw}{normal}, \newcommand{\foo}[1]{def})
-  let pendingArgQueue: ('raw' | 'url-raw' | 'textbox' | 'def')[] = [];
+  let pendingArgQueue: ('raw' | 'url-raw' | 'textbox' | 'mathbox' | 'def')[] = [];
   let pendingAllowOpt = false;
   let pendingSkipNextCmdForDef = false;
   let pendingPlainDefParams = false;
@@ -765,6 +796,17 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
         mode = 'text';
         mathDelim = null;
         mathOpenPos = -1;
+      } else if (nextKind === 'mathbox' && mode === 'text') {
+        frame.prevMode = mode;
+        frame.prevMathDelim = mathDelim;
+        frame.prevMathOpenPos = mathOpenPos;
+        frame.prevMathOpenEnvDepth = mathOpenEnvDepth;
+        frame.prevScopeId = currentScopeId;
+        mode = 'inline-math';
+        mathDelim = 'ensuremath';
+        mathOpenPos = i;
+        mathOpenEnvDepth = envStack.length;
+        currentScopeId = ++scopeSeq;
       }
       braceStack.push(frame);
       i++;
@@ -784,8 +826,10 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
         urlRawDepth--;
       } else if (top.kind === 'def') {
         defDepth--;
-      } else if (top.kind === 'textbox' && top.prevMode !== undefined) {
-        if (mode === 'inline-math') {
+      } else if ((top.kind === 'textbox' || top.kind === 'mathbox') && top.prevMode !== undefined) {
+        if (top.kind === 'mathbox') {
+          closeMathScope(currentScopeId);
+        } else if (mode === 'inline-math') {
           pushDiag('error', mathOpenPos, mathOpenPos + (mathDelim?.length ?? 1), `Unclosed inline math "${mathDelim ?? '$'}"`);
           closeMathScope(currentScopeId);
         }
@@ -817,6 +861,8 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
           mode = 'text';
           mathDelim = null;
           mathOpenPos = -1;
+        } else if (mode === 'display-math') {
+          pushDiag('error', i, i + 2, 'Display math "$$" inside an existing math block');
         } else if (mode === 'text') {
           mode = 'display-math';
           mathDelim = '$$';
@@ -832,6 +878,10 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
         mode = 'text';
         mathDelim = null;
         mathOpenPos = -1;
+      } else if (mode === 'display-math') {
+        pushDiag('error', i, i + 1, '"$" inside display math mode (remove extra "$")');
+      } else if (mode === 'inline-math' && mathDelim !== '$') {
+        pushDiag('error', i, i + 1, `Mismatched "$" inside "${mathDelim}" math mode`);
       } else if (mode === 'text') {
         mode = 'inline-math';
         mathDelim = '$';
@@ -845,7 +895,12 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
 
     // 6. Unescaped special characters outside math mode (`_`, `^`, `&`)
     if ((ch === '_' || ch === '^') && mode === 'text' && !skipModeChecks()) {
-      pushDiag('error', i, i + 1, `Unescaped "${ch}" outside math mode (wrap in $...$ or write "\\${ch}")`);
+      pushDiag('error', i, i + 1, `Unescaped "${ch}" outside math mode (wrap in $...$ or write "\\${ch}")`, true, {
+        label: `Escape as "\\${ch}"`,
+        from: i,
+        to: i + 1,
+        insert: `\\${ch}`,
+      });
       i++;
       continue;
     }
@@ -853,7 +908,12 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
     if (ch === '&' && !skipModeChecks() && !isInAlignmentEnv()) {
       const env = innermostEnv();
       if (env === null || PROSE_NON_ALIGN_ENVS.has(env)) {
-        pushDiag('error', i, i + 1, 'Unescaped "&" outside table or alignment (write "\\&" for a literal ampersand)');
+        pushDiag('error', i, i + 1, 'Unescaped "&" outside table or alignment (write "\\&" for a literal ampersand)', true, {
+          label: 'Escape as "\\&"',
+          from: i,
+          to: i + 1,
+          insert: '\\&',
+        });
       }
       i++;
       continue;
@@ -871,7 +931,9 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
       if (!/[a-zA-Z@]/.test(next)) {
         if (!inRawOrDef() && tikzDepth === 0) {
           if (next === '(') {
-            if (mode === 'text') {
+            if (mode !== 'text') {
+              pushDiag('error', i, i + 2, 'Bad math environment delimiter: "\\(" inside active math mode');
+            } else {
               mode = 'inline-math';
               mathDelim = '\\(';
               mathOpenPos = i;
@@ -894,7 +956,9 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
               pushDiag('error', i, i + 2, 'Extra "\\)" with no matching "\\("');
             }
           } else if (next === '[') {
-            if (mode === 'text') {
+            if (mode !== 'text') {
+              pushDiag('error', i, i + 2, 'Bad math environment delimiter: "\\[" inside active math mode');
+            } else {
               mode = 'display-math';
               mathDelim = '\\[';
               mathOpenPos = i;
@@ -990,7 +1054,12 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
       ) {
         const suggestion = suggestCommand(cmd);
         if (suggestion) {
-          pushDiag('error', cmdStart, cmdEnd, `Unknown command "\\${cmd}" — did you mean "\\${suggestion}"?`);
+          pushDiag('error', cmdStart, cmdEnd, `Unknown command "\\${cmd}" — did you mean "\\${suggestion}"?`, true, {
+            label: `Change to "\\${suggestion}"`,
+            from: cmdStart + 1,
+            to: cmdEnd,
+            insert: suggestion,
+          });
         }
       }
 
@@ -1015,12 +1084,20 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
               if (!KNOWN_ENVS.has(envName) && !prescan.localEnvs.has(envName)) {
                 const envSugg = suggestEnv(envName);
                 if (envSugg) {
-                  pushDiag('error', p + 1, closeBrace, `Unknown environment "${envName}" — did you mean "${envSugg}"?`);
+                  pushDiag('error', p + 1, closeBrace, `Unknown environment "${envName}" — did you mean "${envSugg}"?`, true, {
+                    label: `Change to "${envSugg}"`,
+                    from: p + 1,
+                    to: closeBrace,
+                    insert: envSugg,
+                  });
                 }
               }
 
               if (checkPackages && AMSMATH_ENVS.has(envName) && !hasAmsmath) {
-                pushDiag('error', cmdStart, envTokenEnd, `"\\begin{${envName}}" requires \\usepackage{amsmath}`);
+                pushDiag('error', cmdStart, envTokenEnd, `"\\begin{${envName}}" requires \\usepackage{amsmath}`, true, {
+                  label: 'Add \\usepackage{amsmath}',
+                  addPackage: 'amsmath',
+                });
               }
 
               if (envName === 'document') inPreamble = false;
@@ -1043,21 +1120,47 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
               if (envName === 'tabular' || envName === 'array' || envName === 'tabular*' || envName === 'tabularx' || envName === 'longtable') {
                 let q = envTokenEnd;
                 const skipWs = () => {
-                  while (q < len && (text[q] === ' ' || text[q] === '\t')) q++;
+                  while (q < len) {
+                    const c = text[q];
+                    if (c === ' ' || c === '\t' || c === '\r') {
+                      q++;
+                    } else if (c === '%') {
+                      const nlPos = text.indexOf('\n', q);
+                      if (nlPos === -1) { q = len; break; }
+                      q = nlPos;
+                    } else if (c === '\n') {
+                      let k = q + 1;
+                      while (k < len && (text[k] === ' ' || text[k] === '\t' || text[k] === '\r')) k++;
+                      if (k < len && text[k] === '\n') break;
+                      q++;
+                    } else {
+                      break;
+                    }
+                  }
                 };
                 skipWs();
                 if (envName === 'tabular*' || envName === 'tabularx') {
                   if (q < len && text[q] === '{') {
-                    // consume {width} as raw
+                    const widthOpen = q;
                     let d = 1;
                     q++;
                     while (q < len && d > 0) {
                       if (text[q] === '\\') { q += 2; continue; }
+                      if (text[q] === '%') {
+                        const nl = text.indexOf('\n', q);
+                        q = nl === -1 ? len : nl + 1;
+                        continue;
+                      }
                       if (text[q] === '{') d++;
                       else if (text[q] === '}') d--;
                       q++;
                     }
-                    skipWs();
+                    if (d === 0) skipWs();
+                    else {
+                      pushDiag('error', widthOpen, widthOpen + 1, 'Unclosed brace "{"');
+                      nextPos = q;
+                      q = -1;
+                    }
                   } else {
                     pushDiag('error', cmdStart, envTokenEnd, `Missing width and column specification "{...}" after "\\begin{${envName}}"`);
                     q = -1;
@@ -1073,16 +1176,25 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
                   }
                   if (q < len && text[q] === '{') {
                     // Skip {cols} safely as raw so >{$} / <{$} / @{_} never raise false errors
+                    const colsOpen = q;
                     let d = 1;
                     q++;
                     while (q < len && d > 0) {
                       if (text[q] === '\\') { q += 2; continue; }
+                      if (text[q] === '%') {
+                        const nl = text.indexOf('\n', q);
+                        q = nl === -1 ? len : nl + 1;
+                        continue;
+                      }
                       if (text[q] === '{') d++;
                       else if (text[q] === '}') d--;
                       q++;
                     }
                     if (d === 0) nextPos = q;
-                    else pushDiag('error', q - 1, q, 'Unclosed brace "{"');
+                    else {
+                      pushDiag('error', colsOpen, colsOpen + 1, 'Unclosed brace "{"');
+                      nextPos = q;
+                    }
                   } else {
                     pushDiag('error', cmdStart, envTokenEnd, `Missing column specification "{...}" after "\\begin{${envName}}"`);
                   }
@@ -1125,6 +1237,13 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
                 if (unclosed.kind === 'raw') rawDepth--;
                 else if (unclosed.kind === 'url-raw') { rawDepth--; urlRawDepth--; }
                 else if (unclosed.kind === 'def') defDepth--;
+                else if ((unclosed.kind === 'textbox' || unclosed.kind === 'mathbox') && unclosed.prevMode !== undefined) {
+                  mode = unclosed.prevMode;
+                  mathDelim = unclosed.prevMathDelim ?? null;
+                  mathOpenPos = unclosed.prevMathOpenPos ?? -1;
+                  mathOpenEnvDepth = unclosed.prevMathOpenEnvDepth ?? 0;
+                  currentScopeId = unclosed.prevScopeId ?? 0;
+                }
                 pushDiag('error', unclosed.pos, unclosed.pos + 1, 'Unclosed brace "{"');
               }
               if (mode === 'inline-math' && mathOpenEnvDepth >= closedDepth) {
@@ -1136,15 +1255,7 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
               }
             };
 
-            const matchIdx = (() => {
-              for (let k = envStack.length - 1; k >= 0; k--) {
-                if (envStack[k].name === envName) return k;
-              }
-              return -1;
-            })();
-
-            if (matchIdx === envStack.length - 1) {
-              const closed = envStack.pop()!;
+            const closeFrame = (closed: EnvFrame) => {
               popUnclosedInEnv(envStack.length + 1);
               if (TIKZ_ENVS.has(closed.name)) tikzDepth--;
               if (DISPLAY_MATH_ENVS.has(closed.name) || INLINE_MATH_ENVS.has(closed.name)) {
@@ -1155,39 +1266,44 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
                 mathOpenEnvDepth = closed.mathOpenEnvDepthBefore;
                 currentScopeId = closed.scopeIdBefore;
               }
+            };
+
+            const matchIdx = (() => {
+              for (let k = envStack.length - 1; k >= 0; k--) {
+                if (envStack[k].name === envName) return k;
+              }
+              return -1;
+            })();
+
+            if (matchIdx === envStack.length - 1) {
+              closeFrame(envStack.pop()!);
             } else if (matchIdx !== -1) {
               while (envStack.length - 1 > matchIdx) {
                 const unclosedEnv = envStack.pop()!;
-                popUnclosedInEnv(envStack.length + 1);
-                if (TIKZ_ENVS.has(unclosedEnv.name)) tikzDepth--;
-                if (DISPLAY_MATH_ENVS.has(unclosedEnv.name) || INLINE_MATH_ENVS.has(unclosedEnv.name)) {
-                  closeMathScope(currentScopeId);
-                  mode = unclosedEnv.mathBefore;
-                  mathDelim = unclosedEnv.mathDelimBefore;
-                  mathOpenPos = unclosedEnv.mathOpenPosBefore;
-                  mathOpenEnvDepth = unclosedEnv.mathOpenEnvDepthBefore;
-                  currentScopeId = unclosedEnv.scopeIdBefore;
-                }
-                pushDiag('error', unclosedEnv.from, unclosedEnv.to, `Unclosed environment "\\begin{${unclosedEnv.name}}"`);
+                closeFrame(unclosedEnv);
+                pushDiag('error', unclosedEnv.from, unclosedEnv.to, `Unclosed environment "\\begin{${unclosedEnv.name}}"`, true, {
+                  label: `Insert "\\end{${unclosedEnv.name}}"`,
+                  from: cmdStart,
+                  to: cmdStart,
+                  insert: `\\end{${unclosedEnv.name}}\n`,
+                });
               }
-              const matched = envStack.pop()!;
-              popUnclosedInEnv(envStack.length + 1);
-              if (TIKZ_ENVS.has(matched.name)) tikzDepth--;
-              if (DISPLAY_MATH_ENVS.has(matched.name) || INLINE_MATH_ENVS.has(matched.name)) {
-                closeMathScope(currentScopeId);
-                mode = matched.mathBefore;
-                mathDelim = matched.mathDelimBefore;
-                mathOpenPos = matched.mathOpenPosBefore;
-                mathOpenEnvDepth = matched.mathOpenEnvDepthBefore;
-                currentScopeId = matched.scopeIdBefore;
-              }
+              closeFrame(envStack.pop()!);
             } else if (envStack.length > 0 && envStack[envStack.length - 1].name !== 'document') {
-              const topEnv = envStack[envStack.length - 1];
+              const topEnv = envStack.pop()!;
+              closeFrame(topEnv);
               pushDiag(
                 'error',
                 cmdStart,
                 envTokenEnd,
                 `Environment "\\begin{${topEnv.name}}" (line ${topEnv.line}) ended by "\\end{${envName}}"`,
+                true,
+                {
+                  label: `Change to "\\end{${topEnv.name}}"`,
+                  from: p + 1,
+                  to: closeBrace,
+                  insert: topEnv.name,
+                },
               );
             } else {
               pushDiag('error', cmdStart, envTokenEnd, `Unmatched "\\end{${envName}}"`);
@@ -1204,7 +1320,12 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
         let p = cmdEnd;
         while (p < len && (text[p] === ' ' || text[p] === '\t')) p++;
         if (p < len && text[p] === '{') {
-          pushDiag('error', cmdStart, p + 1, 'Use "\\left\\{" instead of "\\left{"');
+          pushDiag('error', cmdStart, p + 1, 'Use "\\left\\{" instead of "\\left{"', true, {
+            label: 'Change to "\\left\\{"',
+            from: cmdStart,
+            to: p + 1,
+            insert: '\\left\\{',
+          });
           leftStack.push({ pos: cmdStart, scopeId: currentScopeId });
           i = p + 1;
           continue;
@@ -1229,7 +1350,12 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
           pushDiag('error', cmdStart, cmdEnd, 'Extra "\\right" with no matching "\\left"');
         }
         if (p < len && text[p] === '}') {
-          pushDiag('error', cmdStart, p + 1, 'Use "\\right\\}" instead of "\\right}"');
+          pushDiag('error', cmdStart, p + 1, 'Use "\\right\\}" instead of "\\right}"', true, {
+            label: 'Change to "\\right\\}"',
+            from: cmdStart,
+            to: p + 1,
+            insert: '\\right\\}',
+          });
           i = p + 1;
           continue;
         }
@@ -1258,11 +1384,20 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
 
         if (checkPackages) {
           if (BOOKTABS_CMDS.has(cmd) && !hasBooktabs) {
-            pushDiag('error', cmdStart, cmdEnd, `"\\${cmd}" requires \\usepackage{booktabs}`);
+            pushDiag('error', cmdStart, cmdEnd, `"\\${cmd}" requires \\usepackage{booktabs}`, true, {
+              label: 'Add \\usepackage{booktabs}',
+              addPackage: 'booktabs',
+            });
           } else if (cmd === 'includegraphics' && !hasGraphicx) {
-            pushDiag('error', cmdStart, cmdEnd, '"\\includegraphics" requires \\usepackage{graphicx}');
+            pushDiag('error', cmdStart, cmdEnd, '"\\includegraphics" requires \\usepackage{graphicx}', true, {
+              label: 'Add \\usepackage{graphicx}',
+              addPackage: 'graphicx',
+            });
           } else if (cmd === 'eqref' && !hasAmsmath) {
-            pushDiag('error', cmdStart, cmdEnd, '"\\eqref" requires \\usepackage{amsmath}');
+            pushDiag('error', cmdStart, cmdEnd, '"\\eqref" requires \\usepackage{amsmath}', true, {
+              label: 'Add \\usepackage{amsmath}',
+              addPackage: 'amsmath',
+            });
           }
         }
       }
@@ -1359,6 +1494,13 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
       } else if (DEF_CMDS_2_BODY.has(cmd)) {
         pendingArgQueue = ['raw', 'def', 'def'];
         pendingAllowOpt = true;
+      } else if (DELIM_DEF_CMDS.has(cmd)) {
+        let p = cmdEnd;
+        if (p < len && text[p] === '*') p++;
+        while (p < len && (text[p] === ' ' || text[p] === '\t')) p++;
+        pendingSkipNextCmdForDef = p < len && text[p] === '\\';
+        pendingArgQueue = pendingSkipNextCmdForDef ? ['def', 'def'] : ['raw', 'def', 'def'];
+        pendingAllowOpt = true;
       } else if (PLAIN_DEF_CMDS.has(cmd)) {
         pendingSkipNextCmdForDef = true;
         pendingPlainDefParams = true;
@@ -1370,6 +1512,9 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
       } else if (RAW_ARG_COUNTS[cmd]) {
         const kind = URL_RAW_CMDS.has(cmd) ? 'url-raw' : 'raw';
         pendingArgQueue = Array.from({ length: RAW_ARG_COUNTS[cmd] }, () => kind);
+        pendingAllowOpt = true;
+      } else if (cmd === 'ensuremath' && mode === 'text') {
+        pendingArgQueue = ['mathbox'];
         pendingAllowOpt = true;
       } else if (TEXTBOX_CMDS.has(cmd) && mode !== 'text') {
         pendingArgQueue = ['textbox'];
@@ -1402,9 +1547,17 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
     const unclosed = braceStack.pop()!;
     pushDiag('error', unclosed.pos, unclosed.pos + 1, 'Unclosed brace "{"');
   }
+  const docEndMatch = /^[^%\n]*\\end\{document\}/m.exec(text);
+  const endInsertPos = docEndMatch ? docEndMatch.index : len;
+  const prefixNl = endInsertPos > 0 && text[endInsertPos - 1] !== '\n' ? '\n' : '';
   while (envStack.length > 0) {
     const unclosed = envStack.pop()!;
-    pushDiag('error', unclosed.from, unclosed.to, `Unclosed environment "\\begin{${unclosed.name}}"`);
+    pushDiag('error', unclosed.from, unclosed.to, `Unclosed environment "\\begin{${unclosed.name}}"`, true, {
+      label: `Insert "\\end{${unclosed.name}}"`,
+      from: endInsertPos,
+      to: endInsertPos,
+      insert: `${prefixNl}\\end{${unclosed.name}}\n`,
+    });
   }
 
   return diags;
@@ -1417,7 +1570,7 @@ const NON_KEY_BIB_TYPES = new Set(['string', 'preamble', 'comment']);
 export function lintBib(text: string, filePath: string): LiveDiagnostic[] {
   const lineStarts = buildLineStarts(text);
   const diags: LiveDiagnostic[] = [];
-  const pushDiag = (level: CompileEntry['level'], from: number, to: number, message: string) => {
+  const pushDiag = (level: CompileEntry['level'], from: number, to: number, message: string, fix?: QuickFix) => {
     diags.push({
       level,
       message,
@@ -1427,6 +1580,7 @@ export function lintBib(text: string, filePath: string): LiveDiagnostic[] {
       from,
       to: Math.max(from, to),
       exact: true,
+      ...(fix ? { fix } : {}),
     });
   };
 
@@ -1497,7 +1651,13 @@ export function lintBib(text: string, filePath: string): LiveDiagnostic[] {
       if (ch === '\n' || ch === '=' || ch === closeExpected) {
         const raw = text.slice(headerStart, i).trim();
         if (raw) {
-          pushDiag('error', headerStart, i, `Missing comma after citation key "${raw}"`);
+          const keyEnd = headerStart + text.slice(headerStart, i).trimEnd().length;
+          pushDiag('error', headerStart, i, `Missing comma after citation key "${raw}"`, {
+            label: 'Insert ","',
+            from: keyEnd,
+            to: keyEnd,
+            insert: ',',
+          });
           if (!seenKeys.has(raw)) seenKeys.set(raw, lineAt(lineStarts, headerStart));
         }
         expectingKeyHeader = false;

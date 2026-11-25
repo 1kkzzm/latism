@@ -136,11 +136,22 @@ export function SnapshotsDialog({ projectId, editable, by, onRestored, onClose }
       const r = await api.restoreSnapshot(projectId, selectedId, by, filePath);
       setNotice(filePath ? `Restored ${filePath}.` : `Restored ${r.restored} file(s).`);
       onRestored();
-      await loadList();
-      if (selectedId) {
+      const snaps = await api.snapshots(projectId);
+      setList(snaps);
+      const stillPresent = selectedId && snaps.some((s) => s.id === selectedId);
+      if (stillPresent && selectedId) {
         const d = await api.snapshot(projectId, selectedId);
         setDetail(d);
-        if (selectedFile) setDiff(await api.snapshotDiff(projectId, selectedId, selectedFile));
+        const keepFile = selectedFile && d.files.some((f) => f.path === selectedFile && f.isText);
+        if (keepFile && selectedFile) {
+          setDiff(await api.snapshotDiff(projectId, selectedId, selectedFile));
+        } else {
+          const fallbackFile = d.files.find((f) => f.status !== 'unchanged' && f.isText) ?? d.files.find((f) => f.isText);
+          setSelectedFile(fallbackFile?.path ?? null);
+          setDiff(fallbackFile ? await api.snapshotDiff(projectId, selectedId, fallbackFile.path) : null);
+        }
+      } else {
+        setSelectedId(snaps[0]?.id ?? null);
       }
     } catch (err) {
       setError((err as Error).message);

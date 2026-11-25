@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, canManage, type Members, type Role, type ShareRole } from '../api';
+import { useSession } from '../session';
 import { Modal } from './Dialog';
 import { Icon } from './Icon';
 
@@ -43,6 +44,7 @@ export function ShareByEmailDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const session = useSession();
   const manage = canManage(role);
   const link = `${location.origin}/${route}/${projectId}`;
 
@@ -114,7 +116,9 @@ export function ShareByEmailDialog({
             </button>
           </div>
           <p id="share-note" className="muted small share-note">
-            They sign in with this address. Make sure it is also allowed in your Cloudflare Access policy.
+            {session.auth === 'access'
+              ? 'They sign in with this address. Make sure it is also allowed in your Cloudflare Access policy.'
+              : 'They can open this link after signing in with this Google account.'}
           </p>
         </form>
       )}

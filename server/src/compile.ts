@@ -116,6 +116,31 @@ async function latexmkArgs(
 
 // ---------------------------------------------------------------- document resolution
 
+/**
+ * Returns the character index of the first uncommented `\begin{document}` in `source`,
+ * or `-1` when not found (ignoring `% ... \begin{document}` comments).
+ */
+export function findBeginDocument(source: string): number {
+  let offset = 0;
+  for (const line of source.split('\n')) {
+    let commentIdx = line.length;
+    for (let i = 0; i < line.length; i++) {
+      if (line[i] === '\\') {
+        i++;
+        continue;
+      }
+      if (line[i] === '%') {
+        commentIdx = i;
+        break;
+      }
+    }
+    const m = /\\begin\s*\{document\}/.exec(line.slice(0, commentIdx));
+    if (m) return offset + m.index;
+    offset += line.length + 1;
+  }
+  return -1;
+}
+
 const isRootDocument = (text: string) => /^[^%\n]*\\documentclass\b/m.test(text.slice(0, 200_000));
 
 /**
@@ -192,6 +217,8 @@ async function resolveTargetDocument(
 
 /** Preambles that failed to dump as a .fmt, so we never waste time retrying them. */
 const unformattable = new Set<string>();
+/** Serializes `.fmt` dumps per project so background warmup never races quick compile or clearBuild. */
+const fmtJobs = new Map<string, Promise<string | null>>();
 
 /**
  * Pure-LaTeX preamble skipper appended when dumping a `.fmt`: when the real `.tex` file is later
@@ -211,12 +238,21 @@ const FMT_SKIPPER = `
 \\dump
 `;
 
-/**
- * Ensures a precompiled `.fmt` exists for `pdflatex` when the document has a static preamble
- * (no `\input`/`\include` before `\begin{document}`). Returns the runner-visible format path without
- * `.fmt` extension, or null when `.fmt` cannot be used.
- */
-async function ensurePreambleFormat(
+async function styleSignature(hostRoot: string, files: FileEntry[]): Promise<string> {
+  const styles = files
+    .filter((f) => f.type === 'file' && /\.(cls|sty|def|clo|cfg)$/i.test(f.path) && (f.size ?? 0) <= 2 * 1024 * 1024)
+    .sort((a, b) => a.path.localeCompare(b.path));
+  if (!styles.length) return '';
+  const parts = await Promise.all(
+    styles.map(async (f) => {
+      const h = await fileHash(path.join(hostRoot, f.path));
+      return `${f.path}:${h ?? ''}`;
+    }),
+  );
+  return sha256(parts.join('\n')).slice(0, 12);
+}
+
+async function buildPreambleFormat(
   id: string,
   runner: TexRunner,
   engine: Engine,
@@ -225,17 +261,19 @@ async function ensurePreambleFormat(
   runnerOut: string,
   targetFile: string,
   baseEnv: Record<string, string>,
+  files?: FileEntry[],
 ): Promise<string | null> {
-  // Only pdfLaTeX serializes all font/package state cleanly into a Web2C/MiKTeX .fmt file.
   if (engine !== 'pdflatex') return null;
   const source = await fs.readFile(path.join(hostRoot, targetFile), 'utf8').catch(() => '');
-  const beginIdx = source.indexOf('\\begin{document}');
+  const beginIdx = findBeginDocument(source);
   if (beginIdx === -1 || !isRootDocument(source)) return null;
   const preamble = source.slice(0, beginIdx);
   // Skip preambles that pull in external files or change catcodes unpredictably via verbatim.
   if (/^[^%\n]*\\(?:input|include|subfile|verb)\b/m.test(preamble)) return null;
 
-  const hash = sha256(`v2:${runner.kind}:${engine}:${preamble}`).slice(0, 12);
+  const projectFiles = files ?? (await listFiles(id).catch(() => []));
+  const styleSig = await styleSignature(hostRoot, projectFiles);
+  const hash = sha256(`v3:${runner.kind}:${engine}:${styleSig}:${preamble}`).slice(0, 12);
   const cacheKey = `${id}:${hash}`;
   if (unformattable.has(cacheKey)) return null;
 
@@ -244,37 +282,69 @@ async function ensurePreambleFormat(
   const runnerFmtBase = runner.kind === 'docker' ? `${runnerOut}/${fmtName}` : path.join(runnerOut, fmtName);
   if (existsSync(hostFmtFile)) return runnerFmtBase;
 
-  // Clean up older format dumps in build/ before writing the new one.
-  const existing = await fs.readdir(hostOut).catch(() => []);
-  await Promise.all(
-    existing
-      .filter((n) => n.startsWith('latism_fmt_'))
-      .map((n) => fs.rm(path.join(hostOut, n), { force: true }).catch(() => {})),
-  );
-
-  const hostFmtTex = path.join(hostOut, `${fmtName}.tex`);
-  const runnerFmtTex = runner.kind === 'docker' ? `${runnerOut}/${fmtName}.tex` : hostFmtTex;
-  await fs.writeFile(hostFmtTex, preamble + FMT_SKIPPER, 'utf8');
+  const tmpName = `${fmtName}_tmp_${process.pid}_${Date.now()}`;
+  const hostTmpTex = path.join(hostOut, `${tmpName}.tex`);
+  const hostTmpFmt = path.join(hostOut, `${tmpName}.fmt`);
+  const hostTmpLog = path.join(hostOut, `${tmpName}.log`);
+  const runnerTmpTex = runner.kind === 'docker' ? `${runnerOut}/${tmpName}.tex` : hostTmpTex;
+  await fs.writeFile(hostTmpTex, preamble + FMT_SKIPPER, 'utf8');
 
   const dumpArgs = [
     '-ini',
     shellEscapeFlag(runner),
     '-interaction=nonstopmode',
-    `-jobname=${fmtName}`,
+    `-jobname=${tmpName}`,
     `-output-directory=${runnerOut}`,
     '&pdflatex',
-    runnerFmtTex,
+    runnerTmpTex,
   ];
   const res = await runner.run(id, 'pdflatex', dumpArgs, baseEnv, Math.min(45_000, COMPILE_TIMEOUT_MS));
-  await fs.rm(hostFmtTex, { force: true }).catch(() => {});
-  await fs.rm(path.join(hostOut, `${fmtName}.log`), { force: true }).catch(() => {});
+  await fs.rm(hostTmpTex, { force: true }).catch(() => {});
+  await fs.rm(hostTmpLog, { force: true }).catch(() => {});
 
-  if (res.code !== 0 || !existsSync(hostFmtFile)) {
+  if (res.code !== 0 || !existsSync(hostTmpFmt)) {
     unformattable.add(cacheKey);
-    await fs.rm(hostFmtFile, { force: true }).catch(() => {});
+    await fs.rm(hostTmpFmt, { force: true }).catch(() => {});
     return null;
   }
+
+  await fs.rename(hostTmpFmt, hostFmtFile);
+  // Clean up older format dumps only after the new `.fmt` is atomically in place.
+  const existing = await fs.readdir(hostOut).catch(() => []);
+  await Promise.all(
+    existing
+      .filter((n) => n.startsWith('latism_fmt_') && n !== `${fmtName}.fmt`)
+      .map((n) => fs.rm(path.join(hostOut, n), { force: true }).catch(() => {})),
+  );
   return runnerFmtBase;
+}
+
+/**
+ * Ensures a precompiled `.fmt` exists for `pdflatex` when the document has a static preamble
+ * (no `\input`/`\include` before `\begin{document}`). Returns the runner-visible format path without
+ * `.fmt` extension, or null when `.fmt` cannot be used.
+ */
+function ensurePreambleFormat(
+  id: string,
+  runner: TexRunner,
+  engine: Engine,
+  hostRoot: string,
+  hostOut: string,
+  runnerOut: string,
+  targetFile: string,
+  baseEnv: Record<string, string>,
+  files?: FileEntry[],
+): Promise<string | null> {
+  if (engine !== 'pdflatex') return Promise.resolve(null);
+  const prev = fmtJobs.get(id) ?? Promise.resolve(null);
+  const job = prev
+    .catch(() => null)
+    .then(() => buildPreambleFormat(id, runner, engine, hostRoot, hostOut, runnerOut, targetFile, baseEnv, files))
+    .finally(() => {
+      if (fmtJobs.get(id) === job) fmtJobs.delete(id);
+    });
+  fmtJobs.set(id, job);
+  return job;
 }
 
 // ---------------------------------------------------------------- compile queue & execution
@@ -462,7 +532,7 @@ async function runCompile(id: string, quick: boolean, requestedFile: string | nu
   const canDirectQuick = quick && existsSync(auxPath) && !filesChanged && !bibChanged;
   if (canDirectQuick) {
     const [auxBefore, tocBefore] = await Promise.all([fileHash(auxPath), fileHash(tocPath)]);
-    const fmtBase = await ensurePreambleFormat(id, runner, meta.engine, hostRoot, hostOut, out, targetFile, env);
+    const fmtBase = await ensurePreambleFormat(id, runner, meta.engine, hostRoot, hostOut, out, targetFile, env, files);
     let res = await runDirectPass(id, runner, meta.engine, out, jobName, targetFile, fmtBase, env);
     // Transparently retry without `-fmt` if the format failed to load (e.g. engine version mismatch).
     if (fmtBase && !res.timedOut && (!existsSync(logPath) || /Fatal format file error|cannot open format/i.test(res.output))) {
@@ -490,7 +560,7 @@ async function runCompile(id: string, quick: boolean, requestedFile: string | nu
     settled = timedOut || !/needed too many passes|Maximum runs of \S+ reached/.test(output);
     // Warm the preamble format in the background after a successful pdfLaTeX build so the next Ctrl+S is sub-second.
     if (!timedOut && meta.engine === 'pdflatex' && existsSync(pdfPath)) {
-      void ensurePreambleFormat(id, runner, meta.engine, hostRoot, hostOut, out, targetFile, env).catch(() => {});
+      void ensurePreambleFormat(id, runner, meta.engine, hostRoot, hostOut, out, targetFile, env, files).catch(() => {});
     }
   }
 
@@ -593,22 +663,39 @@ export async function outputPdfPath(id: string, targetFile?: string | null): Pro
   return (await findOutputPdf(id, targetFile))?.pdfPath ?? null;
 }
 
-/** Copies an existing compiled PDF to the new jobname when a .tex file is renamed. */
+/** Copies an existing compiled PDF (and updates `lastCompiledFile`) when a `.tex` file or folder is renamed. */
 export async function renameCompiledArtifacts(id: string, fromRel: string, toRel: string): Promise<void> {
-  if (!/\.tex$/i.test(fromRel) || !/\.tex$/i.test(toRel)) return;
   const out = buildDir(id);
-  const srcPdf = path.join(out, `${jobNameFor(fromRel)}.pdf`);
-  const dstPdf = path.join(out, `${jobNameFor(toRel)}.pdf`);
-  if (existsSync(srcPdf) && srcPdf !== dstPdf) {
-    await fs.copyFile(srcPdf, dstPdf).catch(() => {});
-  }
-  if (lastCompiledFile.get(id) === fromRel) {
-    lastCompiledFile.set(id, toRel);
+  const copyPdf = async (oldTex: string, newTex: string) => {
+    const srcPdf = path.join(out, `${jobNameFor(oldTex)}.pdf`);
+    const dstPdf = path.join(out, `${jobNameFor(newTex)}.pdf`);
+    if (existsSync(srcPdf) && srcPdf !== dstPdf) {
+      await fs.copyFile(srcPdf, dstPdf).catch(() => {});
+    }
+  };
+  const last = lastCompiledFile.get(id);
+  if (/\.tex$/i.test(fromRel) && /\.tex$/i.test(toRel)) {
+    await copyPdf(fromRel, toRel);
+    if (last === fromRel) lastCompiledFile.set(id, toRel);
+  } else if (!fromRel.includes('.') || !existsSync(path.join(out, `${jobNameFor(fromRel)}.pdf`))) {
+    // Folder rename (renameEntry has already moved the directory to `toRel`).
+    const files = await listFiles(id).catch(() => []);
+    for (const f of files) {
+      if (f.type === 'file' && /\.tex$/i.test(f.path) && f.path.startsWith(toRel + '/')) {
+        const oldPath = fromRel + f.path.slice(toRel.length);
+        await copyPdf(oldPath, f.path);
+      }
+    }
+    if (last && (last === fromRel || last.startsWith(fromRel + '/'))) {
+      lastCompiledFile.set(id, toRel + last.slice(fromRel.length));
+    }
   }
   clearSynctexCache(id);
 }
 
 export async function clearBuild(id: string): Promise<void> {
+  // Wait for any background `.fmt` dump so it never writes back after build/ is emptied.
+  await fmtJobs.get(id)?.catch(() => {});
   // Empty the folder rather than delete it: a running sandbox container has this very folder
   // mounted, and would keep writing into the deleted one.
   clearSynctexCache(id);

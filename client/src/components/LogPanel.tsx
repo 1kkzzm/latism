@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { CompileEntry, CompileResult } from '../api';
 import { Icon } from './Icon';
 import { Slug } from './Marks';
+import { copyText } from './Share';
 
 interface Props {
   result: CompileResult | null;
@@ -40,7 +41,13 @@ function hintFor(message: string): string | null {
 export function LogPanel({ result, entries: propEntries, onJump, onClose, onClearCache, onFixWithAi }: Props) {
   const [tab, setTab] = useState<'issues' | 'raw'>('issues');
   const [showTypesetting, setShowTypesetting] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const entries = propEntries ?? result?.entries ?? [];
+  const copyWithBadge = async (id: string, text: string) => {
+    await copyText(text);
+    setCopiedId(id);
+    window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
+  };
   const counts = {
     error: entries.filter((e) => e.level === 'error').length,
     warning: entries.filter((e) => e.level === 'warning').length,
@@ -72,6 +79,17 @@ export function LogPanel({ result, entries: propEntries, onJump, onClose, onClea
         <button role="tab" aria-selected={tab === 'raw'} className={`tab ${tab === 'raw' ? 'active' : ''}`} onClick={() => setTab('raw')}>Raw log</button>
         <span className="spacer" />
         {result && <span className="muted small tabular">{(result.durationMs / 1000).toFixed(1)}s</span>}
+        {tab === 'raw' && result && (
+          <button
+            type="button"
+            className="btn-small"
+            onClick={() => void copyWithBadge('raw', result.log || result.output)}
+            title="Copy raw TeX log"
+          >
+            <Icon name={copiedId === 'raw' ? 'check' : 'copy'} size={12} />
+            {copiedId === 'raw' ? 'Copied' : 'Copy log'}
+          </button>
+        )}
         {onClearCache && (
           <button className="btn-small" onClick={onClearCache} title="Delete auxiliary files (.aux, .toc…) and recompile from scratch">Clear cache</button>
         )}
@@ -121,6 +139,19 @@ export function LogPanel({ result, entries: propEntries, onJump, onClose, onClea
                       </span>
                     )}
                     {canJump && <span className="log-jump">Go to line</span>}
+                    <button
+                      type="button"
+                      className="icon-btn log-copy-btn"
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        const loc = e.file ? `${e.file}${e.line !== null ? `:${e.line}` : ''}: ` : '';
+                        void copyWithBadge(`e:${i}`, `${loc}${e.message}${e.content ? `\n${e.content}` : ''}`);
+                      }}
+                      aria-label="Copy message"
+                      title="Copy error message"
+                    >
+                      <Icon name={copiedId === `e:${i}` ? 'check' : 'copy'} size={12} />
+                    </button>
                     {e.level === 'error' && onFixWithAi && (
                       <button
                         type="button"

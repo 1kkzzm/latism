@@ -260,7 +260,12 @@ export async function createProjectFromFiles(
     docClass.find((f) => /(^|\/)main\.tex$/i.test(f.path))?.path ?? docClass[0]?.path ?? texFiles[0]?.path ?? 'main.tex';
   const usesFontspec = docClass.some((f) => /\\usepackage(\[[^\]]*\])?\{[^}]*fontspec/.test(f.data.toString('utf8')));
   const meta = await initProject(name, mainFile, usesFontspec ? 'xelatex' : 'pdflatex', owner);
-  await writeImported(meta.id, files);
+  try {
+    await writeImported(meta.id, files);
+  } catch (err) {
+    await fs.rm(projectDir(meta.id), { recursive: true, force: true }).catch(() => {});
+    throw err;
+  }
   return meta;
 }
 
@@ -384,13 +389,19 @@ export async function writeFileData(id: string, rel: string, data: Buffer): Prom
   return norm;
 }
 
-export async function renameEntry(id: string, from: string, to: string): Promise<{ from: string; to: string }> {
+export async function renameEntry(
+  id: string,
+  from: string,
+  to: string,
+  onBeforeRename?: () => void,
+): Promise<{ from: string; to: string }> {
   const src = resolveInProject(id, from);
   const dst = resolveInProject(id, to);
   if (!existsSync(src.abs)) throw new HttpError(404, `"${src.rel}" not found`);
   if (existsSync(dst.abs)) throw new HttpError(409, `"${dst.rel}" already exists`);
   if ((dst.rel + '/').startsWith(src.rel + '/')) throw new HttpError(400, 'Cannot move a folder into itself');
   await fs.mkdir(path.dirname(dst.abs), { recursive: true });
+  onBeforeRename?.();
   await fs.rename(src.abs, dst.abs);
   await mutateMeta(id, (meta) => {
     // Keep the main file pointer valid when it (or its folder) is moved.
@@ -426,12 +437,48 @@ export interface CitationDetail {
   venue?: string;
 }
 
+export interface OutlineItem {
+  file: string;
+  line: number;
+  level: number;
+  title: string;
+}
+
 export interface ProjectSymbols {
   labels: string[];
   citations: string[];
   commands: string[];
   labelDetails: Record<string, LabelDetail>;
   citationDetails: Record<string, CitationDetail>;
+  outline?: OutlineItem[];
+}
+
+const OUTLINE_LEVELS: Record<string, number> = {
+  part: 0,
+  chapter: 1,
+  section: 2,
+  subsection: 3,
+  subsubsection: 4,
+  paragraph: 5,
+  frametitle: 3,
+};
+
+function stripTexCommentsPreserveLines(text: string): string {
+  const lines = text.split('\n');
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li];
+    for (let i = 0; i < line.length; i++) {
+      if (line[i] === '\\') {
+        i++;
+        continue;
+      }
+      if (line[i] === '%') {
+        lines[li] = line.slice(0, i);
+        break;
+      }
+    }
+  }
+  return lines.join('\n');
 }
 
 function lineNumberAt(text: string, index: number): number {
@@ -503,21 +550,40 @@ function parseBibFields(block: string): Record<string, string> {
   return fields;
 }
 
-function extractBibEntryBlock(text: string, braceIdx: number): string {
-  let depth = 0;
-  let i = braceIdx;
-  while (i < text.length) {
-    if (text[i] === '{') depth++;
-    else if (text[i] === '}') {
-      depth--;
-      if (depth === 0) return text.slice(braceIdx + 1, i);
+function extractBibEntryBlock(text: string, openIdx: number, openCh: '{' | '(' = '{'): string {
+  const limit = Math.min(text.length, openIdx + 4000);
+  if (openCh === '{') {
+    let depth = 0;
+    for (let i = openIdx; i < text.length; i++) {
+      if (text[i] === '{') depth++;
+      else if (text[i] === '}') {
+        depth--;
+        if (depth === 0) return text.slice(openIdx + 1, i);
+      }
     }
-    i++;
+    return text.slice(openIdx + 1, limit);
   }
-  return text.slice(braceIdx + 1, Math.min(text.length, braceIdx + 2000));
+  let parenDepth = 1;
+  let braceDepth = 0;
+  for (let i = openIdx + 1; i < text.length; i++) {
+    if (text[i] === '\\') {
+      i++;
+      continue;
+    }
+    if (text[i] === '{') braceDepth++;
+    else if (text[i] === '}') braceDepth = Math.max(0, braceDepth - 1);
+    else if (braceDepth === 0) {
+      if (text[i] === '(') parenDepth++;
+      else if (text[i] === ')') {
+        parenDepth--;
+        if (parenDepth === 0) return text.slice(openIdx + 1, i);
+      }
+    }
+  }
+  return text.slice(openIdx + 1, limit);
 }
 
-/** Collects \label keys, bibliography keys, custom macros and hover details across the project. */
+/** Collects \label keys, bibliography keys, custom macros, hover details and project-wide outline. */
 export async function collectSymbols(id: string): Promise<ProjectSymbols> {
   const files = (await listFiles(id)).filter((f) => f.type === 'file');
   const labels = new Set<string>();
@@ -525,43 +591,55 @@ export async function collectSymbols(id: string): Promise<ProjectSymbols> {
   const commands = new Set<string>();
   const labelDetails: Record<string, LabelDetail> = {};
   const citationDetails: Record<string, CitationDetail> = {};
+  const texClean = new Map<string, string>();
   for (const f of files) {
     const lower = f.path.toLowerCase();
-    const isTexLike = lower.endsWith('.tex') || lower.endsWith('.sty') || lower.endsWith('.cls');
+    const isTex = lower.endsWith('.tex');
+    const isTexLike = isTex || lower.endsWith('.sty') || lower.endsWith('.cls');
     if (!isTexLike && !lower.endsWith('.bib')) continue;
     if ((f.size ?? 0) > 5 * 1024 * 1024) continue;
     const text = await fs.readFile(path.join(filesRoot(id), f.path), 'utf8');
     if (isTexLike) {
+      const clean = stripTexCommentsPreserveLines(text);
+      if (isTex) texClean.set(f.path, clean);
       const lines = text.split(/\r?\n/);
-      for (const m of text.matchAll(/\\label\{([^}]+)\}/g)) {
+      for (const m of clean.matchAll(/\\label\{([^}]+)\}/g)) {
         const key = m[1];
         labels.add(key);
         if (!labelDetails[key] && m.index !== undefined) {
-          const line = lineNumberAt(text, m.index);
+          const line = lineNumberAt(clean, m.index);
           labelDetails[key] = { file: f.path, line, context: labelContextSnippet(lines, line) };
         }
       }
-      for (const m of text.matchAll(/\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}([^\n]*)/g)) {
+      for (const m of clean.matchAll(/\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}([^\n]*)/g)) {
         const key = m[1];
         citations.add(key);
         if (!citationDetails[key] && m.index !== undefined) {
-          const line = lineNumberAt(text, m.index);
+          const line = lineNumberAt(clean, m.index);
           const inlineText = m[2].replace(/\s+/g, ' ').trim();
           citationDetails[key] = { file: f.path, line, ...(inlineText ? { title: inlineText.slice(0, 200) } : {}) };
         }
       }
-      for (const m of text.matchAll(/\\(?:newcommand|renewcommand|providecommand|DeclareMathOperator)\*?\{\\([a-zA-Z]+)\}/g)) {
+      for (const m of clean.matchAll(
+        /\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|NewDocumentCommand|RenewDocumentCommand|ProvideDocumentCommand|DeclareDocumentCommand|DeclarePairedDelimiterX?)\*?\{\\([a-zA-Z@]+)\}/g,
+      )) {
+        commands.add(m[1]);
+      }
+      for (const m of clean.matchAll(
+        /\\(?:newcommand|renewcommand|providecommand|DeclareRobustCommand|NewDocumentCommand|RenewDocumentCommand|ProvideDocumentCommand|DeclareDocumentCommand|def|gdef|edef|xdef|let)\*?\\([a-zA-Z@]+)/g,
+      )) {
         commands.add(m[1]);
       }
     } else {
-      for (const m of text.matchAll(/@(\w+)\s*\{\s*([^,\s]+)\s*,/g)) {
+      for (const m of text.matchAll(/@(\w+)\s*([{(])\s*([^,\s]+)\s*,/g)) {
         const entryType = m[1].toLowerCase();
         if (entryType === 'string' || entryType === 'preamble' || entryType === 'comment') continue;
-        const key = m[2];
+        const openCh = m[2] as '{' | '(';
+        const key = m[3];
         citations.add(key);
         if (!citationDetails[key] && m.index !== undefined) {
-          const braceIdx = text.indexOf('{', m.index);
-          const block = extractBibEntryBlock(text, braceIdx);
+          const openIdx = text.indexOf(openCh, m.index);
+          const block = extractBibEntryBlock(text, openIdx, openCh);
           const fields = parseBibFields(block);
           const year = fields.year ?? fields.date?.match(/\b\d{4}\b/)?.[0];
           const venue = fields.journal ?? fields.booktitle ?? fields.publisher ?? fields.school;
@@ -578,12 +656,55 @@ export async function collectSymbols(id: string): Promise<ProjectSymbols> {
       }
     }
   }
+
+  const outline: OutlineItem[] = [];
+  const meta = await readMeta(id).catch(() => null);
+  if (meta && kindOf(meta) === 'latex' && texClean.has(meta.mainFile)) {
+    const texSet = new Set(texClean.keys());
+    const visited = new Set<string>();
+    const outlineRe =
+      /\\(?:(part|chapter|section|subsection|subsubsection|paragraph|frametitle)\*?\s*(?:\[[^\]]*\])?\{([^}]*)\}|(?:input|include|subfile)\s*\{([^}]+)\})/g;
+    const walkOutline = (file: string) => {
+      if (visited.has(file)) return;
+      visited.add(file);
+      const src = texClean.get(file);
+      if (!src) return;
+      const fromDir = path.posix.dirname(file) === '.' ? '' : path.posix.dirname(file);
+      let line = 1;
+      let pos = 0;
+      for (const m of src.matchAll(outlineRe)) {
+        const idx = m.index ?? 0;
+        for (; pos < idx; pos++) if (src.charCodeAt(pos) === 10) line++;
+        if (m[1]) {
+          outline.push({ file, line, level: OUTLINE_LEVELS[m[1]], title: m[2].trim() || '(empty)' });
+        } else if (m[3]) {
+          const target = m[3].trim().replace(/^\.\//, '');
+          const candidates = target ? [target, ...(fromDir ? [path.posix.normalize(`${fromDir}/${target}`)] : [])] : [];
+          let resolved: string | undefined;
+          for (const b of candidates) {
+            if (texSet.has(b)) {
+              resolved = b;
+              break;
+            }
+            if (texSet.has(`${b}.tex`)) {
+              resolved = `${b}.tex`;
+              break;
+            }
+          }
+          if (resolved) walkOutline(resolved);
+        }
+      }
+    };
+    walkOutline(meta.mainFile);
+  }
+
   return {
     labels: [...labels].sort(),
     citations: [...citations].sort(),
     commands: [...commands].sort(),
     labelDetails,
     citationDetails,
+    ...(outline.length > 0 ? { outline } : {}),
   };
 }
 

@@ -117,6 +117,13 @@ export interface SyncTexPosition {
   height: number;
 }
 
+export class AuthExpiredError extends Error {
+  constructor(message = 'Your sign-in has expired. Reload the page to sign in again.') {
+    super(message);
+    this.name = 'AuthExpiredError';
+  }
+}
+
 async function errorOf(res: Response): Promise<Error> {
   let message = `Error ${res.status}`;
   try {
@@ -124,6 +131,7 @@ async function errorOf(res: Response): Promise<Error> {
   } catch {
     /* not JSON */
   }
+  if (res.status === 401) return new AuthExpiredError(message);
   return new Error(message);
 }
 
@@ -132,7 +140,7 @@ const signedOut = (res: Response) => res.type === 'opaqueredirect';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { redirect: 'manual', ...init });
-  if (signedOut(res)) throw new Error('Your sign-in has expired. Reload the page to sign in again.');
+  if (signedOut(res)) throw new AuthExpiredError();
   if (!res.ok) throw await errorOf(res);
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
@@ -184,12 +192,20 @@ export interface CitationDetail {
   venue?: string;
 }
 
+export interface OutlineItem {
+  file: string;
+  line: number;
+  level: number;
+  title: string;
+}
+
 export interface ProjectSymbolsResponse {
   labels: string[];
   citations: string[];
   commands?: string[];
   labelDetails?: Record<string, LabelDetail>;
   citationDetails?: Record<string, CitationDetail>;
+  outline?: OutlineItem[];
 }
 
 export interface SnapshotMeta {
@@ -283,6 +299,8 @@ export const api = {
     request<void>(`${p(id)}/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
   links: (id: string) => request<Record<string, NoteLink[]>>(`${p(id)}/links`),
   symbols: (id: string) => request<ProjectSymbolsResponse>(`${p(id)}/symbols`),
+  bibLookup: (id: string, query: string) =>
+    request<{ bibtex: string; key: string; source: 'doi' | 'arxiv' }>(`${p(id)}/bib-lookup`, json('POST', { query })),
   search: (id: string, query: string, limit = 80) =>
     request<SearchResult>(`${p(id)}/search?${new URLSearchParams({ q: query, limit: String(limit) })}`),
 
@@ -321,7 +339,7 @@ export const api = {
   /** Runs the AI assistant, reporting its progress until a "done" or "error" event. */
   assist: async (id: string, input: AssistInput, onEvent: (e: AssistEvent) => void, signal: AbortSignal) => {
     const res = await fetch(`${p(id)}/ai`, { ...json('POST', input), signal, redirect: 'manual' });
-    if (signedOut(res)) throw new Error('Your sign-in has expired. Reload the page to sign in again.');
+    if (signedOut(res)) throw new AuthExpiredError();
     if (!res.ok) throw await errorOf(res);
     const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = '';

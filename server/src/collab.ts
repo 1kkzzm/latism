@@ -312,10 +312,20 @@ export function flushProject(projectId: string) {
   for (const room of roomsUnder(projectId)) room.save();
 }
 
+/** Flushes and closes open rooms affected by a rename/move before the disk rename runs. */
+export function closeRoomsForMove(projectId: string, prefix: string) {
+  for (const room of roomsUnder(projectId, prefix)) room.close(CLOSE_MOVED, 'moved', true);
+}
+
+/** Moves persisted Yjs state along with a renamed/moved file or folder so Undo history survives. */
+export function moveCollabState(projectId: string, fromPrefix: string, toPrefix?: string) {
+  moveState(projectId, fromPrefix, toPrefix);
+}
+
 /** Saves and closes rooms affected by a rename/move; clients reopen under the new path with history intact. */
 export function closeForMove(projectId: string, prefix: string, toPrefix?: string) {
-  for (const room of roomsUnder(projectId, prefix)) room.close(CLOSE_MOVED, 'moved', true);
-  moveState(projectId, prefix, toPrefix);
+  closeRoomsForMove(projectId, prefix);
+  moveCollabState(projectId, prefix, toPrefix);
 }
 
 /** Closes rooms for deleted or overwritten files without saving pending edits. */

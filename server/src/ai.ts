@@ -149,6 +149,18 @@ export function assistantBusy(who: string): string | null {
   return null;
 }
 
+/** Synchronously checks capacity and reserves `who` before any async preamble/disk I/O. */
+export function acquireAssistant(who: string): string | null {
+  const busy = assistantBusy(who);
+  if (busy) return busy;
+  running.add(who);
+  return null;
+}
+
+export function releaseAssistant(who: string): void {
+  running.delete(who);
+}
+
 interface OmpMessage {
   role?: string;
   content?: { type: string; text?: string }[];

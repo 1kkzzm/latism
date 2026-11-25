@@ -109,8 +109,8 @@ export async function convertNoteToLatex(input: ExportToLatexInput): Promise<Exp
     let s = text;
     // Inline code (`...`)
     s = s.replace(/`([^`\n]+)`/g, (_m, code: string) => hold(`\\texttt{${escapeLatexText(code)}}`));
-    // Inline math ($...$, avoiding escaped \$ and empty $$)
-    s = s.replace(/(?<!\\)\$(?!\$)([^$\n]+?)(?<!\\)\$/g, (_m, math: string) => hold(`$${math}$`));
+    // Inline math ($...$, avoiding escaped \$, leading/trailing space currency like $5 and $10, and empty $$)
+    s = s.replace(/(?<!\\)\$(?!\$)(?!\s)(?:[^$\n]*?(?<!\s)|[^\s$])(?<!\\)\$(?!\d)/g, (_m, _g, _o) => hold(`$${_m.slice(1, -1)}$`));
     // Wikilink embeds and inline image references -> compact text note when inline inside a paragraph
     s = s.replace(/!\[\[([^\]\n]+)\]\]/g, (_m, inner: string) => {
       const name = path.posix.basename(inner.split('|')[0].trim());
@@ -121,7 +121,7 @@ export async function convertNoteToLatex(input: ExportToLatexInput): Promise<Exp
       if (/^https?:\/\//i.test(href) || /^mailto:/i.test(href)) {
         return hold(`\\href{${escapeUrl(href)}}{${convertInline(label)}}`);
       }
-      return convertInline(label);
+      return hold(convertInline(label));
     });
     // Wikilinks [[target#heading|alias]]
     s = s.replace(/\[\[([^\]]+)\]\]/g, (_m, inner: string) => {
@@ -300,7 +300,7 @@ export async function convertNoteToLatex(input: ExportToLatexInput): Promise<Exp
         '  \\centering',
         `  \\begin{tabular}{${spec}}`,
         '    \\toprule',
-        `    ${pad(headers.map((h) => `**${h.replace(/\*\*/g, '')}**`))}`,
+        `    ${pad(headers.map((h) => { const t = h.replace(/\*\*/g, '').trim(); return t ? `**${t}**` : ''; }))}`,
         '    \\midrule',
         ...rows.map((r) => `    ${pad(r)}`),
         '    \\bottomrule',
