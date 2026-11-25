@@ -5,6 +5,8 @@ import { Slug } from './Marks';
 
 interface Props {
   result: CompileResult | null;
+  /** Merged live + compile entries when available; falls back to `result.entries`. */
+  entries?: CompileEntry[];
   onJump: (file: string, line: number) => void;
   onClose: () => void;
   /** Omitted for viewers, who cannot rebuild. */
@@ -35,10 +37,10 @@ function hintFor(message: string): string | null {
   return null;
 }
 
-export function LogPanel({ result, onJump, onClose, onClearCache, onFixWithAi }: Props) {
+export function LogPanel({ result, entries: propEntries, onJump, onClose, onClearCache, onFixWithAi }: Props) {
   const [tab, setTab] = useState<'issues' | 'raw'>('issues');
   const [showTypesetting, setShowTypesetting] = useState(false);
-  const entries = result?.entries ?? [];
+  const entries = propEntries ?? result?.entries ?? [];
   const counts = {
     error: entries.filter((e) => e.level === 'error').length,
     warning: entries.filter((e) => e.level === 'warning').length,
@@ -78,8 +80,10 @@ export function LogPanel({ result, onJump, onClose, onClearCache, onFixWithAi }:
         </button>
       </div>
       <div className="log-body" role="tabpanel">
-        {!result && <div className="muted pad">Compile to see errors and warnings here.</div>}
-        {result && tab === 'issues' && (
+        {!result && entries.length === 0 && tab === 'issues' && (
+          <div className="muted pad">No syntax errors detected. Compile to build the PDF and check full TeX output.</div>
+        )}
+        {(result || entries.length > 0) && tab === 'issues' && (
           <>
             {visible.length === 0 && (
               <div className="log-ok">
@@ -149,7 +153,11 @@ export function LogPanel({ result, onJump, onClose, onClearCache, onFixWithAi }:
             )}
           </>
         )}
-        {result && tab === 'raw' && <pre className="log-raw">{result.log || result.output}</pre>}
+        {tab === 'raw' && (
+          result
+            ? <pre className="log-raw">{result.log || result.output}</pre>
+            : <div className="muted pad">Compile to see the raw TeX log.</div>
+        )}
       </div>
     </div>
   );

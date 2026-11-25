@@ -167,12 +167,23 @@ export function EditorPage({ projectId }: { projectId: string }) {
   }, [projectId]);
 
   const refreshFiles = useCallback(() => api.files(projectId).then(setFiles).catch(fail), [projectId, fail]);
+  const [symbolsLoaded, setSymbolsLoaded] = useState(false);
+  const [liveDiagnostics, setLiveDiagnostics] = useState<CompileEntry[]>([]);
   const refreshSymbols = useCallback(
-    () => api.symbols(projectId).then((s) => (symbols.current = s)).catch(() => {}),
+    () =>
+      api
+        .symbols(projectId)
+        .then((s) => {
+          symbols.current = s;
+          setSymbolsLoaded(true);
+        })
+        .catch(() => {}),
     [projectId],
   );
 
   useEffect(() => {
+    setSymbolsLoaded(false);
+    setLiveDiagnostics([]);
     loadProject().then((p) => {
       if (!p) return;
       const exists = (f: string | null) => f !== null && p.files.some((e) => e.path === f && e.type === 'file');
@@ -186,6 +197,10 @@ export function EditorPage({ projectId }: { projectId: string }) {
     refreshSymbols();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
+
+  useEffect(() => {
+    setLiveDiagnostics([]);
+  }, [activeFile]);
 
   useEffect(() => {
     if (project) document.title = `${project.name} – Latism`;
@@ -548,20 +563,25 @@ export function EditorPage({ projectId }: { projectId: string }) {
 
   // ------------------------------------------------------------ derived
 
-  const diagnostics = useMemo(
+  const compileDiagnostics = useMemo(
     () => (result?.entries ?? []).filter((e) => e.file === activeFile),
     [result, activeFile],
   );
-  const errorCount = result?.entries.filter((e) => e.level === 'error').length ?? 0;
-  const warningCount = result?.entries.filter((e) => e.level === 'warning').length ?? 0;
+  const activeLiveSupported = activeFile !== null && /\.(tex|bib)$/i.test(activeFile);
+  const allEntries = useMemo(() => {
+    const others = (result?.entries ?? []).filter((e) => !activeLiveSupported || e.file !== activeFile);
+    return activeLiveSupported ? [...liveDiagnostics, ...others] : (result?.entries ?? []);
+  }, [result, activeFile, activeLiveSupported, liveDiagnostics]);
+  const errorCount = allEntries.filter((e) => e.level === 'error').length;
+  const warningCount = allEntries.filter((e) => e.level === 'warning').length;
   const issues = useMemo(() => {
     const worst: Record<string, Severity> = {};
-    for (const e of result?.entries ?? []) {
+    for (const e of allEntries) {
       if (!e.file || e.level === 'typesetting') continue;
       if (e.level === 'error' || !worst[e.file]) worst[e.file] = e.level;
     }
     return worst;
-  }, [result]);
+  }, [allEntries]);
   const getSymbols = useCallback(
     () => ({ ...symbols.current, files: files.filter((f) => f.type === 'file').map((f) => f.path) }),
     [files],
@@ -951,7 +971,9 @@ export function EditorPage({ projectId }: { projectId: string }) {
               projectId={projectId}
               filePath={activeFile}
               user={user}
-              diagnostics={diagnostics}
+              diagnostics={compileDiagnostics}
+              symbolsLoaded={symbolsLoaded}
+              onLiveDiagnostics={setLiveDiagnostics}
               jump={jump}
               symbols={getSymbols}
               onCompile={quickCompile}
@@ -991,6 +1013,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
             {showLog && (
               <LogPanel
                 result={result}
+                entries={allEntries}
                 onJump={openFile}
                 onClose={() => setShowLog(false)}
                 onClearCache={
@@ -1013,7 +1036,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
           projectId={projectId}
           file={activeFile}
           target={assistTarget}
-          errors={diagnostics}
+          errors={activeLiveSupported ? liveDiagnostics : compileDiagnostics}
           extraErrors={assistInit?.extraErrors}
           initialInstruction={assistInit?.instruction}
           autoRun={assistInit?.autoRun}

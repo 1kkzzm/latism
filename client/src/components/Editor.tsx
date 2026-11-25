@@ -19,6 +19,7 @@ import type { CompileEntry } from '../api';
 import { wsUrl } from '../api';
 import { latexCompletion, latexLanguage, latexLanguageData, formattingKeymap, type ProjectSymbols } from '../editor/latex';
 import { latexHover } from '../editor/hover';
+import { lintBib, lintLatex, type LiveDiagnostic } from '../editor/lint';
 import { extractPastedImages } from '../editor/clipboard';
 import { ensurePackages } from '../editor/templates';
 import { diffLines, hunksOf } from '../diff';
@@ -142,6 +143,58 @@ function diagnosticSpan(
   };
 }
 
+interface TrackedCompile {
+  from: number;
+  to: number;
+  exact: boolean;
+  entry: CompileEntry;
+  touched: boolean;
+}
+
+const LEVEL_RANK: Record<CompileEntry['level'], number> = { error: 3, warning: 2, typesetting: 1 };
+
+function mergeDiagnostics(
+  doc: EditorState['doc'],
+  live: LiveDiagnostic[],
+  compileTracked: TrackedCompile[],
+): { cm: Diagnostic[]; entries: CompileEntry[] } {
+  const cm: Diagnostic[] = [];
+  const entries: CompileEntry[] = [];
+  const liveByLine = new Map<number, number>();
+
+  for (const d of live) {
+    if (d.line !== null) {
+      liveByLine.set(d.line, Math.max(liveByLine.get(d.line) ?? 0, LEVEL_RANK[d.level]));
+    }
+    cm.push({
+      from: d.from,
+      to: d.to,
+      severity: d.level === 'error' ? 'error' : d.level === 'warning' ? 'warning' : 'info',
+      markClass: !d.exact && d.level === 'error' ? 'cm-lintRange-line' : undefined,
+      message: d.message,
+    });
+    entries.push({ level: d.level, message: d.message, file: d.file, line: d.line, content: d.content });
+  }
+
+  for (const item of compileTracked) {
+    if (item.touched || item.from < 0 || item.to > doc.length || item.from > item.to) continue;
+    const curLine = doc.lineAt(item.from).number;
+    if ((liveByLine.get(curLine) ?? 0) >= LEVEL_RANK[item.entry.level]) continue;
+    cm.push({
+      from: item.from,
+      to: item.to,
+      severity: item.entry.level === 'error' ? 'error' : item.entry.level === 'warning' ? 'warning' : 'info',
+      markClass: !item.exact && item.entry.level === 'error' ? 'cm-lintRange-line' : undefined,
+      message: item.entry.message,
+    });
+    entries.push({ ...item.entry, line: curLine });
+  }
+
+  const order: Record<CompileEntry['level'], number> = { error: 0, warning: 1, typesetting: 2 };
+  entries.sort((a, b) => order[a.level] - order[b.level] || (a.line ?? 0) - (b.line ?? 0));
+  return { cm, entries };
+}
+
 interface Props {
   projectId: string;
   filePath: string;
@@ -150,6 +203,8 @@ interface Props {
   /** Change `nonce` to move the cursor to `line` again. */
   jump: { line: number; nonce: number } | null;
   symbols: () => ProjectSymbols;
+  symbolsLoaded?: boolean;
+  onLiveDiagnostics?: (entries: CompileEntry[]) => void;
   onCompile: () => void;
   onLocalEdit: () => void;
   onText: (text: string) => void;
@@ -170,13 +225,46 @@ interface Props {
 export const Editor = memo(function Editor(props: Props) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const compileTrackedRef = useRef<TrackedCompile[]>([]);
+  const prevDiagRef = useRef<{ diagnostics: CompileEntry[]; synced: boolean }>({ diagnostics: [], synced: false });
+  const suppressedCursorRef = useRef<number | null>(null);
   const [synced, setSynced] = useState(false);
   // Callbacks change on every render; keep the latest in a ref so the editor is not rebuilt.
   const cb = useRef(props);
   cb.current = props;
 
+  const runLiveLintRef = useRef<(view: EditorView) => void>(() => {});
+  runLiveLintRef.current = (view: EditorView) => {
+    const { doc, selection } = view.state;
+    const text = doc.toString();
+    const filePath = cb.current.filePath;
+    const cursorPos = selection.main.head;
+    let live: LiveDiagnostic[] = [];
+    if (/\.tex$/i.test(filePath)) {
+      live = lintLatex(text, {
+        filePath,
+        symbols: cb.current.symbols(),
+        symbolsLoaded: !!cb.current.symbolsLoaded,
+        cursorPos,
+      });
+      const sliceBefore = doc.sliceString(Math.max(0, cursorPos - 32), cursorPos);
+      suppressedCursorRef.current = /\\[a-zA-Z@]+$/.test(sliceBefore) ? cursorPos : null;
+    } else if (/\.bib$/i.test(filePath)) {
+      live = lintBib(text, filePath);
+      suppressedCursorRef.current = null;
+    } else {
+      suppressedCursorRef.current = null;
+    }
+    const { cm, entries } = mergeDiagnostics(doc, live, compileTrackedRef.current);
+    view.dispatch(setDiagnostics(view.state, cm));
+    cb.current.onLiveDiagnostics?.(entries);
+  };
+
   useEffect(() => {
     setSynced(false);
+    compileTrackedRef.current = [];
+    prevDiagRef.current = { diagnostics: [], synced: false };
+    suppressedCursorRef.current = null;
     const ydoc = new Y.Doc();
     const ytext = ydoc.getText('content');
     const room = `${props.projectId}/${encodeURIComponent(props.filePath)}`;
@@ -328,17 +416,36 @@ export const Editor = memo(function Editor(props: Props) {
         EditorView.updateListener.of((update) => {
           if (update.docChanged && tracked) tracked.changes = tracked.changes.compose(update.changes);
           if (update.docChanged) {
+            // Map cached compile diagnostics across edits and drop any whose span was edited.
+            const maxLen = update.startState.doc.length;
+            for (const item of compileTrackedRef.current) {
+              if (item.touched) continue;
+              const touchFrom = Math.max(0, item.from - 1);
+              const touchTo = Math.min(maxLen, item.to + 1);
+              if (update.changes.touchesRange(touchFrom, touchTo)) {
+                item.touched = true;
+              } else {
+                item.from = update.changes.mapPos(item.from, 1);
+                item.to = update.changes.mapPos(item.to, -1);
+              }
+            }
             // Local edits carry a user event; changes from collaborators do not.
             if (update.transactions.some((tr) => tr.annotation(Transaction.userEvent) !== undefined)) {
               cb.current.onLocalEdit();
             }
             window.clearTimeout(textTimer);
-            textTimer = window.setTimeout(() => cb.current.onText(update.state.doc.toString()), 300);
+            textTimer = window.setTimeout(() => {
+              cb.current.onText(update.state.doc.toString());
+              if (viewRef.current) runLiveLintRef.current(viewRef.current);
+            }, 300);
           }
           if (update.selectionSet || update.docChanged) {
             const head = update.state.selection.main.head;
             const line = update.state.doc.lineAt(head);
             cb.current.onCursor(line.number, head - line.from);
+            if (!update.docChanged && suppressedCursorRef.current !== null && head !== suppressedCursorRef.current) {
+              if (viewRef.current) runLiveLintRef.current(viewRef.current);
+            }
           }
         }),
       ],
@@ -424,26 +531,23 @@ export const Editor = memo(function Editor(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.projectId, props.filePath, props.user.name, props.user.color, props.readOnly]);
 
-  // Show compile errors/warnings for this file inline.
+  // Show live syntax/project diagnostics merged with unedited compile errors/warnings.
   useEffect(() => {
     const view = viewRef.current;
     if (!view || !synced) return;
-    const doc = view.state.doc;
-    const diagnostics: Diagnostic[] = props.diagnostics
-      .filter((e) => e.line !== null && e.line >= 1 && e.line <= doc.lines)
-      .map((e) => {
-        const line = doc.line(e.line!);
-        const span = diagnosticSpan(line, e);
-        return {
-          from: span.from,
-          to: span.to,
-          severity: e.level === 'error' ? 'error' : e.level === 'warning' ? 'warning' : 'info',
-          markClass: !span.exact && e.level === 'error' ? 'cm-lintRange-line' : undefined,
-          message: e.message,
-        };
-      });
-    view.dispatch(setDiagnostics(view.state, diagnostics));
-  }, [props.diagnostics, synced]);
+    if (prevDiagRef.current.diagnostics !== props.diagnostics || !prevDiagRef.current.synced) {
+      prevDiagRef.current = { diagnostics: props.diagnostics, synced };
+      const doc = view.state.doc;
+      compileTrackedRef.current = props.diagnostics
+        .filter((e) => e.line !== null && e.line >= 1 && e.line <= doc.lines)
+        .map((e) => {
+          const line = doc.line(e.line!);
+          const span = diagnosticSpan(line, e);
+          return { from: span.from, to: span.to, exact: span.exact, entry: e, touched: false };
+        });
+    }
+    runLiveLintRef.current(view);
+  }, [props.diagnostics, props.symbolsLoaded, props.symbols, synced]);
 
   // Jump to a line (from the log, outline or SyncTeX) once the document has loaded.
   useEffect(() => {
