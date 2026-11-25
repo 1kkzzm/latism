@@ -7,7 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import multer from 'multer';
 import AdmZip from 'adm-zip';
-import { ACCESS_TEAM_DOMAIN, ADMIN_EMAILS, AI_MODEL, CLIENT_DIST, HOST, MAX_UPLOAD_BYTES, PORT, PROJECTS_DIR } from './config.js';
+import {
+  ACCESS_TEAM_DOMAIN, ADMIN_EMAILS, AI_MODEL, CLIENT_DIST, HOST, MAX_UPLOAD_BYTES, PORT, PROJECTS_DIR,
+  TEX_CPUS, TEX_MEMORY,
+} from './config.js';
 import {
   AI_MAX_CHARS, acquireAssistant, assistantVersion, preambleOf, releaseAssistant, runAssistant,
   type AssistEvent, type AssistRequest,
@@ -35,8 +38,8 @@ import {
   protectedResourceMetadata, redirectWith, registerClient, siteOrigin, type AuthorizeRequest,
 } from './oauth.js';
 import {
-  checkTexInstallation, clearBuild, compileProject, findOutputPdf, renameCompiledArtifacts, synctexForward,
-  synctexReverse,
+  checkTexInstallation, clearBuild, compileProject, findOutputPdf, getCompileQueueStats, renameCompiledArtifacts,
+  synctexForward, synctexReverse,
 } from './compile.js';
 import { cleanupContainers, removeContainer, stopAllContainersSync, texRunner, warmFontCaches } from './sandbox.js';
 import {
@@ -229,19 +232,29 @@ api.get('/info', async (_req, res) => {
           .filter((a) => a && a.family === 'IPv4' && !a.internal)
           .map((a) => a!.address)
       : [];
-  res.json({ addresses, port: PORT, tex: await checkTexInstallation() });
+  res.json({
+    addresses,
+    port: PORT,
+    tex: await checkTexInstallation(),
+    compile: { ...getCompileQueueStats(), cpus: TEX_CPUS, memory: TEX_MEMORY },
+  });
 });
 
 api.get('/templates', async (_req, res) => res.json(await listTemplates()));
 
 api.get('/projects', async (_req, res) => {
   const user = userOf(res);
-  const visible = [];
-  for (const p of await listProjects()) {
+  const visible = (await listProjects()).flatMap((p) => {
     const role = roleFor(p, user);
-    if (role) visible.push({ ...p, role });
-  }
-  res.json(visible);
+    return role ? [{ ...p, role }] : [];
+  });
+  const enriched = await Promise.all(
+    visible.map(async (p) => ({
+      ...p,
+      hasPdf: kindOf(p) === 'latex' ? (await findOutputPdf(p.id)) !== null : false,
+    })),
+  );
+  res.json(enriched);
 });
 
 api.post('/projects', async (req, res) => {

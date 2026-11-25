@@ -1,3 +1,4 @@
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -61,10 +62,30 @@ export const TEX_IMAGE = process.env.TEX_IMAGE || 'texlive/texlive:latest';
 /** Host fonts made visible (read-only) inside the sandbox, e.g. Times New Roman. Empty to disable. */
 export const TEX_HOST_FONTS =
   process.env.TEX_HOST_FONTS ?? (process.platform === 'win32' ? 'C:\\Windows\\Fonts' : '');
+const defaultConcurrency = Math.max(
+  1,
+  typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length,
+);
+const parsedMaxConcurrent = Number.parseInt(process.env.TEX_MAX_CONCURRENT ?? '', 10);
+/** Maximum concurrent TeX compiles across all projects on the server. */
+export const TEX_MAX_CONCURRENT =
+  Number.isFinite(parsedMaxConcurrent) && parsedMaxConcurrent > 0 ? parsedMaxConcurrent : defaultConcurrency;
+
+/** Computes a safe per-container memory limit leaving at least 25% (min 1 GB) for the host & Node. */
+export function defaultTexMemory(totalBytes: number, maxConcurrent: number): string {
+  const totalMb = Math.floor(totalBytes / (1024 * 1024));
+  const reserveMb = Math.max(1024, Math.floor(totalMb * 0.25));
+  const usableMb = Math.max(512, totalMb - reserveMb);
+  const perJobMb = Math.floor(usableMb / Math.max(1, maxConcurrent));
+  const rounded = Math.floor(perJobMb / 128) * 128;
+  const clamped = Math.min(2048, Math.max(512, rounded));
+  return clamped % 1024 === 0 ? `${clamped / 1024}g` : `${clamped}m`;
+}
+
 /** A project's container is removed after this many minutes without a compile. */
 export const TEX_IDLE_MINUTES = Number(process.env.TEX_IDLE_MINUTES ?? 20);
-export const TEX_MEMORY = process.env.TEX_MEMORY || '2g';
-export const TEX_CPUS = process.env.TEX_CPUS || '2';
+export const TEX_MEMORY = process.env.TEX_MEMORY || defaultTexMemory(os.totalmem(), TEX_MAX_CONCURRENT);
+export const TEX_CPUS = process.env.TEX_CPUS || '1';
 
 /** Emails that can see and manage every project (comma separated). */
 export const ADMIN_EMAILS = new Set(

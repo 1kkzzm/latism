@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../router';
-import { api, AuthExpiredError, canEdit, canManage, kindOf, zipUrl, type ProjectKind, type ProjectMeta, type TemplateInfo } from '../api';
+import {
+  api, AuthExpiredError, canEdit, canManage, kindOf, zipUrl,
+  type AuthMode, type ProjectKind, type ProjectMeta, type TemplateInfo,
+} from '../api';
 import { Modal, useDialog } from '../components/Dialog';
 import { ConnectAiDialog } from '../components/ConnectAi';
 import { ImportGitHubDialog } from '../components/GitHub';
 import { SnapshotsDialog } from '../components/Snapshots';
 import { Icon } from '../components/Icon';
 import { AppearanceToggle, Wordmark } from '../components/Marks';
-import { signInUrl, signOut, signOutUrl, useSession } from '../session';
+import { nameFromEmail, signInUrl, signOut, signOutUrl, useSession } from '../session';
 import { displayName, useUser } from '../user';
 import { foldText } from '../vault/links';
 
+const ENGINE_LABEL = { pdflatex: 'pdfLaTeX', xelatex: 'XeLaTeX', lualatex: 'LuaLaTeX' } as const;
 const PINNED_KEY = 'latism:pinned-projects';
 const SORT_KEY = 'latism:list-sort';
+const VIEW_KEY = 'latism:list-view';
 
 function loadPinned(): Set<string> {
   try {
@@ -33,7 +38,13 @@ function loadSort(): 'updated' | 'name' {
   }
 }
 
-const ENGINE_LABEL = { pdflatex: 'pdfLaTeX', xelatex: 'XeLaTeX', lualatex: 'LuaLaTeX' } as const;
+function loadView(): 'list' | 'grid' {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'list';
+  } catch {
+    return 'list';
+  }
+}
 
 function relativeTime(iso: string): string {
   const diff = (Date.now() - new Date(iso).getTime()) / 1000;
@@ -64,6 +75,14 @@ const SECTION = {
 
 export const openUrl = (p: { id: string; kind?: ProjectKind }) => `/${SECTION[kindOf(p)].open}/${p.id}`;
 
+type CompileRuntimeInfo = {
+  max: number;
+  running: number;
+  queued: number;
+  cpus: string;
+  memory: string;
+};
+
 export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   const sec = SECTION[section];
   const dialog = useDialog();
@@ -72,9 +91,11 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
   const [templates, setTemplates] = useState<TemplateInfo[]>([]);
   const [texInfo, setTexInfo] = useState<string | null | undefined>(undefined);
+  const [compileInfo, setCompileInfo] = useState<CompileRuntimeInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [authExpired, setAuthExpired] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [createTemplateId, setCreateTemplateId] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [historyProject, setHistoryProject] = useState<ProjectMeta | null>(null);
@@ -84,6 +105,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   const [pinnedIds, setPinnedIds] = useState<Set<string>>(loadPinned);
   const [ownerFilter, setOwnerFilter] = useState<'all' | 'mine' | 'shared'>('all');
   const [sortBy, setSortBy] = useState<'updated' | 'name'>(loadSort);
+  const [viewMode, setViewMode] = useState<'list' | 'grid'>(loadView);
 
   const togglePin = useCallback((id: string) => {
     setPinnedIds((prev) => {
@@ -114,7 +136,26 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   useEffect(() => {
     load();
     api.templates().then(setTemplates).catch(() => {});
-    api.info().then((i) => setTexInfo(i.tex)).catch(() => setTexInfo(null));
+    api
+      .info()
+      .then((i) => {
+        setTexInfo(i.tex);
+        setCompileInfo(i.compile ?? null);
+      })
+      .catch(() => setTexInfo(null));
+  }, []);
+
+  // Press `?` on the dashboard to open the workspace guide.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      e.preventDefault();
+      setGuideOpen(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
   const open = (p: ProjectMeta) => navigate(openUrl(p));
@@ -172,10 +213,18 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
     }
   };
 
+  const counts = useMemo(
+    () => ({
+      latex: (projects ?? []).filter((p) => kindOf(p) === 'latex').length,
+      vault: (projects ?? []).filter((p) => kindOf(p) === 'vault').length,
+    }),
+    [projects],
+  );
   const mine = useMemo(() => (projects ?? []).filter((p) => kindOf(p) === section), [projects, section]);
   const hasShared = useMemo(() => mine.some((p) => p.role === 'editor' || p.role === 'viewer'), [mine]);
   const activeOwnerFilter = hasShared ? ownerFilter : 'all';
   const foldedQuery = foldText(query.trim());
+
   const filtered = useMemo(() => {
     const list = mine.filter((p) => {
       if (activeOwnerFilter === 'mine' && (p.role === 'editor' || p.role === 'viewer')) return false;
@@ -191,8 +240,121 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
       return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
     });
   }, [mine, activeOwnerFilter, foldedQuery, pinnedIds, sortBy]);
+
+  const shelfItems = useMemo(
+    () =>
+      [...mine]
+        .sort((a, b) => {
+          const ap = pinnedIds.has(a.id) ? 0 : 1;
+          const bp = pinnedIds.has(b.id) ? 0 : 1;
+          if (ap !== bp) return ap - bp;
+          return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+        })
+        .slice(0, 3),
+    [mine, pinnedIds],
+  );
+
+  const sectionTemplates = useMemo(() => templates.filter((t) => kindOf(t) === section), [templates, section]);
+  const showShelf = mine.length > 0 && !foldedQuery && activeOwnerFilter === 'all';
   // Signed in but not invited yet: nothing to start, only what gets shared later.
   const canCreate = session.canCreate !== false;
+
+  const openNewWithTemplate = (templateId: string | null) => {
+    setCreateTemplateId(templateId);
+    setCreating(true);
+  };
+
+  const switchViewMode = (mode: 'list' | 'grid') => {
+    setViewMode(mode);
+    try {
+      localStorage.setItem(VIEW_KEY, mode);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const renderSubline = (p: ProjectMeta) => {
+    if ((p.role === 'editor' || p.role === 'viewer') && p.owner) {
+      return (
+        <span className="project-sub">
+          Shared by {p.owner}
+          {p.role === 'viewer' && ' · View only'}
+        </span>
+      );
+    }
+    if (p.role === 'admin' && p.owner) return <span className="project-sub">Owned by {p.owner}</span>;
+    if (session.auth !== 'none' && !p.owner) {
+      return (
+        <span className="project-sub">
+          No owner yet
+          {session.admin && (
+            <>
+              {' · '}
+              <button className="link-btn" onClick={() => claim(p)} title="Make this project yours so you can share it">
+                Claim it
+              </button>
+            </>
+          )}
+        </span>
+      );
+    }
+    return null;
+  };
+
+  const renderActions = (p: ProjectMeta) => (
+    <>
+      <button
+        className={`row-action ${pinnedIds.has(p.id) ? 'pinned' : ''}`}
+        onClick={() => togglePin(p.id)}
+        aria-pressed={pinnedIds.has(p.id)}
+        aria-label={pinnedIds.has(p.id) ? `Unpin ${p.name}` : `Pin ${p.name}`}
+        title={pinnedIds.has(p.id) ? 'Unpin' : 'Pin to top'}
+      >
+        <Icon name="star" />
+      </button>
+      {canEdit(p.role) && (
+        <button className="row-action" onClick={() => rename(p)} aria-label={`Rename ${p.name}`} title="Rename">
+          <Icon name="pencil" />
+        </button>
+      )}
+      <button
+        className="row-action"
+        onClick={() => setHistoryProject(p)}
+        aria-label={`Version history of ${p.name}`}
+        title="Version history"
+      >
+        <Icon name="history" />
+      </button>
+      {section === 'vault' && canCreate && (
+        <button
+          className="row-action"
+          disabled={exportingId === p.id}
+          onClick={() => void exportVault(p)}
+          aria-label={`Export ${p.name} to LaTeX`}
+          title="Export main note to a LaTeX project"
+        >
+          <Icon name="pdf" />
+        </button>
+      )}
+      <button className="row-action" onClick={() => duplicate(p)} aria-label={`Duplicate ${p.name}`} title="Duplicate">
+        <Icon name="copy" />
+      </button>
+      <a className="row-action" href={zipUrl(p.id)} aria-label={`Download ${p.name} as .zip`} title="Download .zip">
+        <Icon name="download" />
+      </a>
+      {canManage(p.role) ? (
+        <button className="row-action danger" onClick={() => remove(p)} aria-label={`Delete ${p.name}`} title="Delete">
+          <Icon name="trash" />
+        </button>
+      ) : (
+        <button className="row-action danger" onClick={() => leave(p)} aria-label={`Leave ${p.name}`} title="Leave project">
+          <Icon name="leave" />
+        </button>
+      )}
+    </>
+  );
+
+  const accountLabel = session.email ? nameFromEmail(session.email) : (displayName(user) || 'Workspace');
 
   return (
     <div className="list-page">
@@ -203,51 +365,35 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
             <p className="muted">{sec.blurb}</p>
           </div>
         </div>
-        {session.email && (
-          <div className="account">
-            <span className="account-email" title="Signed in">{session.email}</span>
-            <a
-              className="account-signout"
-              href={signOutUrl(session.auth)}
-              onClick={(e) => {
-                if (session.auth !== 'google' || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                e.preventDefault();
-                void signOut(session.auth);
-              }}
-            >
-              Sign out
-            </a>
-          </div>
-        )}
         <div className="list-actions">
           <AppearanceToggle className="btn btn-icon" />
-          <button className="btn" onClick={() => setGuideOpen(true)} title="Shortcuts, gestures and workspace features">
-            <Icon name="bulb" />
-            Guide
-          </button>
-          <button className="btn" onClick={() => setConnecting(true)} title="Let Claude, ChatGPT or Codex work in your projects">
-            <Icon name="sparkle" />
-            Connect AI
-          </button>
           {canCreate && (
             <>
               <button className="btn" onClick={() => setFromGithub(true)} title={`Import a GitHub repository as a ${sec.noun}`}>
                 <Icon name="github" />
                 GitHub
               </button>
-              <button className="btn btn-primary" onClick={() => setCreating(true)}>
+              <button className="btn btn-primary" onClick={() => openNewWithTemplate(null)}>
                 <Icon name="plus" />
                 New {sec.noun}
               </button>
             </>
           )}
+          <AccountMenu
+            email={session.email}
+            auth={session.auth}
+            label={accountLabel}
+            onGuide={() => setGuideOpen(true)}
+            onConnectAi={() => setConnecting(true)}
+          />
         </div>
       </header>
 
       <nav className="section-tabs" aria-label="Sections">
         {(Object.keys(SECTION) as ProjectKind[]).map((k) => (
           <a key={k} className="section-tab" href={SECTION[k].route} aria-current={k === section ? 'page' : undefined}>
-            {SECTION[k].tab}
+            <span>{SECTION[k].tab}</span>
+            {projects !== null && <span className="section-tab-count tabular">{counts[k]}</span>}
           </a>
         ))}
       </nav>
@@ -275,6 +421,56 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
       )}
 
       <main className="list-main">
+        {showShelf && (
+          <section className="folio-shelf" aria-label="Continue working">
+            <div className="folio-shelf-head">
+              <h2 className="folio-heading">Continue working</h2>
+              <span className="muted small">Pinned &amp; recently updated</span>
+            </div>
+            <div className="folio-grid">
+              {shelfItems.map((p, idx) => {
+                const pinned = pinnedIds.has(p.id);
+                return (
+                  <article key={p.id} className={`folio-card ${pinned ? 'pinned' : ''}`}>
+                    <div className="folio-top">
+                      <span className="folio-index tabular">{String(idx + 1).padStart(2, '0')}</span>
+                      <button
+                        className={`row-action ${pinned ? 'pinned' : ''}`}
+                        onClick={() => togglePin(p.id)}
+                        aria-pressed={pinned}
+                        aria-label={pinned ? `Unpin ${p.name}` : `Pin ${p.name}`}
+                        title={pinned ? 'Unpin' : 'Pin to top'}
+                      >
+                        <Icon name="star" />
+                      </button>
+                    </div>
+                    <div className="folio-title-wrap">
+                      <a className="folio-link" href={openUrl(p)}>{p.name}</a>
+                      {renderSubline(p)}
+                    </div>
+                    <div className="folio-meta">
+                      {section === 'latex' ? (
+                        <span className="engine-badge">{ENGINE_LABEL[p.engine]}</span>
+                      ) : (
+                        <span className="engine-badge">Markdown vault</span>
+                      )}
+                      {section === 'latex' && p.hasPdf && (
+                        <span className="pdf-ready-badge" title="Compiled PDF available">
+                          <span className="pdf-dot" aria-hidden="true" />
+                          PDF
+                        </span>
+                      )}
+                      <span className="folio-time muted small tabular" title={new Date(p.updatedAt).toLocaleString()}>
+                        {relativeTime(p.updatedAt)}
+                      </span>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {mine.length > 0 && (
           <div className="list-controls">
             <label className="search">
@@ -319,31 +515,85 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
               <option value="updated">Last modified</option>
               <option value="name">Name (A–Z)</option>
             </select>
+            <div className="view-toggle" role="group" aria-label="Layout">
+              <button
+                type="button"
+                className={`icon-btn ${viewMode === 'list' ? 'active' : ''}`}
+                aria-pressed={viewMode === 'list'}
+                onClick={() => switchViewMode('list')}
+                aria-label="List view"
+                title="List view"
+              >
+                <Icon name="list" size={15} />
+              </button>
+              <button
+                type="button"
+                className={`icon-btn ${viewMode === 'grid' ? 'active' : ''}`}
+                aria-pressed={viewMode === 'grid'}
+                onClick={() => switchViewMode('grid')}
+                aria-label="Grid view"
+                title="Grid view"
+              >
+                <Icon name="grid" size={15} />
+              </button>
+            </div>
           </div>
         )}
+
         {projects === null && <p className="muted">Loading…</p>}
+
         {projects && mine.length === 0 && canCreate && (
-          <div className="empty-state">
+          <div className="empty-state empty-editorial">
             <h2>No {sec.noun}s yet</h2>
             <p className="muted">
               {section === 'vault'
-                ? 'A vault is a folder of Markdown notes that link to each other. Start an empty one, or import a .zip or .md file.'
-                : 'Create your first project from a template, or import a .zip archive or .tex file.'}
+                ? 'A vault is a folder of Markdown notes that link to each other. Start from a template, or import a repository.'
+                : 'Start directly from a typeset template below, drop a .zip/.tex archive, or import from GitHub.'}
             </p>
+            {sectionTemplates.length > 0 && (
+              <div className="starter-grid">
+                {sectionTemplates.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className="starter-card"
+                    onClick={() => openNewWithTemplate(t.id)}
+                  >
+                    <TemplateMiniPreview id={t.id} />
+                    <span className="starter-name">{t.name}</span>
+                    <span className="starter-desc">{t.description}</span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="starter-card"
+                  onClick={() => setFromGithub(true)}
+                >
+                  <div className="starter-preview starter-preview-icon" aria-hidden="true">
+                    <Icon name="github" size={22} />
+                  </div>
+                  <span className="starter-name">Import from GitHub</span>
+                  <span className="starter-desc">Clone an existing repository with push &amp; pull sync.</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
+
         {projects && mine.length === 0 && !canCreate && (
           <div className="empty-state">
             <h2>Nothing here yet</h2>
             <p className="muted">Sign in to start projects of your own. Projects shared with your email appear here.</p>
           </div>
         )}
+
         {mine.length > 0 && filtered.length === 0 && (
           <p className="muted no-results">
             {query.trim() ? `No ${sec.noun} matches “${query.trim()}”.` : `No ${sec.noun} matches the selected filter.`}
           </p>
         )}
-        {filtered.length > 0 && (
+
+        {filtered.length > 0 && viewMode === 'list' && (
           <div className={`project-table ${section === 'vault' ? 'vaults' : ''}`} role="table" aria-label={section === 'vault' ? 'Vaults' : 'Projects'}>
             <div className="project-row project-head" role="row">
               <span role="columnheader">{section === 'vault' ? 'Vault' : 'Project'}</span>
@@ -352,89 +602,97 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
               <span role="columnheader" className="sr-only">Actions</span>
             </div>
             {filtered.map((p) => (
-              <div key={p.id} className="project-row" role="row">
+              <div key={p.id} className={`project-row ${pinnedIds.has(p.id) ? 'pinned' : ''}`} role="row">
                 <span role="cell" className="project-title">
                   <a className="project-link" href={openUrl(p)}>{p.name}</a>
-                  {(p.role === 'editor' || p.role === 'viewer') && p.owner && (
-                    <span className="project-sub">
-                      Shared by {p.owner}
-                      {p.role === 'viewer' && ' · View only'}
-                    </span>
-                  )}
-                  {p.role === 'admin' && p.owner && <span className="project-sub">Owned by {p.owner}</span>}
-                  {session.auth !== 'none' && !p.owner && (
-                    <span className="project-sub">
-                      No owner yet
-                      {session.admin && (
-                        <>
-                          {' · '}
-                          <button className="link-btn" onClick={() => claim(p)} title="Make this project yours so you can share it">
-                            Claim it
-                          </button>
-                        </>
-                      )}
-                    </span>
-                  )}
+                  {renderSubline(p)}
                 </span>
-                {section === 'latex' && <span role="cell" className="muted project-engine">{ENGINE_LABEL[p.engine]}</span>}
+                {section === 'latex' && (
+                  <span role="cell" className="project-engine">
+                    <span className="engine-badge">{ENGINE_LABEL[p.engine]}</span>
+                    {p.hasPdf && <span className="pdf-dot" title="Compiled PDF available" aria-label="Compiled PDF available" />}
+                  </span>
+                )}
                 <span role="cell" className="muted project-time tabular" title={new Date(p.updatedAt).toLocaleString()}>
                   {relativeTime(p.updatedAt)}
                 </span>
                 <span role="cell" className="row-actions">
-                  <button
-                    className={`row-action ${pinnedIds.has(p.id) ? 'pinned' : ''}`}
-                    onClick={() => togglePin(p.id)}
-                    aria-pressed={pinnedIds.has(p.id)}
-                    aria-label={pinnedIds.has(p.id) ? `Unpin ${p.name}` : `Pin ${p.name}`}
-                    title={pinnedIds.has(p.id) ? 'Unpin' : 'Pin to top'}
-                  >
-                    <Icon name="star" />
-                  </button>
-                  {canEdit(p.role) && (
-                    <button className="row-action" onClick={() => rename(p)} aria-label={`Rename ${p.name}`} title="Rename">
-                      <Icon name="pencil" />
-                    </button>
-                  )}
-                  <button
-                    className="row-action"
-                    onClick={() => setHistoryProject(p)}
-                    aria-label={`Version history of ${p.name}`}
-                    title="Version history"
-                  >
-                    <Icon name="history" />
-                  </button>
-                  {section === 'vault' && canCreate && (
-                    <button
-                      className="row-action"
-                      disabled={exportingId === p.id}
-                      onClick={() => void exportVault(p)}
-                      aria-label={`Export ${p.name} to LaTeX`}
-                      title="Export main note to a LaTeX project"
-                    >
-                      <Icon name="pdf" />
-                    </button>
-                  )}
-                  <button className="row-action" onClick={() => duplicate(p)} aria-label={`Duplicate ${p.name}`} title="Duplicate">
-                    <Icon name="copy" />
-                  </button>
-                  <a className="row-action" href={zipUrl(p.id)} aria-label={`Download ${p.name} as .zip`} title="Download .zip">
-                    <Icon name="download" />
-                  </a>
-                  {canManage(p.role) ? (
-                    <button className="row-action danger" onClick={() => remove(p)} aria-label={`Delete ${p.name}`} title="Delete">
-                      <Icon name="trash" />
-                    </button>
-                  ) : (
-                    <button className="row-action danger" onClick={() => leave(p)} aria-label={`Leave ${p.name}`} title="Leave project">
-                      <Icon name="leave" />
-                    </button>
-                  )}
+                  {renderActions(p)}
                 </span>
               </div>
             ))}
           </div>
         )}
+
+        {filtered.length > 0 && viewMode === 'grid' && (
+          <div className="project-grid" role="list" aria-label={section === 'vault' ? 'Vaults' : 'Projects'}>
+            {filtered.map((p) => (
+              <article key={p.id} role="listitem" className={`project-card ${pinnedIds.has(p.id) ? 'pinned' : ''}`}>
+                <div className="project-card-body">
+                  <a className="folio-link" href={openUrl(p)}>{p.name}</a>
+                  {renderSubline(p)}
+                </div>
+                <div className="project-card-meta">
+                  {section === 'latex' ? (
+                    <span className="engine-badge">{ENGINE_LABEL[p.engine]}</span>
+                  ) : (
+                    <span className="engine-badge">Vault</span>
+                  )}
+                  {section === 'latex' && p.hasPdf && (
+                    <span className="pdf-ready-badge" title="Compiled PDF available">
+                      <span className="pdf-dot" aria-hidden="true" />
+                      PDF
+                    </span>
+                  )}
+                  <span className="folio-time muted small tabular" title={new Date(p.updatedAt).toLocaleString()}>
+                    {relativeTime(p.updatedAt)}
+                  </span>
+                </div>
+                <div className="row-actions card-actions">
+                  {renderActions(p)}
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+
+        {mine.length > 0 && canCreate && sectionTemplates.length > 0 && (
+          <div className="quick-templates" aria-label="Quick start templates">
+            <span className="quick-templates-label">Start from a template</span>
+            <div className="quick-templates-pills">
+              {sectionTemplates.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  className="template-pill"
+                  onClick={() => openNewWithTemplate(t.id)}
+                  title={t.description}
+                >
+                  <Icon name="plus" size={12} />
+                  {t.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </main>
+
+      <footer className="list-footer">
+        <span className="muted small">
+          {texInfo ? texInfo : texInfo === null ? 'TeX compiler unavailable' : 'Checking TeX runtime…'}
+          {compileInfo && (
+            <>
+              {' · '}
+              <span className="tabular">
+                {compileInfo.max} parallel {compileInfo.max === 1 ? 'build' : 'builds'} · {compileInfo.cpus} CPU / {compileInfo.memory}
+              </span>
+            </>
+          )}
+        </span>
+        <button type="button" className="link-btn small" onClick={() => setGuideOpen(true)}>
+          Press <kbd>?</kbd> for shortcuts
+        </button>
+      </footer>
 
       {connecting && <ConnectAiDialog onClose={() => setConnecting(false)} />}
       {guideOpen && <GuideDialog onClose={() => setGuideOpen(false)} />}
@@ -460,10 +718,170 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
       {creating && (
         <NewProjectDialog
           kind={section}
-          templates={templates.filter((t) => kindOf(t) === section)}
-          onClose={() => setCreating(false)}
+          templates={sectionTemplates}
+          initialTemplate={createTemplateId}
+          onClose={() => {
+            setCreating(false);
+            setCreateTemplateId(null);
+          }}
           onCreated={(created) => open(created)}
         />
+      )}
+    </div>
+  );
+}
+
+function AccountMenu({
+  email,
+  auth,
+  label,
+  onGuide,
+  onConnectAi,
+}: {
+  email: string | null;
+  auth: AuthMode;
+  label: string;
+  onGuide: () => void;
+  onConnectAi: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false);
+        btn.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const initial = (email ?? label).trim().slice(0, 1).toUpperCase() || 'L';
+
+  return (
+    <div className="menu account-menu" ref={root}>
+      <button
+        ref={btn}
+        type="button"
+        className="btn account-trigger"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        title={email ?? 'Workspace menu'}
+      >
+        <span className="account-avatar" aria-hidden="true">{initial}</span>
+        <span className="account-trigger-label">{label}</span>
+        <Icon name="chevronDown" size={14} className="menu-caret" />
+      </button>
+      {open && (
+        <div className="menu-list account-menu-list" role="menu">
+          {email && (
+            <>
+              <div className="account-menu-head">
+                <span className="account-menu-name">{label}</span>
+                <span className="account-menu-email">{email}</span>
+              </div>
+              <div className="ctx-sep" />
+            </>
+          )}
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onGuide();
+            }}
+          >
+            <span className="menu-item-lead">
+              <Icon name="bulb" size={15} />
+              Workspace guide
+            </span>
+            <span className="menu-hint">?</span>
+          </button>
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onConnectAi();
+            }}
+          >
+            <span className="menu-item-lead">
+              <Icon name="sparkle" size={15} />
+              Connect AI (MCP)
+            </span>
+          </button>
+          {email && (
+            <>
+              <div className="ctx-sep" />
+              <a
+                className="menu-item danger"
+                role="menuitem"
+                href={signOutUrl(auth)}
+                onClick={(e) => {
+                  setOpen(false);
+                  if (auth !== 'google' || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  void signOut(auth);
+                }}
+              >
+                <span className="menu-item-lead">
+                  <Icon name="leave" size={15} />
+                  Sign out
+                </span>
+              </a>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TemplateMiniPreview({ id }: { id: string }) {
+  return (
+    <div className="starter-preview" aria-hidden="true">
+      {id === 'slide' ? (
+        <svg viewBox="0 0 80 56" fill="none">
+          <rect x="6" y="8" width="68" height="40" rx="2" stroke="currentColor" strokeOpacity="0.32" />
+          <rect x="11" y="13" width="38" height="4" rx="1" fill="currentColor" fillOpacity="0.65" />
+          <circle cx="13" cy="25" r="1.5" fill="var(--accent)" />
+          <path d="M18 25h36M18 32h44M18 39h28" stroke="currentColor" strokeOpacity="0.35" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      ) : id === 'report' ? (
+        <svg viewBox="0 0 80 56" fill="none">
+          <rect x="14" y="4" width="52" height="48" rx="1.5" stroke="currentColor" strokeOpacity="0.3" />
+          <path d="M22 12h36" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeOpacity="0.7" />
+          <path d="M26 17h28" stroke="var(--accent)" strokeWidth="1.5" strokeLinecap="round" />
+          <path d="M20 25h17M41 25h19M20 31h17M41 31h19M20 37h17M41 37h15M20 43h17" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      ) : id === 'vault' ? (
+        <svg viewBox="0 0 80 56" fill="none">
+          <path d="M24 20l16 8m0 0l16-8m-16 8v15" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.5" />
+          <circle cx="24" cy="20" r="5" fill="var(--surface)" stroke="currentColor" strokeWidth="1.5" />
+          <circle cx="40" cy="28" r="5.5" fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="1.5" />
+          <circle cx="56" cy="20" r="4.5" fill="var(--surface)" stroke="currentColor" strokeWidth="1.5" />
+          <circle cx="40" cy="43" r="4.5" fill="var(--surface)" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 80 56" fill="none">
+          <rect x="14" y="4" width="52" height="48" rx="1.5" stroke="currentColor" strokeOpacity="0.3" />
+          <path d="M23 13h34" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeOpacity="0.7" />
+          <path d="M21 21h38M21 27h38M27 34h26M21 41h32" stroke="currentColor" strokeOpacity="0.35" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
       )}
     </div>
   );
@@ -501,17 +919,19 @@ function validateImportFiles(files: File[], vault: boolean): string | null {
 function NewProjectDialog({
   kind,
   templates,
+  initialTemplate,
   onClose,
   onCreated,
 }: {
   kind: ProjectKind;
   templates: TemplateInfo[];
+  initialTemplate?: string | null;
   onClose: () => void;
   onCreated: (project: ProjectMeta) => void;
 }) {
   const [name, setName] = useState('');
   const vault = kind === 'vault';
-  const [template, setTemplate] = useState(templates[0]?.id ?? (vault ? 'vault' : 'blank'));
+  const [template, setTemplate] = useState(initialTemplate || templates[0]?.id || (vault ? 'vault' : 'blank'));
   const [importFiles, setImportFiles] = useState<File[]>([]);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -712,7 +1132,7 @@ function GuideDialog({ onClose }: { onClose: () => void }) {
             <li><code>[[</code> — Link notes (accent-insensitive) with live backlinks &amp; whole-project outline</li>
             <li><b>Export to LaTeX</b> — Turn any vault note + images into a LaTeX project (icon in row or editor header)</li>
             <li><b>History</b> — Bookmark snapshots, compare line diffs, and safely restore files or whole projects</li>
-            <li>Star/pin important projects and filter or sort the home dashboard</li>
+            <li>Star/pin important projects, filter or sort, and switch between List &amp; Grid views</li>
           </ul>
         </section>
       </div>

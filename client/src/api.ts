@@ -19,6 +19,8 @@ export interface ProjectMeta {
   github?: GithubLink;
   /** How the current user relates to the project. */
   role?: Role;
+  /** Whether a compiled output PDF currently exists for this project. */
+  hasPdf?: boolean;
 }
 
 export type Role = 'owner' | 'editor' | 'viewer' | 'admin';
@@ -245,7 +247,13 @@ export const api = {
     if (!res.ok) throw await errorOf(res);
     return res.json();
   },
-  info: () => request<{ addresses: string[]; port: number; tex: string | null }>('/api/info'),
+  info: () =>
+    request<{
+      addresses: string[];
+      port: number;
+      tex: string | null;
+      compile?: { max: number; running: number; queued: number; cpus: string; memory: string };
+    }>('/api/info'),
   templates: () => request<TemplateInfo[]>('/api/templates'),
   projects: () => request<ProjectMeta[]>('/api/projects'),
   createProject: (name: string, template: string) => request<ProjectMeta>('/api/projects', json('POST', { name, template })),

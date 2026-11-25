@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { COMPILE_TIMEOUT_MS, TEX_IMAGE } from './config.js';
+import { COMPILE_TIMEOUT_MS, TEX_IMAGE, TEX_MAX_CONCURRENT } from './config.js';
 import { flushProject } from './collab.js';
 import { parseLog, type LogEntry } from './logParser.js';
 import { buildDir, filesRoot, getProject, listFiles, resolveInProject, type Engine, type FileEntry } from './projects.js';
@@ -349,6 +349,53 @@ function ensurePreambleFormat(
 
 // ---------------------------------------------------------------- compile queue & execution
 
+/** Async FIFO counting semaphore to cap server-wide parallel TeX builds. */
+export class Semaphore {
+  private active = 0;
+  private queue: Array<() => void> = [];
+
+  constructor(readonly max: number) {
+    if (!Number.isFinite(max) || max < 1) {
+      throw new Error(`Semaphore max must be >= 1, got ${max}`);
+    }
+  }
+
+  acquire(): Promise<void> {
+    if (this.active < this.max) {
+      this.active++;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      this.queue.push(() => {
+        this.active++;
+        resolve();
+      });
+    });
+  }
+
+  release(): void {
+    if (this.active > 0) this.active--;
+    const next = this.queue.shift();
+    if (next) next();
+  }
+
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    await this.acquire();
+    try {
+      return await fn();
+    } finally {
+      this.release();
+    }
+  }
+
+  stats(): { running: number; queued: number; max: number } {
+    return { running: this.active, queued: this.queue.length, max: this.max };
+  }
+}
+
+const compileSemaphore = new Semaphore(TEX_MAX_CONCURRENT);
+export const getCompileQueueStats = () => compileSemaphore.stats();
+
 interface QueuedCompile {
   quick: boolean;
   file: string | null;
@@ -398,7 +445,7 @@ export function compileProject(id: string, opts: boolean | CompileOptions = fals
   const next = prev.then(async () => {
     queuedJobs.delete(key);
     try {
-      entry.resolve(await runCompile(id, entry.quick, entry.file));
+      entry.resolve(await compileSemaphore.run(() => runCompile(id, entry.quick, entry.file)));
     } catch (err) {
       entry.reject(err);
     }
@@ -559,8 +606,14 @@ async function runCompile(id: string, quick: boolean, requestedFile: string | nu
     ({ code, output, timedOut } = await runner.run(id, 'latexmk', args, env, COMPILE_TIMEOUT_MS));
     settled = timedOut || !/needed too many passes|Maximum runs of \S+ reached/.test(output);
     // Warm the preamble format in the background after a successful pdfLaTeX build so the next Ctrl+S is sub-second.
-    if (!timedOut && meta.engine === 'pdflatex' && existsSync(pdfPath)) {
-      void ensurePreambleFormat(id, runner, meta.engine, hostRoot, hostOut, out, targetFile, env, files).catch(() => {});
+    if (!timedOut && meta.engine === 'pdflatex' && existsSync(pdfPath) && compileSemaphore.stats().queued === 0) {
+      setImmediate(() => {
+        if (compileSemaphore.stats().queued === 0) {
+          void compileSemaphore
+            .run(() => ensurePreambleFormat(id, runner, meta.engine, hostRoot, hostOut, out, targetFile, env, files))
+            .catch(() => {});
+        }
+      });
     }
   }
 
