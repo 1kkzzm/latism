@@ -224,10 +224,6 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
                 ? 'A vault is a folder of Markdown notes that link to each other. Start an empty one, or import a .zip or .md file.'
                 : 'Create your first project from a template, or import a .zip archive or .tex file.'}
             </p>
-            <button className="btn btn-primary" onClick={() => setCreating(true)}>
-              <Icon name="plus" />
-              Create {sec.noun}
-            </button>
           </div>
         )}
         {projects && mine.length === 0 && !canCreate && (
@@ -537,7 +533,7 @@ function NewProjectDialog({
                   ? `${formatBytes(totalBytes)} ready to import`
                   : vault
                     ? 'Single .zip archive or Markdown notes'
-                    : 'Overleaf .zip archive, or one or more .tex files'}
+                    : 'Single .zip archive, or one or more .tex files'}
               </span>
             </span>
           </button>

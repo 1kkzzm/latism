@@ -745,8 +745,7 @@ h1, h2 { margin: 0; }
 
 .empty-state { text-align: center; padding: 64px 24px; border-bottom: 1px solid var(--line); }
 .empty-state h2 { font-family: var(--serif); font-size: 22px; font-weight: 400; margin-bottom: 8px; }
-.empty-state p { margin: 0 auto 20px; max-width: 46ch; line-height: 1.5; }
-.empty-state .btn { display: inline-flex; }
+.empty-state p { margin: 0 auto; max-width: 46ch; line-height: 1.5; }
 
 /* A ruled list, not a boxed table. */
 .project-table { border-top: 1px solid var(--line); }

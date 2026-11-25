@@ -1,12 +1,12 @@
 # Latism
 
-A self-hosted web app for writing and compiling LaTeX (similar to Overleaf), with
+A self-hosted web app for writing and compiling LaTeX, with
 **real-time collaborative editing**.
 
 ## Features
 
 - **Projects**: create from templates (blank document, *Report / Thesis*, *Beamer presentation*),
-  import a `.zip` (e.g. downloaded from Overleaf), duplicate, rename, delete, download as `.zip`.
+  import a `.zip` or `.tex` file, duplicate, rename, delete, download as `.zip`.
 - **File tree**: create / rename / move (drag and drop) / delete files and folders, drag-and-drop uploads,
   image preview, choose the main file.
 - **Editor** (CodeMirror 6): LaTeX syntax highlighting, command and environment completion,
@@ -122,7 +122,7 @@ to open editors right away. Requests and WebSockets from other sites are refused
 
 ### GitHub sync
 
-Like Overleaf: each person connects their own GitHub account, a project or vault can create a GitHub
+Each person connects their own GitHub account, a project or vault can create a GitHub
 repository and **Push** to it (a commit with a message) or **Pull** changes made on GitHub (merged; if the same
 lines changed on both sides, nothing is pulled and the files are named), and the projects list can import a
 repository as a new project. Pulled changes reach open editors live.
