@@ -3,7 +3,7 @@ import DOMPurify from 'dompurify';
 import katex from 'katex';
 import hljs from 'highlight.js/lib/common';
 import 'katex/dist/katex.min.css';
-import { isImage, linkLabel, parseWikilink, resolveRelative } from './links';
+import { isImage, isPdf, linkLabel, noteName, parsePdfPageHeading, parseWikilink, resolveRelative } from './links';
 
 /**
  * The reading view. Markdown is parsed with raw HTML turned off (any HTML in a note is shown as
@@ -166,6 +166,11 @@ function createParser(ctx: RenderContext): MarkdownIt {
     if (meta?.embed && target && isImage(target)) {
       const width = link.alias && /^\d+$/.test(link.alias) ? ` width="${link.alias}"` : '';
       return `<img src="${escapeHtml(ctx.assetUrl(target))}" alt="${escapeHtml(link.target)}"${width}>`;
+    }
+    if (meta?.embed && target && isPdf(target)) {
+      const page = parsePdfPageHeading(link.heading);
+      const heading = link.heading ? ` data-heading="${escapeHtml(link.heading)}"` : '';
+      return `<a href="#" class="wikilink pdf-embed-card" data-note="${escapeHtml(target)}"${heading}><span class="pdf-embed-badge">PDF</span><span class="pdf-embed-name">${escapeHtml(link.alias ?? noteName(target))}</span>${page ? `<span class="pdf-embed-meta">Page ${page}</span>` : ''}<span class="pdf-embed-action">Open PDF</span></a>`;
     }
     const cls = target ? 'wikilink' : 'wikilink unresolved';
     const data = target ?? link.target;

@@ -132,6 +132,7 @@ const PATHS = {
       <path d="M14 3v5h5M9 13h6M9 17h4" />
     </>
   ),
+  externalLink: <path d="M14 4h6v6M10 14L20 4M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" />,
   history: (
     <>
       <path d="M3.5 12a8.5 8.5 0 1 0 2.3-5.8L3.5 8.5" />

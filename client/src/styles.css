@@ -1625,9 +1625,9 @@ h1, h2 { margin: 0; }
 
 /* ------------------------------------------------------------ editor + PDF panes */
 
-.editor-pane, .pdf-pane { display: flex; flex-direction: column; min-width: 0; flex-grow: 1; flex-shrink: 1; }
+.editor-pane, .pdf-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex-grow: 1; flex-shrink: 1; }
 .editor-pane { background: var(--surface); }
-.pdf-pane { background: var(--pdf-ground); }
+.editor-pane.editor-pane-pdf, .pdf-pane { background: var(--pdf-ground); }
 
 .pane-toolbar { display: flex; align-items: center; gap: 7px; height: 40px; padding: 0 8px 0 12px; background: var(--paper); border-bottom: 1px solid var(--line); flex-shrink: 0; min-width: 0; font-size: 12px; }
 .file-path { font-family: var(--mono); font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1684,6 +1684,8 @@ h1, h2 { margin: 0; }
 .cm-latex-hover-meta { font-size: 12px; color: var(--text-2); }
 .cm-latex-hover-venue { font-size: 12px; color: var(--text-2); font-style: italic; margin-top: 2px; }
 .cm-latex-hover-img { display: block; max-width: 260px; max-height: 180px; object-fit: contain; margin-top: 4px; background: repeating-conic-gradient(var(--checker-a) 0 25%, var(--checker-b) 0 50%) 0 0 / 12px 12px; border: 1px solid var(--line); border-radius: 3px; }
+.cm-latex-hover-pdf { display: block; margin-top: 4px; background: #fff; border: 1px solid var(--line); border-radius: 3px; box-shadow: 0 0 0 1px var(--page-edge); }
+.cm-latex-hover-pdf-meta { margin-top: 4px; font-size: 11px; color: var(--text-2); }
 .cm-latex-hover-math-card { padding: 8px 12px; }
 .cm-latex-hover-math { overflow-x: auto; max-width: min(440px, 80vw); color: var(--text); }
 .cm-latex-hover-math .katex-display { margin: 2px 0; }
@@ -1700,6 +1702,7 @@ h1, h2 { margin: 0; }
 .pdf-area { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pdf-viewer { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
 .pdf-toolbar { gap: 6px; user-select: none; }
+.pdf-toolbar .file-path { min-width: 0; flex: 0 1 auto; }
 /* Segmented optical zoom capsule */
 .zoom-group {
   display: inline-flex;
@@ -1726,6 +1729,7 @@ h1, h2 { margin: 0; }
 }
 @container (max-width: 540px) {
   .pdf-toolbar { flex-wrap: wrap; height: auto; min-height: 40px; row-gap: 6px; padding-top: 6px; padding-bottom: 6px; }
+  .pdf-toolbar .file-path { max-width: 100%; }
   .pdf-toolbar .compile-btn { flex: 1; }
 }
 .pdf-scroll { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center; padding-bottom: 24px; transition: opacity 0.2s; }

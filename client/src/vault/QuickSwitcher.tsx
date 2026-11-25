@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
-import { dirOf, fuzzyScore, noteName } from './links';
+import { dirOf, fuzzyScore, isPdf, noteName } from './links';
 
 interface Props {
   notes: string[];
@@ -95,6 +95,7 @@ export function QuickSwitcher({ notes, recent, onOpen, onCreate, onClose }: Prop
             >
               {item.kind === 'note' ? (
                 <>
+                  {isPdf(item.path) && <Icon name="pdf" size={14} />}
                   <span className="switcher-name">{noteName(item.path)}</span>
                   {dirOf(item.path) && <span className="switcher-dir">{dirOf(item.path)}</span>}
                 </>

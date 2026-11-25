@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../router';
-import { api, canEdit, rawUrl, zipUrl, type FileEntry, type NoteLink, type ProjectMeta } from '../api';
+import { api, canEdit, rawDownloadUrl, rawUrl, zipUrl, type FileEntry, type NoteLink, type ProjectMeta } from '../api';
 import { useDialog } from '../components/Dialog';
 import { FileTree } from '../components/FileTree';
 import { Icon } from '../components/Icon';
@@ -21,11 +21,13 @@ import { NoteEditor, type NoteEditorHandle, type SyncStatus } from '../vault/Not
 import { QuickSwitcher } from '../vault/QuickSwitcher';
 import type { LinkClick } from '../vault/livePreview';
 import {
-  buildLinkResolver, dirOf, headingsOf, isImage, isNote, newNotePath, noteName, resolveRelative,
+  buildLinkResolver, dirOf, headingsOf, isImage, isNote, isPdf, newNotePath, noteName, parsePdfPageHeading, resolveRelative,
 } from '../vault/links';
 import type { RenderContext } from '../vault/render';
 import 'katex/dist/katex.min.css';
 import '../vault/vault.css';
+
+const PdfViewer = lazy(() => import('../components/PdfViewer').then((m) => ({ default: m.PdfViewer })));
 
 type RenderFn = (source: string, ctx: RenderContext) => string;
 
@@ -105,6 +107,8 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const [textFor, setTextFor] = useState<string | null>(null);
   const [cursorLine, setCursorLine] = useState(1);
   const [jump, setJump] = useState<{ line: number; nonce: number } | null>(null);
+  const [pdfPageJump, setPdfPageJump] = useState<{ page: number; nonce: number } | null>(null);
+  const [rawPdfRev, setRawPdfRev] = useState(0);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('connecting');
   const [links, setLinks] = useState<Record<string, NoteLink[]>>({});
   const [switcher, setSwitcher] = useState(false);
@@ -184,6 +188,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const paths = useMemo(() => files.filter((f) => f.type === 'file').map((f) => f.path), [files]);
   const fileSet = useMemo(() => new Set(paths), [paths]);
   const notes = useMemo(() => paths.filter(isNote), [paths]);
+  const openable = useMemo(() => paths.filter((p) => isNote(p) || isPdf(p)), [paths]);
   const resolver = useMemo(() => buildLinkResolver(paths), [paths]);
   const resolverRef = useRef(resolver);
   resolverRef.current = resolver;
@@ -230,13 +235,19 @@ export function VaultPage({ projectId }: { projectId: string }) {
 
   const openNote = useCallback(
     (path: string, heading?: string | null, line?: number) => {
+      if (isPdf(path)) {
+        const page = parsePdfPageHeading(heading);
+        setPdfPageJump(page ? { page, nonce: Date.now() } : null);
+      } else if (path !== active) {
+        setPdfPageJump(null);
+      }
       pendingHeading.current = heading ?? null;
       pendingLine.current = line ?? null;
       if (path === active) {
         if (line) {
           pendingLine.current = null;
           jumpTo(line);
-        } else if (heading) {
+        } else if (heading && !isPdf(path)) {
           setTextFor(null);
         }
         return;
@@ -301,7 +312,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
       }
       const target = resolver(link.target, active);
       if (target) {
-        if (isNote(target) || isImage(target)) openNote(target, link.heading);
+        if (isNote(target) || isImage(target) || isPdf(target)) openNote(target, link.heading);
         else window.open(rawUrl(projectId, target), '_blank', 'noopener,noreferrer');
       } else if (editable) {
         void createNote(newNotePath(link.target), { heading: link.heading });
@@ -436,6 +447,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
     async (dir: string, list: File[]) => {
       try {
         const { paths: saved } = await api.upload(projectId, dir, list);
+        if (activeRef.current && saved.includes(activeRef.current)) setRawPdfRev((v) => v + 1);
         await refreshFiles();
         toast(`Uploaded ${saved.length} file(s)`);
       } catch (err) {
@@ -637,6 +649,8 @@ export function VaultPage({ projectId }: { projectId: string }) {
   if (!project) return <div className="center-page muted">Loading…</div>;
 
   const isActiveNote = !!active && isNote(active) && fileSet.has(active);
+  const isActivePdf = !!active && isPdf(active) && fileSet.has(active);
+  const activeFileSize = active ? files.find((f) => f.path === active && f.type === 'file')?.size : undefined;
   const crumbs = active ? dirOf(active).split('/').filter(Boolean) : [];
   const syncText = isActiveNote ? SYNC_TEXT[syncStatus] : null;
 
@@ -799,7 +813,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
         </div>
 
         <div
-          className="note-scroll"
+          className={`note-scroll ${isActivePdf ? 'note-scroll-pdf' : ''}`}
           ref={scroller}
           onMouseDown={() => {
             if (leftFloat) setLeftFloat(false);
@@ -852,6 +866,38 @@ export function VaultPage({ projectId }: { projectId: string }) {
                 <article className="note-reading" onClick={onReadingClick} dangerouslySetInnerHTML={{ __html: html }} />
               )}
             </div>
+          ) : isActivePdf ? (
+            <Suspense fallback={<div className="note-empty muted">Loading PDF viewer…</div>}>
+              <PdfViewer
+                key={active}
+                url={`${rawUrl(projectId, active!)}?s=${activeFileSize ?? 0}&r=${rawPdfRev}`}
+                zoomStorageKey="latism:vault-pdf-zoom"
+                initialPage={pdfPageJump}
+                toolbarStart={
+                  <>
+                    <a
+                      className="btn-small"
+                      href={rawUrl(projectId, active!)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Open PDF in new tab"
+                    >
+                      <Icon name="externalLink" size={14} />
+                      Open
+                    </a>
+                    <a
+                      className="btn-small"
+                      href={rawDownloadUrl(projectId, active!)}
+                      download={active!.split('/').pop()}
+                      title="Download PDF"
+                    >
+                      <Icon name="download" size={14} />
+                      Download
+                    </a>
+                  </>
+                }
+              />
+            </Suspense>
           ) : active && fileSet.has(active) && isImage(active) ? (
             <div className="note-file">
               <img src={rawUrl(projectId, active)} alt={noteName(active)} />
@@ -894,8 +940,8 @@ export function VaultPage({ projectId }: { projectId: string }) {
                 {backlinks.length > 0 && <span className="panel-count tabular">{backlinks.reduce((n, b) => n + b.items.length, 0)}</span>}
               </h2>
               <div className="panel-scroll">
-                {!isActiveNote && <p className="panel-empty">No note open.</p>}
-                {isActiveNote && backlinks.length === 0 && <p className="panel-empty">No notes link here yet.</p>}
+                {!active && <p className="panel-empty">No file open.</p>}
+                {active && backlinks.length === 0 && <p className="panel-empty">No notes link here yet.</p>}
                 {backlinks.map((b) => (
                   <div key={b.source} className="backlink">
                     <button className="backlink-note" onClick={() => openNote(b.source)}>{noteName(b.source)}</button>
@@ -916,6 +962,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
             <section className="panel-section">
               <h2 className="panel-header">Outline</h2>
               <nav className="panel-scroll" aria-label="Note outline">
+                {!isActiveNote && <p className="panel-empty">{isActivePdf ? 'Outline is available for notes.' : 'No note open.'}</p>}
                 {isActiveNote && headings.length === 0 && <p className="panel-empty">No headings in this note.</p>}
                 {headings.map((h, i) => (
                   <button
@@ -936,7 +983,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
 
       {switcher && (
         <QuickSwitcher
-          notes={notes}
+          notes={openable}
           recent={recent}
           onClose={() => setSwitcher(false)}
           onOpen={(p) => {

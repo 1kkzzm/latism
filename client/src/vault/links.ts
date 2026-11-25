@@ -2,6 +2,15 @@
 
 export const isNote = (path: string) => /\.md$/i.test(path);
 export const isImage = (path: string) => /\.(png|jpe?g|gif|svg|webp|bmp|avif)$/i.test(path);
+export const isPdf = (path: string) => /\.pdf$/i.test(path);
+
+/** Parses `page=N` or `N` from a wikilink heading (`#page=4` / `#4`), returning a 1-based page number or null. */
+export function parsePdfPageHeading(heading: string | null | undefined): number | null {
+  const m = /^\s*(?:page=)?(\d+)\s*$/i.exec(heading ?? '');
+  if (!m) return null;
+  const page = Number(m[1]);
+  return Number.isSafeInteger(page) && page >= 1 ? page : null;
+}
 
 const base = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 export const dirOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');

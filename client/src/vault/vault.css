@@ -82,6 +82,7 @@
 .note-empty .btn { margin-top: 8px; }
 .note-file { display: flex; justify-content: center; padding: 32px; }
 .note-file img { max-width: 100%; height: auto; box-shadow: 0 0 0 1px var(--page-edge); }
+.note-scroll.note-scroll-pdf { display: flex; flex-direction: column; overflow: hidden; background: var(--pdf-ground); }
 
 /* ------------------------------------------------------------ the note: editing (live preview) */
 .note-editor { position: relative; }
@@ -130,6 +131,16 @@
 .cm-wikilink.unresolved { color: var(--text-2); text-decoration-style: dotted; text-decoration-color: var(--text-3); }
 .cm-wikilink-src { color: var(--accent-text); }
 .cm-md-img { display: block; max-width: 100%; margin: 8px 0; box-shadow: 0 0 0 1px var(--page-edge); }
+.cm-md-pdf { margin: 10px 0; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); overflow: hidden; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04); }
+.cm-md-pdf-bar { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--line); background: var(--paper); font-family: var(--font); font-size: 13px; }
+.cm-md-pdf-badge { padding: 1px 6px; border-radius: 3px; font-size: 11px; font-weight: 700; letter-spacing: 0.03em; color: var(--paper); background: var(--file-pdf); flex-shrink: 0; }
+.cm-md-pdf-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text); }
+.cm-md-pdf-meta { font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.cm-md-pdf-open { padding: 3px 9px; border: 1px solid var(--btn-border); border-radius: var(--radius-sm); background: var(--btn-bg); font: inherit; font-size: 12px; font-weight: 600; color: var(--accent-text); text-decoration: none; cursor: pointer; flex-shrink: 0; }
+.cm-md-pdf-open:hover { background: var(--hover); border-color: var(--btn-border-hover); }
+.cm-md-pdf-body { display: flex; justify-content: center; padding: 14px; background: var(--pdf-ground); overflow-x: auto; }
+.cm-md-pdf-status { padding: 18px 8px; font-family: var(--font); font-size: 13px; color: var(--text-2); }
+.cm-md-pdf-canvas { display: block; background: #fff; box-shadow: 0 0 0 1px var(--page-edge); border-radius: 2px; }
 .cm-md-table { padding: 4px 0 8px; overflow-x: auto; cursor: text; }
 .cm-md-table table { border-collapse: collapse; font-size: 16px; }
 .cm-md-table th, .cm-md-table td { padding: 6px 12px; border-bottom: 1px solid var(--line); text-align: left; }
@@ -164,6 +175,12 @@
 .note-reading li.task:has(input:checked) { color: var(--text-3); text-decoration: line-through; }
 .note-reading hr { margin: 1.6em 0; border: none; border-top: 1px solid var(--line-strong); }
 .note-reading img { max-width: 100%; height: auto; box-shadow: 0 0 0 1px var(--page-edge); }
+.note-reading a.pdf-embed-card { display: flex; align-items: center; gap: 10px; margin: 0 0 0.9em; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); color: var(--text); text-decoration: none; font-family: var(--font); font-size: 14px; transition: border-color 0.14s, background 0.14s; }
+.note-reading a.pdf-embed-card:hover { background: var(--hover); border-color: var(--accent); text-decoration: none; }
+.note-reading .pdf-embed-badge { padding: 2px 6px; border-radius: 3px; font-size: 11px; font-weight: 700; letter-spacing: 0.03em; color: var(--paper); background: var(--file-pdf); flex-shrink: 0; }
+.note-reading .pdf-embed-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.note-reading .pdf-embed-meta { font-size: 12px; color: var(--text-2); white-space: nowrap; }
+.note-reading .pdf-embed-action { font-size: 12px; font-weight: 600; color: var(--accent-text); flex-shrink: 0; }
 .note-reading table { border-collapse: collapse; font-size: 16px; display: block; overflow-x: auto; }
 .note-reading th, .note-reading td { padding: 6px 12px; border-bottom: 1px solid var(--line); text-align: left; }
 .note-reading th { border-bottom-color: var(--text); font-weight: 700; }

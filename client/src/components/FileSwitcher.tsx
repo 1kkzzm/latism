@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { FileEntry } from '../api';
+import { isPdfFile, type FileEntry } from '../api';
 import { fuzzyScore } from '../vault/links';
 import { Icon } from './Icon';
 
@@ -94,7 +94,7 @@ export function FileSwitcher({ files, recent, onOpen, onClose }: Props) {
                 choose(path);
               }}
             >
-              <Icon name="file" size={14} />
+              <Icon name={isPdfFile(path) ? 'pdf' : 'file'} size={14} />
               <span className="switcher-name">{basename(path)}</span>
               {dirname(path) && <span className="switcher-dir">{dirname(path)}</span>}
             </li>

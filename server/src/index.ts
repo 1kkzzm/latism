@@ -553,6 +553,7 @@ api.get('/projects/:id/raw/*path', async (req, res) => {
   // An uploaded .html or .svg opened in its own tab must not run scripts as this site. PDFs are left
   // out: browsers refuse to show a sandboxed PDF. Images shown with <img> are not affected.
   if (!/\.pdf$/i.test(rel)) res.setHeader('Content-Security-Policy', 'sandbox');
+  if (req.query.download === '1') res.attachment(path.basename(abs));
   res.sendFile(abs, { dotfiles: 'allow' });
 });
 

@@ -2,7 +2,8 @@ import { EditorState, StateEffect, StateField, type Extension, type Range } from
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
 import katex from 'katex';
-import { isImage, linkLabel, parseWikilink } from './links';
+import { isImage, isPdf, linkLabel, noteName, parsePdfPageHeading, parseWikilink } from './links';
+import { renderPdfPageToCanvas } from '../pdfThumb';
 
 /**
  * Live preview: Markdown shows formatted while you write. Marks (#, **, [[ ]], `...`) are hidden
@@ -35,6 +36,91 @@ class ImageWidget extends WidgetType {
     img.alt = this.alt;
     if (this.width) img.width = this.width;
     return img;
+  }
+}
+
+const pdfEmbedAborts = new WeakMap<HTMLElement, AbortController>();
+
+class PdfEmbedWidget extends WidgetType {
+  constructor(
+    readonly src: string,
+    readonly target: string,
+    readonly heading: string | null,
+    readonly page: number | null,
+  ) {
+    super();
+  }
+  eq(other: PdfEmbedWidget) {
+    return other.src === this.src && other.target === this.target && other.heading === this.heading && other.page === this.page;
+  }
+  toDOM() {
+    const wrap = document.createElement('div');
+    wrap.className = 'cm-md-pdf';
+
+    const bar = document.createElement('div');
+    bar.className = 'cm-md-pdf-bar';
+
+    const badge = document.createElement('span');
+    badge.className = 'cm-md-pdf-badge';
+    badge.textContent = 'PDF';
+    bar.appendChild(badge);
+
+    const title = document.createElement('span');
+    title.className = 'cm-md-pdf-title';
+    title.textContent = noteName(this.target);
+    title.title = this.target;
+    bar.appendChild(title);
+
+    const meta = document.createElement('span');
+    meta.className = 'cm-md-pdf-meta';
+    meta.textContent = this.page ? `Page ${this.page}` : '';
+    bar.appendChild(meta);
+
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'cm-md-pdf-open cm-wikilink';
+    open.textContent = 'Open PDF';
+    open.dataset.wikilink = this.target;
+    if (this.heading) open.dataset.heading = this.heading;
+    bar.appendChild(open);
+    wrap.appendChild(bar);
+
+    const body = document.createElement('div');
+    body.className = 'cm-md-pdf-body';
+    const status = document.createElement('span');
+    status.className = 'cm-md-pdf-status';
+    status.textContent = 'Loading PDF preview…';
+    const canvas = document.createElement('canvas');
+    canvas.className = 'cm-md-pdf-canvas';
+    canvas.hidden = true;
+    body.appendChild(status);
+    body.appendChild(canvas);
+    wrap.appendChild(body);
+
+    const ac = new AbortController();
+    pdfEmbedAborts.set(wrap, ac);
+    void renderPdfPageToCanvas(this.src, canvas, {
+      page: this.page ?? 1,
+      maxWidth: 640,
+      maxHeight: 520,
+      signal: ac.signal,
+    })
+      .then(({ numPages, page }) => {
+        if (ac.signal.aborted) return;
+        status.remove();
+        canvas.hidden = false;
+        meta.textContent = `Page ${page} / ${numPages}`;
+      })
+      .catch(() => {
+        if (ac.signal.aborted) return;
+        status.textContent = 'Preview unavailable — click Open PDF to view.';
+      });
+
+    return wrap;
+  }
+  destroy(dom: HTMLElement) {
+    pdfEmbedAborts.get(dom)?.abort();
+    pdfEmbedAborts.delete(dom);
   }
 }
 
@@ -281,6 +367,14 @@ function buildRange(
         if (embed && resolved && isImage(resolved)) {
           const width = link.alias && /^\d+$/.test(link.alias) ? Number(link.alias) : null;
           out.push(Decoration.replace({ widget: new ImageWidget(opts.assetUrl(resolved), link.target, width) }).range(from, to));
+          continue;
+        }
+        if (embed && resolved && isPdf(resolved)) {
+          out.push(
+            Decoration.replace({
+              widget: new PdfEmbedWidget(opts.assetUrl(resolved), link.target, link.heading, parsePdfPageHeading(link.heading)),
+            }).range(from, to),
+          );
           continue;
         }
         const label = linkLabel(link);

@@ -1081,7 +1081,7 @@ function NewProjectDialog({
             type="file"
             multiple
             hidden
-            accept={vault ? '.zip,.md,.markdown' : '.zip,.tex,.bib,.cls,.sty,.png,.jpg,.jpeg,.pdf'}
+            accept={vault ? '.zip,.md,.markdown,.pdf,.png,.jpg,.jpeg,.webp,.svg' : '.zip,.tex,.bib,.cls,.sty,.png,.jpg,.jpeg,.pdf'}
             onChange={(e) => {
               if (e.target.files?.length) pickFiles(e.target.files);
               e.target.value = '';

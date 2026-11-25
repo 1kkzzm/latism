@@ -9,6 +9,7 @@ import type { Extension } from '@codemirror/state';
 import { hoverTooltip, type EditorView, type Tooltip } from '@codemirror/view';
 import 'katex/dist/katex.min.css';
 import { rawUrl } from '../api';
+import { renderPdfPageToCanvas } from '../pdfThumb';
 import type { ProjectSymbols } from './latex';
 
 type KatexModule = typeof import('katex');
@@ -23,7 +24,8 @@ async function loadKatex(): Promise<KatexModule> {
 
 const MAX_SCAN_RADIUS = 2500;
 const WEB_IMAGE_RE = /\.(png|jpe?g|gif|webp|svg)$/i;
-const IMAGE_CANDIDATE_EXTS = ['', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'];
+const PREVIEWABLE_ASSET_RE = /\.(png|jpe?g|gif|webp|svg|pdf)$/i;
+const IMAGE_CANDIDATE_EXTS = ['', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.pdf'];
 
 function inComment(view: EditorView, pos: number): boolean {
   const line = view.state.doc.lineAt(pos);
@@ -43,18 +45,24 @@ function matchSpanAround(lineText: string, lineFrom: number, pos: number, re: Re
   return null;
 }
 
-function resolveImageFile(target: string, files: string[]): string | null {
+function resolvePreviewAsset(target: string, files: string[]): string | null {
   const clean = target.trim().replace(/^\.\//, '');
   if (!clean) return null;
   const set = new Map(files.map((f) => [f.toLowerCase(), f]));
   for (const ext of IMAGE_CANDIDATE_EXTS) {
     const exact = set.get((clean + ext).toLowerCase());
-    if (exact && WEB_IMAGE_RE.test(exact)) return exact;
+    if (exact && PREVIEWABLE_ASSET_RE.test(exact)) return exact;
     const inImages = set.get((`images/${clean}${ext}`).toLowerCase());
-    if (inImages && WEB_IMAGE_RE.test(inImages)) return inImages;
+    if (inImages && PREVIEWABLE_ASSET_RE.test(inImages)) return inImages;
   }
   const base = clean.split('/').pop()!.toLowerCase();
-  return files.find((f) => WEB_IMAGE_RE.test(f) && (f.toLowerCase().endsWith(`/${base}`) || f.toLowerCase().replace(/\.[^.]+$/, '').endsWith(`/${base}`))) ?? null;
+  return (
+    files.find(
+      (f) =>
+        PREVIEWABLE_ASSET_RE.test(f) &&
+        (f.toLowerCase().endsWith(`/${base}`) || f.toLowerCase().replace(/\.[^.]+$/, '').endsWith(`/${base}`)),
+    ) ?? null
+  );
 }
 
 function cleanMathForKatex(raw: string): { expr: string; displayMode: boolean } | null {
@@ -247,11 +255,57 @@ export function latexHover(opts: {
         }
       }
 
-      // 3. \includegraphics[...]{image}
-      const imgHit = matchSpanAround(line.text, line.from, pos, /\\includegraphics(?:\[[^\]]*\])?\{([^}\s]+)\}/g);
+      // 3. \includegraphics[...]{image|pdf} / \includepdf[...]{pdf}
+      const imgHit = matchSpanAround(line.text, line.from, pos, /\\(?:includegraphics|includepdf)(?:\[[^\]]*\])?\{([^}\s]+)\}/g);
       if (imgHit) {
-        const resolved = resolveImageFile(imgHit.match[1], symbols.files);
+        const resolved = resolvePreviewAsset(imgHit.match[1], symbols.files);
         if (resolved) {
+          if (!WEB_IMAGE_RE.test(resolved)) {
+            return {
+              pos: imgHit.from,
+              end: imgHit.to,
+              above: true,
+              create() {
+                const ac = new AbortController();
+                const dom = document.createElement('div');
+                dom.className = 'cm-latex-hover';
+                dom.appendChild(
+                  cardHeader(
+                    resolved,
+                    opts.onJump ? 'Open PDF' : undefined,
+                    opts.onJump ? () => opts.onJump!(resolved, 0) : undefined,
+                  ),
+                );
+                const canvas = document.createElement('canvas');
+                canvas.className = 'cm-latex-hover-pdf';
+                canvas.hidden = true;
+                const status = document.createElement('div');
+                status.className = 'cm-latex-hover-pdf-meta';
+                status.textContent = 'Loading preview…';
+                dom.appendChild(canvas);
+                dom.appendChild(status);
+
+                void renderPdfPageToCanvas(rawUrl(opts.projectId, resolved), canvas, {
+                  page: 1,
+                  maxWidth: 260,
+                  maxHeight: 200,
+                  signal: ac.signal,
+                })
+                  .then(({ numPages }) => {
+                    if (ac.signal.aborted) return;
+                    canvas.hidden = false;
+                    if (numPages > 1) status.textContent = `Page 1 of ${numPages}`;
+                    else status.remove();
+                  })
+                  .catch(() => {
+                    if (ac.signal.aborted) return;
+                    status.textContent = 'Click Open PDF to view';
+                  });
+
+                return { dom, destroy: () => ac.abort() };
+              },
+            };
+          }
           return {
             pos: imgHit.from,
             end: imgHit.to,

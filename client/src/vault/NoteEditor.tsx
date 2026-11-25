@@ -16,7 +16,7 @@ import { noteTemplates, slashTemplates } from '../editor/templates';
 import { recordUsage, usageBoost } from '../editor/usage';
 import { extractPastedImages } from '../editor/clipboard';
 import { displayName, type LocalUser } from '../user';
-import { isImage, isNote, noteName } from './links';
+import { isImage, isNote, isPdf, noteName } from './links';
 import { livePreview, refreshPreview, type LinkClick, type LivePreviewOptions } from './livePreview';
 
 export type SyncStatus = 'connecting' | 'synced' | 'offline' | 'gone';
@@ -153,7 +153,7 @@ export const NoteEditor = memo(function NoteEditor(props: Props) {
         from,
         filter: false,
         options: all
-          .filter((f) => (embed ? isNote(f) || isImage(f) : isNote(f)))
+          .filter((f) => (embed ? isNote(f) || isImage(f) || isPdf(f) : isNote(f) || isPdf(f)))
           .flatMap((f) => {
             const unique = names.get(noteName(f).toLowerCase()) === 1;
             const insert = unique ? noteName(f) : isNote(f) ? f.slice(0, -3) : f;

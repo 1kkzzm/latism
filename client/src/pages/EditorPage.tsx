@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../router';
 import {
-  api, AuthExpiredError, canEdit, isImageFile, isTextFile, pdfDownloadUrl, pdfUrl, rawUrl, zipUrl,
+  api, AuthExpiredError, canEdit, isImageFile, isPdfFile, isTextFile, pdfDownloadUrl, pdfUrl, rawDownloadUrl, rawUrl, zipUrl,
   type CitationDetail, type CompileEntry, type CompileResult, type Engine, type FileEntry,
   type LabelDetail, type OutlineItem, type ProjectMeta, type SyncTexPosition,
 } from '../api';
@@ -91,6 +91,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const [result, setResult] = useState<CompileResult | null>(null);
   const [buildId, setBuildId] = useState<string | null>(null);
   const [hasPdf, setHasPdf] = useState(false);
+  const [rawPdfRev, setRawPdfRev] = useState(0);
   /** Which .tex document produced the PDF currently shown in the viewer. */
   const [compiledFile, setCompiledFile] = useState<string | null>(null);
   const [autoCompile, setAutoCompile] = useStored('latex-studio:auto-compile', false);
@@ -511,6 +512,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
     async (dir: string, list: File[]) => {
       try {
         const { paths } = await api.upload(projectId, dir, list);
+        if (activeRef.current && paths.includes(activeRef.current)) setRawPdfRev((v) => v + 1);
         await refreshFiles();
         toast(`Uploaded ${paths.length} file(s)`);
       } catch (err) {
@@ -649,6 +651,11 @@ export function EditorPage({ projectId }: { projectId: string }) {
   );
 
   const activeIsText = activeFile !== null && isTextFile(activeFile);
+  const activeIsPdf = activeFile !== null && isPdfFile(activeFile);
+  const activeFileSize = useMemo(
+    () => (activeFile ? files.find((f) => f.path === activeFile && f.type === 'file')?.size : undefined),
+    [files, activeFile],
+  );
   const canAssist = !!session.ai && editable && activeIsText && syncStatus === 'synced';
   const openAssistant = useCallback(() => {
     const target = editorHandle.current?.target();
@@ -1059,94 +1066,140 @@ export function EditorPage({ projectId }: { projectId: string }) {
         )}
 
         <section
-          className="editor-pane"
+          className={`editor-pane ${activeIsPdf ? 'editor-pane-pdf' : ''}`}
           style={narrow ? undefined : { flexBasis: pdfOpen ? `${(1 - pdfRatio) * 100}%` : '100%' }}
-          aria-label="Source"
+          aria-label={activeIsPdf ? 'PDF file' : 'Source'}
         >
-          <div className="pane-toolbar">
-            <span className="file-path" title={activeFile ?? undefined}>{activeFile ?? '—'}</span>
-            {activeIsText && syncStatus !== 'synced' && (
-              <span className={`sync-status ${syncStatus}`} role="status">
-                {syncStatus === 'connecting' ? 'Connecting…' : syncStatus === 'offline' ? 'Offline – changes will sync when the connection is back' : 'This file no longer exists'}
-              </span>
-            )}
-            <span className="spacer" />
-            {!narrow && !pdfOpen && editable && (
-              <button className="btn-small btn-primary" onClick={compile} disabled={!!compiling} title="Compile (Ctrl+S for quick pass)">
-                {compiling ? <span className="spinner" aria-hidden="true" /> : <Icon name="play" size={13} />}
-                {compiling ? 'Compiling…' : 'Compile'}
-              </button>
-            )}
-            {!narrow && !pdfOpen && (
-              <button className="btn-small" onClick={() => setPdfOpen(true)} title="Show PDF preview">
-                <Icon name="panelRight" size={14} />
-                Show PDF
-              </button>
-            )}
-            {activeIsText && (
-              <>
-                <span
-                  className="muted small tabular pane-count"
-                  title={`${wordStats.words.toLocaleString()} words · ${wordStats.chars.toLocaleString()} characters`}
-                >
-                  {wordStats.words.toLocaleString()} {wordStats.words === 1 ? 'word' : 'words'} · Ln {cursorLine}
-                </span>
-                {activeFile && /\.bib$/i.test(activeFile) && editable && (
-                  <button
-                    className="btn-small"
-                    onClick={insertBibEntry}
-                    title="Look up a DOI or arXiv ID and insert formatted BibTeX"
+          {activeFile && activeIsPdf ? (
+            <PdfViewer
+              key={activeFile}
+              url={`${rawUrl(projectId, activeFile)}?s=${activeFileSize ?? 0}&r=${rawPdfRev}`}
+              zoomStorageKey="latism:file-pdf-zoom"
+              toolbarStart={
+                <>
+                  <span className="file-path" title={activeFile}>{activeFile}</span>
+                  <a
+                    className="icon-btn"
+                    href={rawUrl(projectId, activeFile)}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Open PDF in new tab"
+                    title="Open in new tab"
                   >
-                    + DOI / arXiv
-                  </button>
-                )}
-                <button className="btn-small" onClick={forwardSync} disabled={!hasPdf} title="Find the cursor position in the PDF">
-                  <Icon name="locate" size={14} />
-                  Go to PDF
-                </button>
-                {canAssist && (
-                  <button className="btn-small" onClick={openAssistant} title="Rewrite the selected lines, or the whole file, with AI (Ctrl+K)">
-                    <Icon name="sparkle" size={14} />
-                    Assistant
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-          {activeFile && activeIsText ? (
-            <Editor
-              key={`${editorNonce}-${editable}`}
-              readOnly={!editable}
-              projectId={projectId}
-              filePath={activeFile}
-              user={user}
-              diagnostics={compileDiagnostics}
-              symbolsVersion={symbolsVersion}
-              onLiveDiagnostics={setLiveDiagnostics}
-              jump={jump}
-              symbols={getSymbols}
-              onCompile={quickCompile}
-              onLocalEdit={onLocalEdit}
-              onText={handleText}
-              onCursor={handleCursor}
-              onStatus={setSyncStatus}
-              handle={editorHandle}
-              onAssistant={canAssist ? openAssistant : undefined}
-              onPasteImages={editable ? pasteImages : undefined}
-              onTablePasted={() => toast('Converted pasted spreadsheet table to LaTeX (booktabs)')}
-              onOpenFile={openFile}
+                    <Icon name="externalLink" size={14} />
+                  </a>
+                  <a
+                    className="icon-btn"
+                    href={rawDownloadUrl(projectId, activeFile)}
+                    download={activeFile.split('/').pop()}
+                    aria-label={`Download ${activeFile}`}
+                    title="Download PDF"
+                  >
+                    <Icon name="download" size={14} />
+                  </a>
+                  {!narrow && !pdfOpen && editable && (
+                    <button className="btn-small btn-primary" onClick={compile} disabled={!!compiling} title="Compile (Ctrl+S for quick pass)">
+                      {compiling ? <span className="spinner" aria-hidden="true" /> : <Icon name="play" size={13} />}
+                      {compiling ? 'Compiling…' : 'Compile'}
+                    </button>
+                  )}
+                  {!narrow && !pdfOpen && (
+                    <button className="btn-small" onClick={() => setPdfOpen(true)} title="Show PDF preview">
+                      <Icon name="panelRight" size={14} />
+                      Show PDF
+                    </button>
+                  )}
+                </>
+              }
             />
-          ) : activeFile && isImageFile(activeFile) ? (
-            <div className="file-preview">
-              <img src={rawUrl(projectId, activeFile)} alt={activeFile} />
-            </div>
-          ) : activeFile ? (
-            <div className="file-preview muted">
-              <p>This file type cannot be edited in the editor.</p>
-              <a className="btn" href={rawUrl(projectId, activeFile)} target="_blank" rel="noreferrer">Open / download</a>
-            </div>
           ) : (
-            <div className="file-preview muted">Select a file to start.</div>
+            <>
+              <div className="pane-toolbar">
+                <span className="file-path" title={activeFile ?? undefined}>{activeFile ?? '—'}</span>
+                {activeIsText && syncStatus !== 'synced' && (
+                  <span className={`sync-status ${syncStatus}`} role="status">
+                    {syncStatus === 'connecting' ? 'Connecting…' : syncStatus === 'offline' ? 'Offline – changes will sync when the connection is back' : 'This file no longer exists'}
+                  </span>
+                )}
+                <span className="spacer" />
+                {!narrow && !pdfOpen && editable && (
+                  <button className="btn-small btn-primary" onClick={compile} disabled={!!compiling} title="Compile (Ctrl+S for quick pass)">
+                    {compiling ? <span className="spinner" aria-hidden="true" /> : <Icon name="play" size={13} />}
+                    {compiling ? 'Compiling…' : 'Compile'}
+                  </button>
+                )}
+                {!narrow && !pdfOpen && (
+                  <button className="btn-small" onClick={() => setPdfOpen(true)} title="Show PDF preview">
+                    <Icon name="panelRight" size={14} />
+                    Show PDF
+                  </button>
+                )}
+                {activeIsText && (
+                  <>
+                    <span
+                      className="muted small tabular pane-count"
+                      title={`${wordStats.words.toLocaleString()} words · ${wordStats.chars.toLocaleString()} characters`}
+                    >
+                      {wordStats.words.toLocaleString()} {wordStats.words === 1 ? 'word' : 'words'} · Ln {cursorLine}
+                    </span>
+                    {activeFile && /\.bib$/i.test(activeFile) && editable && (
+                      <button
+                        className="btn-small"
+                        onClick={insertBibEntry}
+                        title="Look up a DOI or arXiv ID and insert formatted BibTeX"
+                      >
+                        + DOI / arXiv
+                      </button>
+                    )}
+                    <button className="btn-small" onClick={forwardSync} disabled={!hasPdf} title="Find the cursor position in the PDF">
+                      <Icon name="locate" size={14} />
+                      Go to PDF
+                    </button>
+                    {canAssist && (
+                      <button className="btn-small" onClick={openAssistant} title="Rewrite the selected lines, or the whole file, with AI (Ctrl+K)">
+                        <Icon name="sparkle" size={14} />
+                        Assistant
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+              {activeFile && activeIsText ? (
+                <Editor
+                  key={`${editorNonce}-${editable}`}
+                  readOnly={!editable}
+                  projectId={projectId}
+                  filePath={activeFile}
+                  user={user}
+                  diagnostics={compileDiagnostics}
+                  symbolsVersion={symbolsVersion}
+                  onLiveDiagnostics={setLiveDiagnostics}
+                  jump={jump}
+                  symbols={getSymbols}
+                  onCompile={quickCompile}
+                  onLocalEdit={onLocalEdit}
+                  onText={handleText}
+                  onCursor={handleCursor}
+                  onStatus={setSyncStatus}
+                  handle={editorHandle}
+                  onAssistant={canAssist ? openAssistant : undefined}
+                  onPasteImages={editable ? pasteImages : undefined}
+                  onTablePasted={() => toast('Converted pasted spreadsheet table to LaTeX (booktabs)')}
+                  onOpenFile={openFile}
+                />
+              ) : activeFile && isImageFile(activeFile) ? (
+                <div className="file-preview">
+                  <img src={rawUrl(projectId, activeFile)} alt={activeFile} />
+                </div>
+              ) : activeFile ? (
+                <div className="file-preview muted">
+                  <p>This file type cannot be edited in the editor.</p>
+                  <a className="btn" href={rawUrl(projectId, activeFile)} target="_blank" rel="noreferrer">Open / download</a>
+                </div>
+              ) : (
+                <div className="file-preview muted">Select a file to start.</div>
+              )}
+            </>
           )}
         </section>
         {(narrow || pdfOpen) && <Divider label="Resize PDF panel" onDrag={onDragPdf} onDragEnd={onEndPdf} onNudge={onNudgePdf} />}

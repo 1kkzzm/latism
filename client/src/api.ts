@@ -377,6 +377,7 @@ export const api = {
 
 export const rawUrl = (id: string, path: string) =>
   `${p(id)}/raw/${path.split('/').map(encodeURIComponent).join('/')}`;
+export const rawDownloadUrl = (id: string, path: string) => `${rawUrl(id, path)}?download=1`;
 export const pdfUrl = (id: string, buildId: string, file?: string | null) =>
   `${p(id)}/output.pdf?v=${buildId}${file ? `&file=${encodeURIComponent(file)}` : ''}`;
 export const pdfDownloadUrl = (id: string, file?: string | null) =>
@@ -391,3 +392,4 @@ export function wsUrl(path: string): string {
 const TEXT_EXT = /\.(tex|bib|sty|cls|bst|bbx|cbx|def|cfg|clo|dtx|ins|txt|md|csv|tsv|json|ya?ml|xml|tikz|pgf|asy|gp|py|m|r|c|cpp|h|java|js|ts|sh|ist)$/i;
 export const isTextFile = (path: string) => TEXT_EXT.test(path);
 export const isImageFile = (path: string) => /\.(png|jpe?g|gif|svg|webp|bmp)$/i.test(path);
+export const isPdfFile = (path: string) => /\.pdf$/i.test(path);

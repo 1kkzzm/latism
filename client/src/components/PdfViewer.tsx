@@ -316,11 +316,15 @@ function applyFindMarks(container: HTMLDivElement, query: string, activeIdxOnPag
 interface Props {
   url: string | null;
   /** Change `nonce` to flash the highlight again. */
-  highlight: { pos: SyncTexPosition; nonce: number } | null;
-  onReverse: (page: number, x: number, y: number) => void;
+  highlight?: { pos: SyncTexPosition; nonce: number } | null;
+  onReverse?: (page: number, x: number, y: number) => void;
   /** Controls shown at the start of the viewer's toolbar (compile, engine, log, status). */
   toolbarStart?: ReactNode;
   compiling?: boolean;
+  /** Separate zoom preference key when used for standalone uploaded/vault PDFs. */
+  zoomStorageKey?: string;
+  /** Optional target page to scroll to once the document loads (or changes nonce). */
+  initialPage?: { page: number; nonce: number } | null;
 }
 
 const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -330,9 +334,9 @@ const ZOOM_KEY = 'latism:pdf-zoom';
 const ZOOM_STEPS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 const PAGE_GAP = 12;
 
-function readStoredZoom(): Zoom {
+function readStoredZoom(key = ZOOM_KEY): Zoom {
   try {
-    const raw = localStorage.getItem(ZOOM_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return 'fit';
     const parsed = JSON.parse(raw);
     if (parsed === 'fit' || parsed === 'page') return parsed;
@@ -343,14 +347,34 @@ function readStoredZoom(): Zoom {
   return 'fit';
 }
 
-export const PdfViewer = memo(function PdfViewer({ url, highlight, onReverse, toolbarStart, compiling }: Props) {
+function basePdfIdentity(url: string | null): string | null {
+  if (!url) return null;
+  const q = url.indexOf('?');
+  if (q === -1) return url;
+  const base = url.slice(0, q);
+  const params = new URLSearchParams(url.slice(q + 1));
+  params.delete('v');
+  const rest = params.toString();
+  return rest ? `${base}?${rest}` : base;
+}
+
+export const PdfViewer = memo(function PdfViewer({
+  url,
+  highlight = null,
+  onReverse,
+  toolbarStart,
+  compiling,
+  zoomStorageKey,
+  initialPage = null,
+}: Props) {
+  const storageKey = zoomStorageKey ?? ZOOM_KEY;
   const viewerRef = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [sizes, setSizes] = useState<{ w: number; h: number }[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [zoom, setZoomState] = useState<Zoom>(readStoredZoom);
+  const [zoom, setZoomState] = useState<Zoom>(() => readStoredZoom(storageKey));
   const [boxSize, setBoxSize] = useState({ w: 0, h: 0 });
   const [currentPage, setCurrentPage] = useState(1);
   const [pageInput, setPageInput] = useState('1');
@@ -360,19 +384,31 @@ export const PdfViewer = memo(function PdfViewer({ url, highlight, onReverse, to
   const [findActive, setFindActive] = useState(0);
   const pageTextCache = useRef<WeakMap<PDFDocumentProxy, Map<number, string>>>(new WeakMap());
   const scrollRatio = useRef(0);
+  const prevBaseUrlRef = useRef<string | null>(basePdfIdentity(url));
+  const appliedInitialNonce = useRef<number | null>(null);
+  const initialPageRef = useRef(initialPage);
+  initialPageRef.current = initialPage;
 
-  const setZoom = useCallback((next: Zoom) => {
-    setZoomState(next);
-    try {
-      localStorage.setItem(ZOOM_KEY, JSON.stringify(next));
-    } catch {
-      /* storage full or blocked */
-    }
-  }, []);
+  const setZoom = useCallback(
+    (next: Zoom) => {
+      setZoomState(next);
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        /* storage full or blocked */
+      }
+    },
+    [storageKey],
+  );
 
   // Load (or reload after a compile) the document.
   useEffect(() => {
+    const nextBase = basePdfIdentity(url);
+    const sameDoc = prevBaseUrlRef.current === nextBase;
+    prevBaseUrlRef.current = nextBase;
+
     if (!url) {
+      scrollRatio.current = 0;
       setDoc(null);
       setSizes([]);
       setError(null);
@@ -393,7 +429,7 @@ export const PdfViewer = memo(function PdfViewer({ url, highlight, onReverse, to
         if (cancelled) return pdf.loadingTask.destroy();
         settled = true;
         const el = scroller.current;
-        if (el) scrollRatio.current = el.scrollTop / Math.max(1, el.scrollHeight);
+        if (el) scrollRatio.current = sameDoc ? el.scrollTop / Math.max(1, el.scrollHeight) : 0;
         setSizes(s);
         setDoc(pdf);
         setError(null);
@@ -448,9 +484,11 @@ export const PdfViewer = memo(function PdfViewer({ url, highlight, onReverse, to
     setPageInput(String(safePage));
   }, [safePage]);
 
-  // Keep the reading position when a new PDF arrives.
+  // Keep the reading position when a recompiled version of the same PDF arrives.
   useLayoutEffect(() => {
     const el = scroller.current;
+    const init = initialPageRef.current;
+    if (init && appliedInitialNonce.current !== init.nonce) return;
     if (el && doc) el.scrollTop = scrollRatio.current * el.scrollHeight;
   }, [doc]);
 
@@ -462,6 +500,20 @@ export const PdfViewer = memo(function PdfViewer({ url, highlight, onReverse, to
     },
     [sizes, scale],
   );
+
+  // Jump to the requested initial/linked page once dimensions are known.
+  useEffect(() => {
+    if (!ready || !initialPage || !scroller.current || boxSize.w <= 0) return;
+    if (appliedInitialNonce.current === initialPage.nonce) return;
+    appliedInitialNonce.current = initialPage.nonce;
+    const target = Math.min(sizes.length, Math.max(1, initialPage.page));
+    setCurrentPage(target);
+    setPageInput(String(target));
+    scroller.current.scrollTo({
+      top: pageTop(target) - PAGE_GAP,
+      behavior: 'auto',
+    });
+  }, [ready, initialPage, sizes.length, pageTop, boxSize.w]);
 
   // Scroll to and flash a SyncTeX location.
   const [flash, setFlash] = useState<SyncTexPosition | null>(null);
@@ -815,7 +867,7 @@ export const PdfViewer = memo(function PdfViewer({ url, highlight, onReverse, to
               flash={flash && flash.page === i + 1 ? flash : null}
               findQuery={activeQuery}
               activePageHitIdx={activeHit && activeHit.page === i + 1 ? activeHit.pageMatchIdx : null}
-              onReverse={(x, y) => onReverse(i + 1, x, y)}
+              onReverse={onReverse ? (x, y) => onReverse(i + 1, x, y) : undefined}
               onOpenLink={handleOpenLink}
             />
           ))}
@@ -834,7 +886,7 @@ interface PageProps {
   flash: SyncTexPosition | null;
   findQuery: string;
   activePageHitIdx: number | null;
-  onReverse: (x: number, y: number) => void;
+  onReverse?: (x: number, y: number) => void;
   onOpenLink: (link: PdfLinkBox) => void;
 }
 
@@ -995,7 +1047,7 @@ function PdfPage({ doc, index, width, height, scale, root, flash, findQuery, act
 
   const handleMouseDown = (e: ReactMouseEvent) => {
     pointerDownPos.current = { x: e.clientX, y: e.clientY };
-    if (e.ctrlKey || e.metaKey) {
+    if (onReverse && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
     } else if (e.button === 0) {
       textLayerDiv.current?.classList.add('selecting');
@@ -1012,7 +1064,7 @@ function PdfPage({ doc, index, width, height, scale, root, flash, findQuery, act
   };
 
   const handleClick = (e: ReactMouseEvent) => {
-    if (e.ctrlKey || e.metaKey) {
+    if (onReverse && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       const rect = box.current!.getBoundingClientRect();
       onReverse((e.clientX - rect.left) / scale, (e.clientY - rect.top) / scale);
@@ -1031,6 +1083,7 @@ function PdfPage({ doc, index, width, height, scale, root, flash, findQuery, act
   };
 
   const handleDoubleClick = (e: ReactMouseEvent) => {
+    if (!onReverse) return;
     const selected = window.getSelection()?.toString().trim() ?? '';
     if (selected.length > 0) return;
     const rect = box.current!.getBoundingClientRect();
