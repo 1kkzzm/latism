@@ -114,11 +114,21 @@ export function broadcast(projectId: string, event: ProjectEvent, except?: WebSo
   }
 }
 
+/** Collapses multiple connections from the same user (email, or clientId when anonymous), keeping the most recent one. */
+export function dedupePresence(entries: Iterable<PresenceUser | null>): PresenceUser[] {
+  const byKey = new Map<string, PresenceUser>();
+  for (const u of entries) {
+    if (!u) continue;
+    const key = u.email ? `email:${u.email.toLowerCase()}` : `client:${u.clientId}`;
+    byKey.set(key, u);
+  }
+  return [...byKey.values()];
+}
+
 function broadcastPresence(projectId: string) {
   const conns = channels.get(projectId);
   if (!conns) return;
-  const users = [...conns.values()].filter((u): u is PresenceUser => u !== null);
-  broadcast(projectId, { type: 'presence', users });
+  broadcast(projectId, { type: 'presence', users: dedupePresence(conns.values()) });
 }
 
 export function createEventServer(buildVersion?: string): WebSocketServer {
@@ -137,7 +147,13 @@ export function createEventServer(buildVersion?: string): WebSocketServer {
     const working = currentAgents(projectId);
     if (working.length) conn.send(JSON.stringify({ type: 'agents', agents: working, now: Date.now() } satisfies ProjectEvent));
 
+    let alive = true;
+    conn.on('pong', () => {
+      alive = true;
+    });
+
     conn.on('message', (raw) => {
+      alive = true;
       try {
         const msg = JSON.parse(String(raw));
         if (msg.type === 'hello' && typeof msg.clientId === 'string') {
@@ -146,6 +162,8 @@ export function createEventServer(buildVersion?: string): WebSocketServer {
           // A client ID already used by someone else would hide that person from their own view.
           const taken = [...conns!.entries()].some(([c, u]) => c !== conn && u?.clientId === clientId && connEmail.get(c) !== email);
           if (taken) return;
+          // Refresh insertion order so the most recently active tab/file wins when deduplicating by user.
+          conns!.delete(conn);
           conns!.set(conn, {
             clientId,
             name: String(msg.name ?? 'Anonymous').slice(0, 40),
@@ -160,7 +178,16 @@ export function createEventServer(buildVersion?: string): WebSocketServer {
       }
     });
 
-    const ping = setInterval(() => conn.readyState === WebSocket.OPEN && conn.ping(), 30_000);
+    const ping = setInterval(() => {
+      if (!alive) {
+        conn.terminate();
+        return;
+      }
+      if (conn.readyState === WebSocket.OPEN) {
+        alive = false;
+        conn.ping();
+      }
+    }, 30_000);
     conn.on('close', () => {
       clearInterval(ping);
       conns!.delete(conn);

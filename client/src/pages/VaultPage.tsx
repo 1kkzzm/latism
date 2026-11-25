@@ -409,7 +409,17 @@ export function VaultPage({ projectId }: { projectId: string }) {
     [refreshFiles, refreshLinks, loadProject, setActiveStored, toast, dialog],
   );
   const { users, agents, connected } = useProjectEvents(projectId, user, active, onEvent);
-  const others = useMemo(() => users.filter((u) => u.clientId !== user.clientId), [users, user.clientId]);
+  const others = useMemo(() => {
+    const myEmail = session.email?.toLowerCase();
+    const byKey = new Map<string, (typeof users)[number]>();
+    for (const u of users) {
+      if (u.clientId === user.clientId) continue;
+      if (myEmail && u.email?.toLowerCase() === myEmail) continue;
+      const key = u.email ? `email:${u.email.toLowerCase()}` : `client:${u.clientId}`;
+      byKey.set(key, u);
+    }
+    return [...byKey.values()];
+  }, [users, user.clientId, session.email]);
 
   useEffect(() => {
     const t = window.setTimeout(refreshLinks, 1500);
@@ -691,7 +701,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
           <div className="ribbon-people" aria-label={`Also here: ${others.map((u) => u.name).join(', ')}`}>
             {others.map((u) => (
               <span
-                key={u.clientId}
+                key={u.email ? u.email.toLowerCase() : u.clientId}
                 className="avatar"
                 style={{ background: u.color }}
                 title={`${u.name}${u.email ? ` (${u.email})` : ''}${u.file ? ` – in ${noteName(u.file)}` : ''}`}

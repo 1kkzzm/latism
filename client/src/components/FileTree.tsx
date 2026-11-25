@@ -292,7 +292,7 @@ export const FileTree = memo(function FileTree(props: Props) {
           {here.length > 0 && (
             <span className="tree-presence" aria-label={`Open by ${here.map((u) => u.name).join(', ')}`}>
               {here.map((u) => (
-                <span key={u.clientId} className="presence-dot" style={{ background: u.color }} title={u.email ? `${u.name} (${u.email})` : u.name} />
+                <span key={u.email ? u.email.toLowerCase() : u.clientId} className="presence-dot" style={{ background: u.color }} title={u.email ? `${u.name} (${u.email})` : u.name} />
               ))}
             </span>
           )}

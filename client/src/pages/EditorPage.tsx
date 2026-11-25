@@ -430,7 +430,17 @@ export function EditorPage({ projectId }: { projectId: string }) {
       setEditorNonce((n) => n + 1);
     }
   }, [files]); // eslint-disable-line react-hooks/exhaustive-deps
-  const others = useMemo(() => users.filter((u) => u.clientId !== user.clientId), [users, user.clientId]);
+  const others = useMemo(() => {
+    const myEmail = session.email?.toLowerCase();
+    const byKey = new Map<string, (typeof users)[number]>();
+    for (const u of users) {
+      if (u.clientId === user.clientId) continue;
+      if (myEmail && u.email?.toLowerCase() === myEmail) continue;
+      const key = u.email ? `email:${u.email.toLowerCase()}` : `client:${u.clientId}`;
+      byKey.set(key, u);
+    }
+    return [...byKey.values()];
+  }, [users, user.clientId, session.email]);
 
   // ------------------------------------------------------------ navigation & callbacks
 
@@ -935,7 +945,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
           <AgentChips agents={agents} />
           <div className="avatars" aria-label={others.length ? `Also editing: ${others.map((u) => u.name).join(', ')}` : undefined}>
             {others.map((u) => (
-              <span key={u.clientId} className="avatar" style={{ background: u.color }} title={`${u.name}${u.email ? ` (${u.email})` : ''}${u.file ? ` – in ${u.file}` : ''}`}>
+              <span key={u.email ? u.email.toLowerCase() : u.clientId} className="avatar" style={{ background: u.color }} title={`${u.name}${u.email ? ` (${u.email})` : ''}${u.file ? ` – in ${u.file}` : ''}`}>
                 {u.name.slice(0, 1).toUpperCase()}
               </span>
             ))}
