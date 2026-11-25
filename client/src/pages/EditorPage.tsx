@@ -178,7 +178,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
       const exists = (f: string | null) => f !== null && p.files.some((e) => e.path === f && e.type === 'file');
       if (!exists(activeFile)) setActiveFile(p.mainFile);
       if (p.hasPdf) {
-        setCompiledFile(p.mainFile);
+        setCompiledFile(p.compiledFile ?? p.mainFile);
         setHasPdf(true);
         setBuildId(String(Date.now()));
       }
@@ -231,7 +231,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
         const open = openNow.current;
         const targetHint =
           open && /\.tex$/i.test(open) ? open : (compiledFileRef.current ?? project?.mainFile ?? null);
-        const r = await api.compile(projectId, displayName(user), quick, targetHint);
+        const r = await api.compile(projectId, displayName(user), quick, targetHint, user.clientId);
         setResult(r);
         setCompiledFile(r.mainFile);
         if (r.pdf) {
@@ -292,7 +292,6 @@ export function EditorPage({ projectId }: { projectId: string }) {
 
   const activeRef = useRef(activeFile);
   activeRef.current = activeFile;
-  const self = session.email ?? displayName(user);
   const personName = (who: string) => (who.includes('@') ? nameFromEmail(who) : who);
   const onEvent = useCallback(
     (e: ProjectEvent) => {
@@ -330,15 +329,22 @@ export function EditorPage({ projectId }: { projectId: string }) {
             setActiveFile(project?.mainFile ?? null);
             toast(`"${cur}" was deleted`);
           }
+          const comp = compiledFileRef.current;
+          if (comp && (comp === e.path || comp.startsWith(e.path + '/'))) {
+            setCompiledFile(project?.mainFile ?? null);
+          }
           break;
         }
-        case 'compiling':
-          if (e.by !== self && (!e.mainFile || !compiledFileRef.current || e.mainFile === compiledFileRef.current)) {
+        case 'compiling': {
+          const fromElsewhere = e.clientId ? e.clientId !== user.clientId : !compilingRef.current;
+          if (fromElsewhere && (!e.mainFile || !compiledFileRef.current || e.mainFile === compiledFileRef.current)) {
             setCompiling(e.by ? personName(e.by) : 'someone else');
           }
           break;
-        case 'compiled':
-          if (e.by !== self) {
+        }
+        case 'compiled': {
+          const fromElsewhere = e.clientId ? e.clientId !== user.clientId : !compilingRef.current;
+          if (fromElsewhere) {
             setCompiling(null);
             // Only replace our displayed PDF when we have none yet or are viewing the same compiled target.
             const sameTarget = !compiledFileRef.current || !e.mainFile || e.mainFile === compiledFileRef.current;
@@ -350,9 +356,10 @@ export function EditorPage({ projectId }: { projectId: string }) {
             }
           }
           break;
+        }
       }
     },
-    [refreshFiles, loadProject, setActiveFile, project?.mainFile, toast, self, dialog],
+    [refreshFiles, loadProject, setActiveFile, project?.mainFile, toast, user.clientId, dialog],
   );
   const { users, agents, connected } = useProjectEvents(projectId, user, activeFile, onEvent);
 

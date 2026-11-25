@@ -518,29 +518,81 @@ async function runCompile(id: string, quick: boolean, requestedFile: string | nu
   };
 }
 
-async function resolvePdfTarget(id: string, targetFile?: string | null): Promise<string> {
+export interface ResolvedPdf {
+  pdfPath: string;
+  mainFile: string | null;
+}
+
+async function resolveTargetCandidates(id: string, targetFile?: string | null): Promise<string[]> {
+  const candidates: string[] = [];
+  const push = (p?: string | null) => {
+    if (p && !candidates.includes(p)) candidates.push(p);
+  };
+  const meta = await getProject(id);
   if (targetFile && /\.tex$/i.test(targetFile)) {
     try {
-      return resolveInProject(id, targetFile).rel;
+      const rel = resolveInProject(id, targetFile).rel;
+      push(rel);
+      if (!existsSync(path.join(buildDir(id), `${jobNameFor(rel)}.pdf`))) {
+        const files = await listFiles(id);
+        push(await resolveTargetDocument(id, files, meta.mainFile, rel));
+      }
     } catch {
-      /* fall through */
+      /* invalid target hint */
     }
   }
-  const last = lastCompiledFile.get(id);
-  if (last) return last;
-  const meta = await getProject(id);
-  return meta.mainFile;
+  push(lastCompiledFile.get(id));
+  push(meta.mainFile);
+  return candidates;
+}
+
+/** Finds the compiled PDF matching `targetFile`, falling back to mainFile or the newest PDF in build/. */
+export async function findOutputPdf(id: string, targetFile?: string | null): Promise<ResolvedPdf | null> {
+  const out = buildDir(id);
+  const candidates = await resolveTargetCandidates(id, targetFile);
+  for (const c of candidates) {
+    const p = path.join(out, `${jobNameFor(c)}.pdf`);
+    if (existsSync(p)) return { pdfPath: p, mainFile: c };
+  }
+  const names = await fs.readdir(out).catch(() => []);
+  const pdfs = names.filter(
+    (n) => n.toLowerCase().endsWith('.pdf') && !/-eps-converted-to\.pdf$/i.test(n) && !n.startsWith('latism_fmt_'),
+  );
+  if (!pdfs.length) return null;
+  const stats = await Promise.all(
+    pdfs.map(async (n) => {
+      const p = path.join(out, n);
+      const st = await fs.stat(p).catch(() => null);
+      return st ? { name: n, pdfPath: p, mtimeMs: st.mtimeMs } : null;
+    }),
+  );
+  const newest = stats
+    .filter((x): x is { name: string; pdfPath: string; mtimeMs: number } => x !== null)
+    .sort((a, b) => b.mtimeMs - a.mtimeMs)[0];
+  if (!newest) return null;
+  const stem = newest.name.slice(0, -4);
+  const files = await listFiles(id);
+  const matched = files.find((f) => f.type === 'file' && /\.tex$/i.test(f.path) && jobNameFor(f.path) === stem);
+  return { pdfPath: newest.pdfPath, mainFile: matched?.path ?? null };
 }
 
 export async function outputPdfPath(id: string, targetFile?: string | null): Promise<string | null> {
-  const target = await resolvePdfTarget(id, targetFile);
-  const p = path.join(buildDir(id), `${jobNameFor(target)}.pdf`);
-  if (existsSync(p)) return p;
-  if (targetFile) return null;
-  // Fallback to the project's default mainFile PDF if lastCompiledFile was missing.
-  const meta = await getProject(id);
-  const fallback = path.join(buildDir(id), `${jobNameFor(meta.mainFile)}.pdf`);
-  return existsSync(fallback) ? fallback : null;
+  return (await findOutputPdf(id, targetFile))?.pdfPath ?? null;
+}
+
+/** Copies an existing compiled PDF to the new jobname when a .tex file is renamed. */
+export async function renameCompiledArtifacts(id: string, fromRel: string, toRel: string): Promise<void> {
+  if (!/\.tex$/i.test(fromRel) || !/\.tex$/i.test(toRel)) return;
+  const out = buildDir(id);
+  const srcPdf = path.join(out, `${jobNameFor(fromRel)}.pdf`);
+  const dstPdf = path.join(out, `${jobNameFor(toRel)}.pdf`);
+  if (existsSync(srcPdf) && srcPdf !== dstPdf) {
+    await fs.copyFile(srcPdf, dstPdf).catch(() => {});
+  }
+  if (lastCompiledFile.get(id) === fromRel) {
+    lastCompiledFile.set(id, toRel);
+  }
+  clearSynctexCache(id);
 }
 
 export async function clearBuild(id: string): Promise<void> {
@@ -584,10 +636,9 @@ async function runSynctex(id: string, args: string[]): Promise<{ runner: TexRunn
 }
 
 /** Output PDF path as the TeX process sees it. */
-async function runnerPdf(id: string, runner: TexRunner, targetFile?: string | null): Promise<string> {
-  const target = await resolvePdfTarget(id, targetFile);
+function runnerPdf(id: string, runner: TexRunner, found: ResolvedPdf): string {
   const { out } = runner.paths(id);
-  const name = `${jobNameFor(target)}.pdf`;
+  const name = path.basename(found.pdfPath);
   return runner.kind === 'docker' ? `${out}/${name}` : path.join(out, name);
 }
 
@@ -599,8 +650,9 @@ export async function synctexForward(
   column: number,
   targetFile?: string | null,
 ): Promise<SyncTexPosition[]> {
-  const target = await resolvePdfTarget(id, targetFile);
-  if (!(await outputPdfPath(id, target))) return [];
+  const found = await findOutputPdf(id, targetFile);
+  if (!found) return [];
+  const target = found.mainFile ?? path.basename(found.pdfPath);
   const cacheKey = `${id}:fwd:${target}:${file}:${line}:${column}`;
   const cached = synctexCache.get(cacheKey) as SyncTexPosition[] | undefined;
   if (cached) return cached;
@@ -609,7 +661,7 @@ export async function synctexForward(
   if (!runner) return [];
   const { root } = runner.paths(id);
   const input = runner.kind === 'docker' ? `${root}/${file}` : path.join(root, file);
-  const res = await runSynctex(id, ['view', '-i', `${line}:${column}:${input}`, '-o', await runnerPdf(id, runner, target)]);
+  const res = await runSynctex(id, ['view', '-i', `${line}:${column}:${input}`, '-o', runnerPdf(id, runner, found)]);
   const out = res?.stdout ?? '';
   const results: SyncTexPosition[] = [];
   let cur: Partial<Record<string, number>> = {};
@@ -637,8 +689,9 @@ export async function synctexReverse(
   y: number,
   targetFile?: string | null,
 ): Promise<{ file: string; line: number } | null> {
-  const target = await resolvePdfTarget(id, targetFile);
-  if (!(await outputPdfPath(id, target))) return null;
+  const found = await findOutputPdf(id, targetFile);
+  if (!found) return null;
+  const target = found.mainFile ?? path.basename(found.pdfPath);
   const rx = Math.round(x * 2) / 2;
   const ry = Math.round(y * 2) / 2;
   const cacheKey = `${id}:rev:${target}:${page}:${rx}:${ry}`;
@@ -646,7 +699,7 @@ export async function synctexReverse(
 
   const { runner } = await texRunner();
   if (!runner) return null;
-  const res = await runSynctex(id, ['edit', '-o', `${page}:${x}:${y}:${await runnerPdf(id, runner, target)}`]);
+  const res = await runSynctex(id, ['edit', '-o', `${page}:${x}:${y}:${runnerPdf(id, runner, found)}`]);
   const out = res?.stdout ?? '';
   const input = out.match(/^Input:(.*)$/m)?.[1]?.trim();
   const line = Number(out.match(/^Line:(\d+)/m)?.[1]);

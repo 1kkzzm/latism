@@ -241,7 +241,7 @@ export const api = {
     return request<ProjectMeta>('/api/projects/import', { method: 'POST', body: form });
   },
   importZip: (file: File, kind: ProjectKind = 'latex') => api.importProject([file], { kind }),
-  project: (id: string) => request<ProjectMeta & { files: FileEntry[]; hasPdf: boolean }>(p(id)),
+  project: (id: string) => request<ProjectMeta & { files: FileEntry[]; hasPdf: boolean; compiledFile?: string | null }>(p(id)),
   updateProject: (id: string, patch: Partial<Pick<ProjectMeta, 'name' | 'mainFile' | 'engine'>>) =>
     request<ProjectMeta>(p(id), json('PATCH', patch)),
   deleteProject: (id: string) => request<void>(p(id), { method: 'DELETE' }),
@@ -303,8 +303,11 @@ export const api = {
     request<ProjectMeta>(`${p(id)}/export-latex`, json('POST', { note })),
 
   /** `file`: the open .tex file to compile (or whose root document to compile). */
-  compile: (id: string, by: string, quick = false, file?: string | null) =>
-    request<CompileResult>(`${p(id)}/compile`, json('POST', { by, quick, ...(file ? { file } : {}) })),
+  compile: (id: string, by: string, quick = false, file?: string | null, clientId?: string | null) =>
+    request<CompileResult>(
+      `${p(id)}/compile`,
+      json('POST', { by, quick, ...(file ? { file } : {}), ...(clientId ? { clientId } : {}) }),
+    ),
   clearCache: (id: string) => request<void>(`${p(id)}/clear-cache`, { method: 'POST' }),
   forward: (id: string, file: string, line: number, column: number, target?: string | null) =>
     request<SyncTexPosition[]>(

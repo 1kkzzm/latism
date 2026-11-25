@@ -33,7 +33,7 @@ import {
   protectedResourceMetadata, redirectWith, registerClient, siteOrigin, type AuthorizeRequest,
 } from './oauth.js';
 import {
-  checkTexInstallation, clearBuild, compileProject, outputPdfPath, synctexForward,
+  checkTexInstallation, clearBuild, compileProject, findOutputPdf, renameCompiledArtifacts, synctexForward,
   synctexReverse,
 } from './compile.js';
 import { cleanupContainers, removeContainer, stopAllContainersSync, texRunner, warmFontCaches } from './sandbox.js';
@@ -334,8 +334,15 @@ api.post('/projects/import', upload.fields([{ name: 'file', maxCount: 1 }, { nam
 });
 
 api.get('/projects/:id', async (req, res) => {
-  const hasPdf = (await outputPdfPath(id(req))) !== null;
-  res.json({ ...(await getProject(id(req))), role: roleOf(res), files: await listFiles(id(req)), hasPdf });
+  const meta = await getProject(id(req));
+  const foundPdf = kindOf(meta) === 'latex' ? await findOutputPdf(id(req)) : null;
+  res.json({
+    ...meta,
+    role: roleOf(res),
+    files: await listFiles(id(req)),
+    hasPdf: foundPdf !== null,
+    compiledFile: foundPdf?.mainFile ?? null,
+  });
 });
 
 api.patch('/projects/:id', async (req, res) => {
@@ -471,6 +478,7 @@ api.post('/projects/:id/rename', async (req, res) => {
   // Save open rooms before renaming on disk, then migrate Yjs history once renameEntry succeeds.
   flushProject(id(req));
   const result = await renameEntry(id(req), src, dst);
+  if (!vault) await renameCompiledArtifacts(id(req), result.from, result.to);
   closeForMove(id(req), result.from, result.to);
   // In a vault, links to the moved note (or anything in a moved folder) follow it.
   const relinked = vault ? relinkAfterMove(id(req), before, result.from, result.to) : 0;
@@ -535,10 +543,11 @@ async function latexOnly(req: Request) {
 api.post('/projects/:id/compile', async (req, res) => {
   await latexOnly(req);
   const requestedFile = typeof req.body?.file === 'string' && req.body.file.trim() ? resolveInProject(id(req), req.body.file).rel : null;
+  const clientId = typeof req.body?.clientId === 'string' ? req.body.clientId.slice(0, 40) : null;
   const by = userOf(res).email ?? clientName(req);
-  broadcast(id(req), { type: 'compiling', by, ...(requestedFile ? { mainFile: requestedFile } : {}) });
+  broadcast(id(req), { type: 'compiling', by, ...(requestedFile ? { mainFile: requestedFile } : {}), ...(clientId ? { clientId } : {}) });
   const result = await compileProject(id(req), { quick: req.body?.quick === true, file: requestedFile });
-  broadcast(id(req), { type: 'compiled', by, buildId: result.buildId, status: result.status, mainFile: result.mainFile });
+  broadcast(id(req), { type: 'compiled', by, buildId: result.buildId, status: result.status, mainFile: result.mainFile, ...(clientId ? { clientId } : {}) });
   if (result.pdf) void maybeAutoSnapshot(id(req), by);
   res.json(result);
 });
@@ -610,15 +619,17 @@ api.post('/projects/:id/clear-cache', async (req, res) => {
 
 api.get('/projects/:id/output.pdf', async (req, res) => {
   const target = typeof req.query.file === 'string' && req.query.file ? req.query.file : null;
-  const pdf = await outputPdfPath(id(req), target);
-  if (!pdf) throw new HttpError(404, 'No PDF yet, compile the project first');
+  const found = await findOutputPdf(id(req), target);
+  if (!found) throw new HttpError(404, 'No PDF yet, compile the project first');
   res.setHeader('Cache-Control', 'no-store');
   if (req.query.download) {
     const meta = await getProject(id(req));
-    const dlName = target && target !== meta.mainFile ? path.posix.basename(target, '.tex') : meta.name;
-    res.attachment(`${dlName}.pdf`);
+    const effective = found.mainFile ?? target;
+    const rawName = effective && effective !== meta.mainFile ? path.posix.basename(effective, '.tex') : meta.name;
+    const safeName = (rawName || 'document').replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').trim() || 'document';
+    res.attachment(`${safeName}.pdf`);
   }
-  res.sendFile(pdf);
+  res.sendFile(found.pdfPath);
 });
 
 api.get('/projects/:id/download.zip', async (req, res) => {
