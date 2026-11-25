@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { existsSync } from 'node:fs';
@@ -812,6 +813,7 @@ app.use('/api', api);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'API not found' }));
 
 // Serve the built client (npm run build) when available.
+let clientBuildVersion: string | undefined;
 if (existsSync(CLIENT_DIST)) {
   // Build output names carry a content hash, so browsers (and Cloudflare) can keep them for good;
   // index.html is always revalidated so a new release is picked up on the next load.
@@ -825,6 +827,7 @@ if (existsSync(CLIENT_DIST)) {
   );
   // Link previews need absolute URLs (og:image), so the page carries the address it was asked for.
   const page = await fs.readFile(path.join(CLIENT_DIST, 'index.html'), 'utf8');
+  clientBuildVersion = createHash('sha1').update(page).digest('hex').slice(0, 12);
   app.get('/{*splat}', (req, res) => {
     // A missing hashed file (from an older release) must not come back as the HTML page.
     if (req.path.startsWith('/assets/')) return res.status(404).end();
@@ -845,7 +848,7 @@ app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
 
 const server = createServer(app);
 const collab = createCollabServer();
-const events = createEventServer();
+const events = createEventServer(clientBuildVersion);
 
 function rejectUpgrade(socket: Duplex, status: number, text: string) {
   socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);

@@ -157,7 +157,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const toast = useCallback((text: string, kind: Toast['kind'] = 'info', action?: Toast['action']) => {
     const id = Date.now() + Math.random();
     setToasts((t) => [...t, { id, text, kind, action }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 10000 : kind === 'error' ? 6000 : 3500);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 30000 : kind === 'error' ? 6000 : 3500);
   }, []);
   const fail = useCallback(
     (err: unknown) =>
@@ -414,6 +414,9 @@ export function EditorPage({ projectId }: { projectId: string }) {
           }
           break;
         }
+        case 'update-available':
+          toast('A new version of Latism is live.', 'info', { label: 'Reload', href: location.pathname });
+          break;
       }
     },
     [refreshFiles, loadProject, setActiveFile, project?.mainFile, toast, user.clientId, dialog],
@@ -540,8 +543,8 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const rename = useCallback(
     async (path: string) => {
       const to = await dialog.prompt({
-        title: 'Rename / move',
-        message: 'Enter the new path (may include folders, e.g. chapters/introduction.tex).',
+        title: 'Rename',
+        message: 'Enter the new name.',
         defaultValue: path,
         confirmLabel: 'Rename',
       });

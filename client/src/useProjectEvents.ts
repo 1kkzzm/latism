@@ -52,7 +52,9 @@ export type ProjectEvent =
   | { type: 'presence'; users: PresenceUser[] }
   | { type: 'agents'; agents: AgentStatus[]; now: number }
   | { type: 'access-removed' }
-  | { type: 'project-deleted' };
+  | { type: 'project-deleted' }
+  | { type: 'version'; version: string }
+  | { type: 'update-available' };
 
 /**
  * Subscribes to the project's event channel, announces our presence (name + open file)
@@ -68,6 +70,7 @@ export function useProjectEvents(
   const [agents, setAgents] = useState<AgentStatus[]>([]);
   const [connected, setConnected] = useState(false);
   const ws = useRef<WebSocket | null>(null);
+  const seenVersion = useRef<string | null>(null);
   const handler = useRef(onEvent);
   handler.current = onEvent;
   const hello = useRef('');
@@ -95,6 +98,14 @@ export function useProjectEvents(
       sock.onmessage = (msg) => {
         try {
           const event = JSON.parse(msg.data) as ProjectEvent;
+          if (event.type === 'version') {
+            if (seenVersion.current === null) seenVersion.current = event.version;
+            else if (seenVersion.current !== event.version) {
+              seenVersion.current = event.version;
+              handler.current({ type: 'update-available' });
+            }
+            return;
+          }
           if (event.type === 'presence') setUsers(event.users);
           if (event.type === 'agents') {
             // Times come in the server's clock; shift them to ours.

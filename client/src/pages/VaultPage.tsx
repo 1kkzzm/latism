@@ -71,6 +71,7 @@ interface Toast {
   id: number;
   text: string;
   kind: 'info' | 'error';
+  action?: { label: string; href: string };
 }
 
 const SYNC_TEXT: Record<SyncStatus, string | null> = {
@@ -146,10 +147,10 @@ export function VaultPage({ projectId }: { projectId: string }) {
 
   const editable = canEdit(project?.role);
 
-  const toast = useCallback((text: string, kind: Toast['kind'] = 'info') => {
+  const toast = useCallback((text: string, kind: Toast['kind'] = 'info', action?: Toast['action']) => {
     const id = Date.now() + Math.random();
-    setToasts((t) => [...t, { id, text, kind }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 6000 : 3500);
+    setToasts((t) => [...t, { id, text, kind, action }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 30000 : kind === 'error' ? 6000 : 3500);
   }, []);
   const fail = useCallback((err: unknown) => toast(err instanceof Error ? err.message : String(err), 'error'), [toast]);
 
@@ -400,6 +401,9 @@ export function VaultPage({ projectId }: { projectId: string }) {
           }
           break;
         }
+        case 'update-available':
+          toast('A new version of Latism is live.', 'info', { label: 'Reload', href: location.pathname });
+          break;
       }
     },
     [refreshFiles, refreshLinks, loadProject, setActiveStored, toast, dialog],
@@ -479,8 +483,8 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const rename = useCallback(
     async (path: string) => {
       const to = await dialog.prompt({
-        title: 'Rename / move',
-        message: 'Enter the new path (may include folders, e.g. projects/Plan.md).',
+        title: 'Rename',
+        message: 'Enter the new name.',
         defaultValue: path,
         confirmLabel: 'Rename',
       });
@@ -1041,7 +1045,16 @@ export function VaultPage({ projectId }: { projectId: string }) {
 
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((t) => (
-          <div key={t.id} className={`toast toast-${t.kind}`}>{t.text}</div>
+          <div key={t.id} className={`toast toast-${t.kind}`}>
+            <span className="toast-row">
+              <span>{t.text}</span>
+              {t.action && (
+                <a className="toast-action" href={t.action.href}>
+                  {t.action.label}
+                </a>
+              )}
+            </span>
+          </div>
         ))}
       </div>
     </div>

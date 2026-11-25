@@ -24,7 +24,8 @@ export type ProjectEvent =
   | { type: 'presence'; users: PresenceUser[] }
   | { type: 'agents'; agents: AgentStatus[]; now: number }
   | { type: 'access-removed' }
-  | { type: 'project-deleted' };
+  | { type: 'project-deleted' }
+  | { type: 'version'; version: string };
 
 /** An AI agent working in the project through the MCP server (mcp.ts). */
 export interface AgentStatus {
@@ -120,7 +121,7 @@ function broadcastPresence(projectId: string) {
   broadcast(projectId, { type: 'presence', users });
 }
 
-export function createEventServer(): WebSocketServer {
+export function createEventServer(buildVersion?: string): WebSocketServer {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
   wss.on('connection', (conn: WebSocket, req: IncomingMessage) => {
     // URL: /events/<projectId>
@@ -130,6 +131,9 @@ export function createEventServer(): WebSocketServer {
     let conns = channels.get(projectId);
     if (!conns) channels.set(projectId, (conns = new Map()));
     conns.set(conn, null);
+    if (buildVersion) {
+      conn.send(JSON.stringify({ type: 'version', version: buildVersion } satisfies ProjectEvent));
+    }
     const working = currentAgents(projectId);
     if (working.length) conn.send(JSON.stringify({ type: 'agents', agents: working, now: Date.now() } satisfies ProjectEvent));
 

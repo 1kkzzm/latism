@@ -364,18 +364,6 @@ export const FileTree = memo(function FileTree(props: Props) {
         </ul>
         {!props.readOnly && <div className="tree-hint" onClick={() => setSelected(null)}>Drop files here to upload</div>}
       </div>
-      {selectedEntry && !props.readOnly && (
-        <div className="tree-actions">
-          <span className="tree-actions-name" title={selectedEntry.path}>{selectedEntry.path}</span>
-          <div className="tree-actions-buttons">
-            <button className="btn-small" onClick={() => props.onRename(selectedEntry.path)}>Rename</button>
-            {!props.notes && selectedEntry.type === 'file' && /\.tex$/i.test(selectedEntry.path) && selectedEntry.path !== props.mainFile && (
-              <button className="btn-small" onClick={() => props.onSetMain(selectedEntry.path)}>Set as main</button>
-            )}
-            <button className="btn-small danger" onClick={() => props.onDelete(selectedEntry.path)}>Delete</button>
-          </div>
-        </div>
-      )}
       {ctxMenu && (
         <div className="ctx-menu" role="menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} onMouseDown={(e) => e.stopPropagation()}>
           <button
@@ -434,7 +422,7 @@ export const FileTree = memo(function FileTree(props: Props) {
               >
                 <span className="menu-item-lead">
                   <Icon name="pencil" size={14} />
-                  Rename / move
+                  Rename
                 </span>
                 <span className="menu-hint">F2</span>
               </button>
