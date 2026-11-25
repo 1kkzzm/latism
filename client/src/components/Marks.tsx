@@ -16,10 +16,10 @@ export function Wordmark({ as: Tag = 'span' }: { as?: 'span' | 'h1' }) {
   return <Tag className="wordmark">Latism</Tag>;
 }
 
-const LABEL = { system: 'System', light: 'Light', dark: 'Dark' } as const;
-const ICON = { system: 'monitor', light: 'sun', dark: 'moon' } as const;
+const LABEL = { light: 'Light', dark: 'Dark' } as const;
+const ICON = { light: 'sun', dark: 'moon' } as const;
 
-/** Cycles System → Light → Dark. */
+/** Toggles between Light and Dark appearances. */
 export function AppearanceToggle({ className = 'icon-btn' }: { className?: string }) {
   const appearance = useAppearance();
   const next = nextAppearance(appearance);
@@ -28,7 +28,7 @@ export function AppearanceToggle({ className = 'icon-btn' }: { className?: strin
       className={className}
       onClick={() => setAppearance(next)}
       aria-label={`Appearance: ${LABEL[appearance]}. Switch to ${LABEL[next]}`}
-      title={`Appearance: ${LABEL[appearance]}`}
+      title={`Switch to ${LABEL[next]} mode`}
     >
       <Icon name={ICON[appearance]} />
     </button>

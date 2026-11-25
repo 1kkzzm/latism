@@ -28,22 +28,24 @@ const SPECIMENS: Record<
     label: 'Equation',
     source: (
       <>
-        <span className="tok-comment">% Fourier transform pair</span>
+        <span className="tok-comment">% Fourier transform</span>
         {'\n'}
         <span className="tok-cmd">\begin</span>
         {'{'}
         <span className="tok-env">equation</span>
         {'}'}
         {'\n  '}
+        <span className="tok-math">\hat{'{'}f{'}'}(\xi) =</span>
+        {'\n  '}
         <span className="tok-math">
-          \widehat{'{'}f{'}'}(\xi) = \int_{'{'}-\infty{'}'}^{'{'}\infty{'}'}
+          \int_{'{'}-\infty{'}'}^{'{'}\infty{'}'} f(x)
         </span>
-        {'\n    '}
+        {'\n  '}
         <span className="tok-math">
-          f(x)\,e^{'{'}-2\pi i x\xi{'}'}\,\mathrm{'{'}d{'}'}x
+          \,e^{'{'}-2\pi i x\xi{'}'}\,\mathrm{'{'}d{'}'}x
         </span>
         <span className="specimen-caret" aria-hidden="true">
-          <span className="specimen-caret-tag">An</span>
+          <span className="specimen-caret-tag">Clara</span>
         </span>
         {'\n'}
         <span className="tok-cmd">\end</span>
@@ -94,11 +96,10 @@ const SPECIMENS: Record<
         {'}['}
         <span className="tok-arg">Parseval</span>
         {']'}
-        {'\n  '}If <span className="tok-math">$f \in L^2(\mathbb{'{'}R{'}'})$</span>, then
-        {'\n  '}
-        <span className="tok-math">$\|\widehat{'{'}f{'}'}\|_2 = \|f\|_2$</span>.
+        {'\n  '}If <span className="tok-math">$f \in L^2(\mathbb{'{'}R{'}'})$</span>,
+        {'\n  '}then <span className="tok-math">$\|\hat{'{'}f{'}'}\|_2 = \|f\|_2$</span>.
         <span className="specimen-caret" aria-hidden="true">
-          <span className="specimen-caret-tag">Minh</span>
+          <span className="specimen-caret-tag">Lucas</span>
         </span>
         {'\n'}
         <span className="tok-cmd">\end</span>
@@ -141,7 +142,7 @@ const SPECIMENS: Record<
         {'\n  '}Small &amp; 12M &amp; 91.4 \\
         {'\n  '}Base &amp; 86M &amp; 94.8 \\
         <span className="specimen-caret" aria-hidden="true">
-          <span className="specimen-caret-tag">Linh</span>
+          <span className="specimen-caret-tag">Sofia</span>
         </span>
         {'\n  '}
         <span className="tok-cmd">\bottomrule</span>

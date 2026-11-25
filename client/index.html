@@ -22,7 +22,10 @@
       // Apply the chosen appearance before the first paint (see src/appearance.ts).
       try {
         var a = localStorage.getItem('latex-studio:appearance');
-        if (a === 'light' || a === 'dark') document.documentElement.dataset.theme = a;
+        if (a !== 'light' && a !== 'dark') {
+          a = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        document.documentElement.dataset.theme = a;
       } catch (e) {}
     </script>
   </head>

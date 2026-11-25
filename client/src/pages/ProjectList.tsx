@@ -75,14 +75,6 @@ const SECTION = {
 
 export const openUrl = (p: { id: string; kind?: ProjectKind }) => `/${SECTION[kindOf(p)].open}/${p.id}`;
 
-type CompileRuntimeInfo = {
-  max: number;
-  running: number;
-  queued: number;
-  cpus: string;
-  memory: string;
-};
-
 export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   const sec = SECTION[section];
   const dialog = useDialog();
@@ -91,7 +83,6 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   const [projects, setProjects] = useState<ProjectMeta[] | null>(null);
   const [templates, setTemplates] = useState<TemplateInfo[]>([]);
   const [texInfo, setTexInfo] = useState<string | null | undefined>(undefined);
-  const [compileInfo, setCompileInfo] = useState<CompileRuntimeInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [authExpired, setAuthExpired] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -138,10 +129,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
     api.templates().then(setTemplates).catch(() => {});
     api
       .info()
-      .then((i) => {
-        setTexInfo(i.tex);
-        setCompileInfo(i.compile ?? null);
-      })
+      .then((i) => setTexInfo(i.tex))
       .catch(() => setTexInfo(null));
   }, []);
 
@@ -678,17 +666,6 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
       </main>
 
       <footer className="list-footer">
-        <span className="muted small">
-          {texInfo ? texInfo : texInfo === null ? 'TeX compiler unavailable' : 'Checking TeX runtime…'}
-          {compileInfo && (
-            <>
-              {' · '}
-              <span className="tabular">
-                {compileInfo.max} parallel {compileInfo.max === 1 ? 'build' : 'builds'} · {compileInfo.cpus} CPU / {compileInfo.memory}
-              </span>
-            </>
-          )}
-        </span>
         <button type="button" className="link-btn small" onClick={() => setGuideOpen(true)}>
           Press <kbd>?</kbd> for shortcuts
         </button>
