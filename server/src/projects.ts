@@ -1,3 +1,4 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -25,6 +26,8 @@ export interface ProjectMeta {
   members?: string[];
   /** Emails the project is shared with read-only. */
   viewers?: string[];
+  /** High-entropy secret token enabling read-only link sharing when present. */
+  shareToken?: string;
   /** The GitHub repository the project syncs with (github.ts). */
   github?: GithubLink;
 }
@@ -341,6 +344,27 @@ export async function updateSharing(id: string, change: (current: Sharing, meta:
     meta.members = [...new Set(next.editors)].filter((m) => m !== meta.owner).sort();
     meta.viewers = [...new Set(next.viewers)].filter((m) => m !== meta.owner && !meta.members!.includes(m)).sort();
   });
+}
+
+/** Enables, disables, or rotates the read-only link-sharing secret token on a project. */
+export async function updateShareLink(id: string, action: 'enable' | 'disable' | 'rotate'): Promise<ProjectMeta> {
+  return mutateMeta(id, (meta) => {
+    if (action === 'disable') {
+      delete meta.shareToken;
+      return;
+    }
+    if (action === 'rotate' || !meta.shareToken) {
+      meta.shareToken = randomBytes(24).toString('base64url');
+    }
+  });
+}
+
+/** Constant-time check that a supplied share token matches the project's active share link token. */
+export function verifyShareToken(meta: ProjectMeta, token: unknown): boolean {
+  if (typeof token !== 'string' || !token || typeof meta.shareToken !== 'string' || !meta.shareToken) return false;
+  const given = Buffer.from(token, 'utf8');
+  const expected = Buffer.from(meta.shareToken, 'utf8');
+  return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
 export async function deleteProject(id: string): Promise<void> {

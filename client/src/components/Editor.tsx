@@ -16,7 +16,7 @@ import { closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirro
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { lintGutter, lintKeymap, setDiagnostics, type Action, type Diagnostic } from '@codemirror/lint';
 import type { CompileEntry } from '../api';
-import { wsUrl } from '../api';
+import { getProjectShareToken, wsUrl } from '../api';
 import { latexCompletion, latexLanguage, latexLanguageData, formattingKeymap, type ProjectSymbols } from '../editor/latex';
 import { latexHover } from '../editor/hover';
 import { lintBib, lintLatex, type LiveDiagnostic, type QuickFix } from '../editor/lint';
@@ -329,7 +329,11 @@ export const Editor = memo(function Editor(props: Props) {
     const ydoc = new Y.Doc();
     const ytext = ydoc.getText('content');
     const room = `${props.projectId}/${encodeURIComponent(props.filePath)}`;
-    const provider = new WebsocketProvider(wsUrl('/api/collab'), room, ydoc, { disableBc: true });
+    const share = getProjectShareToken(props.projectId);
+    const provider = new WebsocketProvider(wsUrl('/api/collab'), room, ydoc, {
+      disableBc: true,
+      ...(share ? { params: { share } } : {}),
+    });
     const undoManager = new Y.UndoManager(ytext);
 
     provider.awareness.setLocalStateField('user', {

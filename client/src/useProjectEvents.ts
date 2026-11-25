@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { wsUrl } from './api';
+import { getProjectShareToken, wsUrl } from './api';
 import { displayName, type LocalUser } from './user';
 
 export interface PresenceUser {
@@ -82,13 +82,16 @@ export function useProjectEvents(
     file: activeFile,
   });
 
+  const share = getProjectShareToken(projectId);
+
   useEffect(() => {
     let stopped = false;
     let retry: number | undefined;
     let attempts = 0;
 
     const connect = () => {
-      const sock = new WebSocket(wsUrl(`/api/events/${projectId}`));
+      const path = `/api/events/${projectId}${share ? `?share=${encodeURIComponent(share)}` : ''}`;
+      const sock = new WebSocket(wsUrl(path));
       ws.current = sock;
       sock.onopen = () => {
         attempts = 0;
@@ -137,7 +140,7 @@ export function useProjectEvents(
       window.clearTimeout(retry);
       ws.current?.close();
     };
-  }, [projectId]);
+  }, [projectId, share]);
 
   // Re-announce when the user renames themselves or opens another file.
   useEffect(() => {

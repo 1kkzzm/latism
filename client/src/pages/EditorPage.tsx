@@ -17,7 +17,7 @@ import { SearchDialog } from '../components/SearchDialog';
 import { useDialog } from '../components/Dialog';
 import { Icon } from '../components/Icon';
 import { Menu } from '../components/Menu';
-import { ShareByEmailDialog, ShareDialog } from '../components/Share';
+import { copyText, ShareByEmailDialog, ShareDialog } from '../components/Share';
 import { AppearanceToggle, Slug, Wordmark, type Severity } from '../components/Marks';
 import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
 import { AgentChips } from '../components/AgentChips';
@@ -177,7 +177,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
     try {
       const p = await api.project(projectId);
       if (p.kind === 'vault') {
-        navigate(`/vault/${projectId}`, { replace: true });
+        navigate(`/vault/${projectId}${location.search}`, { replace: true });
         return null;
       }
       setProject(p);
@@ -254,6 +254,10 @@ export function EditorPage({ projectId }: { projectId: string }) {
   compiledFileRef.current = compiledFile;
   const queuedRef = useRef<'quick' | 'full' | null>(null);
   const editable = canEdit(project?.role);
+  const isGuest = Boolean(session.guest);
+  const viaShare = Boolean(project?.viaShareLink);
+  const viaShareRef = useRef(viaShare);
+  viaShareRef.current = viaShare;
 
   /**
    * Compiles whichever .tex document is currently open (or the root document that includes it if it is
@@ -361,15 +365,17 @@ export function EditorPage({ projectId }: { projectId: string }) {
           break;
         case 'project-deleted':
           dialog
-            .alert({ title: 'Project deleted', message: 'The owner deleted this project.', confirmLabel: 'Back to projects' })
+            .alert({ title: 'Project deleted', message: 'The owner deleted this project.', confirmLabel: isGuest ? 'Go to Latism' : 'Back to projects' })
             .then(() => navigate('/'));
           break;
         case 'access-removed':
           dialog
             .alert({
-              title: 'You no longer have access',
-              message: 'The owner removed you from this project.',
-              confirmLabel: 'Back to projects',
+              title: viaShareRef.current ? 'Share link inactive' : 'You no longer have access',
+              message: viaShareRef.current
+                ? 'The owner turned off or reset the share link for this project.'
+                : 'The owner removed you from this project.',
+              confirmLabel: isGuest ? 'Go to Latism' : 'Back to projects',
             })
             .then(() => navigate('/'));
           break;
@@ -415,11 +421,11 @@ export function EditorPage({ projectId }: { projectId: string }) {
           break;
         }
         case 'update-available':
-          toast('A new version of Latism is live.', 'info', { label: 'Reload', href: location.pathname });
+          toast('A new version of Latism is live.', 'info', { label: 'Reload', href: location.pathname + location.search });
           break;
       }
     },
-    [refreshFiles, loadProject, setActiveFile, project?.mainFile, toast, user.clientId, dialog],
+    [refreshFiles, loadProject, setActiveFile, project?.mainFile, toast, user.clientId, dialog, isGuest],
   );
   const { users, agents, connected } = useProjectEvents(projectId, user, activeFile, onEvent);
 
@@ -635,7 +641,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
   };
 
   const [nameDismissed, setNameDismissed] = useStored('latex-studio:name-dismissed', false);
-  const askName = !user.name && !session.email && !nameDismissed;
+  const askName = editable && !user.name && !session.email && !nameDismissed;
 
   // ------------------------------------------------------------ derived
 
@@ -862,8 +868,8 @@ export function EditorPage({ projectId }: { projectId: string }) {
         <h2>Could not open the project</h2>
         <p className="muted">{loadError}</p>
         <div className="center-actions">
-          {authExpired && <a className="btn btn-primary" href={signInUrl()}>Sign in again</a>}
-          <a className={authExpired ? 'btn' : 'btn btn-primary'} href="/">← Back to projects</a>
+          {(authExpired || isGuest) && <a className="btn btn-primary" href={signInUrl()}>{authExpired ? 'Sign in again' : 'Sign in'}</a>}
+          <a className={authExpired || isGuest ? 'btn' : 'btn btn-primary'} href="/">{isGuest ? 'Latism home' : '← Back to projects'}</a>
         </div>
       </div>
     );
@@ -892,7 +898,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
     <div className="editor-page">
       <header className="topbar">
         <div className="topbar-start">
-          <a className="brand" href="/" aria-label="All projects" title="All projects">
+          <a className="brand" href="/" aria-label={isGuest ? 'Latism home' : 'All projects'} title={isGuest ? 'Latism home' : 'All projects'}>
             <Wordmark />
           </a>
           {!narrow && (
@@ -934,7 +940,10 @@ export function EditorPage({ projectId }: { projectId: string }) {
             <span className="project-name static">{project.name}</span>
           )}
           {!editable && (
-            <span className="view-only-badge" title="The owner shared this project with you read-only">
+            <span
+              className="view-only-badge"
+              title={viaShare ? 'Viewing via a shared read-only link' : 'The owner shared this project with you read-only'}
+            >
               <Icon name="eye" size={14} />
               View only
             </span>
@@ -956,20 +965,33 @@ export function EditorPage({ projectId }: { projectId: string }) {
               title={connected ? 'Connected' : 'Disconnected, retrying…'}
             />
           </div>
-          <button className="btn topbar-btn" onClick={() => setSnapshotsOpen(true)} title="Version history & snapshots">
-            <Icon name="history" />
-            <span className="btn-label">History</span>
-          </button>
+          {!viaShare && (
+            <button className="btn topbar-btn" onClick={() => setSnapshotsOpen(true)} title="Version history & snapshots">
+              <Icon name="history" />
+              <span className="btn-label">History</span>
+            </button>
+          )}
           {editable && (
             <button className="btn topbar-btn" onClick={() => setGithubOpen(true)} title="Push to and pull from GitHub">
               <Icon name="github" />
               <span className="btn-label">GitHub</span>
             </button>
           )}
-          <button className="btn topbar-btn" onClick={() => setShareOpen(true)} title="Share for real-time editing">
-            <Icon name="share" />
-            <span className="btn-label">Share</span>
-          </button>
+          {viaShare ? (
+            <button
+              className="btn topbar-btn"
+              onClick={() => void copyText(location.href).then(() => toast('Link copied'))}
+              title="Copy share link"
+            >
+              <Icon name="copy" />
+              <span className="btn-label">Copy link</span>
+            </button>
+          ) : (
+            <button className="btn topbar-btn" onClick={() => setShareOpen(true)} title="Share for real-time editing">
+              <Icon name="share" />
+              <span className="btn-label">Share</span>
+            </button>
+          )}
           <Menu
             className="btn topbar-btn"
             label={
@@ -998,10 +1020,14 @@ export function EditorPage({ projectId }: { projectId: string }) {
           >
             <Icon name="settings" />
           </button>
-          <button className="user-chip" onClick={changeUserName} title="Change display name" aria-label={`Display name: ${me}. Change`}>
-            <span className="avatar small" style={{ background: user.color }} aria-hidden="true">{me.slice(0, 1).toUpperCase()}</span>
-            <span className="btn-label">{me}</span>
-          </button>
+          {isGuest ? (
+            <a className="btn btn-primary topbar-btn" href={signInUrl()}>Sign in</a>
+          ) : (
+            <button className="user-chip" onClick={changeUserName} title="Change display name" aria-label={`Display name: ${me}. Change`}>
+              <span className="avatar small" style={{ background: user.color }} aria-hidden="true">{me.slice(0, 1).toUpperCase()}</span>
+              <span className="btn-label">{me}</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -1086,7 +1112,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
           {activeFile && activeIsPdf ? (
             <PdfViewer
               key={activeFile}
-              url={`${rawUrl(projectId, activeFile)}?s=${activeFileSize ?? 0}&r=${rawPdfRev}`}
+              url={rawUrl(projectId, activeFile, { s: activeFileSize ?? 0, r: rawPdfRev })}
               zoomStorageKey="latism:file-pdf-zoom"
               toolbarStart={
                 <>

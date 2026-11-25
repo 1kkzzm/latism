@@ -21,6 +21,10 @@ export interface ProjectMeta {
   role?: Role;
   /** Whether a compiled output PDF currently exists for this project. */
   hasPdf?: boolean;
+  /** Whether read-only link sharing is currently turned on. */
+  linkSharing?: boolean;
+  /** True when this project was opened via a secret share link instead of membership. */
+  viaShareLink?: boolean;
 }
 
 export type Role = 'owner' | 'editor' | 'viewer' | 'admin';
@@ -40,6 +44,8 @@ export interface Session {
   ai?: boolean;
   /** May start projects: an admin, or someone a project has been shared with. */
   canCreate?: boolean;
+  /** Viewing a project via a share link without signing in. */
+  guest?: boolean;
 }
 
 export interface AssistInput {
@@ -62,6 +68,7 @@ export type AssistEvent =
 export interface Members {
   owner: string | null;
   members: { email: string; role: ShareRole }[];
+  shareLink?: { enabled: boolean; token?: string };
 }
 
 export interface FileEntry {
@@ -142,8 +149,28 @@ async function errorOf(res: Response): Promise<Error> {
 /** Cloudflare Access answers for /api with a redirect to its sign-in page when the session has ended. */
 const signedOut = (res: Response) => res.type === 'opaqueredirect';
 
+let activeShare: { projectId: string; token: string } | null = null;
+
+export function setProjectShareToken(projectId: string | null, token: string | null) {
+  const clean = token?.trim() || null;
+  activeShare = projectId && clean ? { projectId, token: clean } : null;
+}
+
+export function getProjectShareToken(projectId: string): string | null {
+  return activeShare?.projectId === projectId ? activeShare.token : null;
+}
+
+export function withShare(projectId: string, url: string): string {
+  const token = getProjectShareToken(projectId);
+  if (!token) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}share=${encodeURIComponent(token)}`;
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, { redirect: 'manual', ...init });
+  const m = url.match(/^\/api\/projects\/([a-z0-9]{12})(?:[/?]|$)/);
+  const targetUrl = m && activeShare?.projectId === m[1] ? withShare(m[1], url) : url;
+  const res = await fetch(targetUrl, { redirect: 'manual', ...init });
   if (signedOut(res)) throw new AuthExpiredError();
   if (!res.ok) throw await errorOf(res);
   if (res.status === 204) return undefined as T;
@@ -280,6 +307,8 @@ export const api = {
   addMember: (id: string, email: string, role: ShareRole) => request<Members>(`${p(id)}/members`, json('POST', { email, role })),
   removeMember: (id: string, email: string) =>
     request<Members>(`${p(id)}/members?email=${encodeURIComponent(email)}`, { method: 'DELETE' }),
+  updateShareLink: (id: string, body: { enabled?: boolean; rotate?: boolean }) =>
+    request<Members>(`${p(id)}/share-link`, json('PUT', body)),
 
   files: (id: string) => request<FileEntry[]>(`${p(id)}/files`),
   createFile: (id: string, path: string, type: 'file' | 'folder' = 'file') =>
@@ -375,14 +404,19 @@ export const api = {
   },
 };
 
-export const rawUrl = (id: string, path: string) =>
+const rawBase = (id: string, path: string) =>
   `${p(id)}/raw/${path.split('/').map(encodeURIComponent).join('/')}`;
-export const rawDownloadUrl = (id: string, path: string) => `${rawUrl(id, path)}?download=1`;
+export const rawUrl = (id: string, path: string, query?: Record<string, string | number>) => {
+  const qs = query ? new URLSearchParams(Object.entries(query).map(([k, v]) => [k, String(v)])).toString() : '';
+  const base = rawBase(id, path);
+  return withShare(id, qs ? `${base}?${qs}` : base);
+};
+export const rawDownloadUrl = (id: string, path: string) => withShare(id, `${rawBase(id, path)}?download=1`);
 export const pdfUrl = (id: string, buildId: string, file?: string | null) =>
-  `${p(id)}/output.pdf?v=${buildId}${file ? `&file=${encodeURIComponent(file)}` : ''}`;
+  withShare(id, `${p(id)}/output.pdf?v=${buildId}${file ? `&file=${encodeURIComponent(file)}` : ''}`);
 export const pdfDownloadUrl = (id: string, file?: string | null) =>
-  `${p(id)}/output.pdf?download=1${file ? `&file=${encodeURIComponent(file)}` : ''}`;
-export const zipUrl = (id: string) => `${p(id)}/download.zip`;
+  withShare(id, `${p(id)}/output.pdf?download=1${file ? `&file=${encodeURIComponent(file)}` : ''}`);
+export const zipUrl = (id: string) => withShare(id, `${p(id)}/download.zip`);
 
 export function wsUrl(path: string): string {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';

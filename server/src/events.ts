@@ -84,6 +84,25 @@ export function reportAgent(projectId: string, status: AgentStatus) {
 const channels = new Map<string, Map<WebSocket, PresenceUser | null>>();
 /** Signed-in email behind each connection (null when sign-in is off). */
 const connEmail = new WeakMap<WebSocket, string | null>();
+/** Connections authenticated via a project's share link rather than membership. */
+const shareLinkConns = new WeakSet<WebSocket>();
+
+/** Strips member email addresses from events sent to share-link viewers. */
+function sanitizeForShareLink(event: ProjectEvent): ProjectEvent {
+  if (event.type === 'presence') {
+    return { type: 'presence', users: event.users.map(({ email: _email, ...u }) => u) };
+  }
+  if (event.type === 'compiled' || event.type === 'compiling') {
+    return event.by?.includes('@') ? { ...event, by: event.by.split('@')[0] } : event;
+  }
+  if (event.type === 'agents') {
+    return {
+      ...event,
+      agents: event.agents.map((a) => (a.by?.includes('@') ? { ...a, by: a.by.split('@')[0] } : a)),
+    };
+  }
+  return event;
+}
 
 /** Tells a user who lost access to the project, then disconnects them. */
 export function disconnectUser(projectId: string, email: string) {
@@ -93,6 +112,17 @@ export function disconnectUser(projectId: string, email: string) {
     if (connEmail.get(conn) !== email) continue;
     if (conn.readyState === WebSocket.OPEN) conn.send(JSON.stringify({ type: 'access-removed' } satisfies ProjectEvent));
     conn.close(4403, 'access removed');
+  }
+}
+
+/** Disconnects everyone viewing the project via a share link (when disabled or rotated). */
+export function disconnectShareViewers(projectId: string) {
+  const conns = channels.get(projectId);
+  if (!conns) return;
+  for (const conn of conns.keys()) {
+    if (!shareLinkConns.has(conn)) continue;
+    if (conn.readyState === WebSocket.OPEN) conn.send(JSON.stringify({ type: 'access-removed' } satisfies ProjectEvent));
+    conn.close(4403, 'share link revoked');
   }
 }
 
@@ -109,8 +139,15 @@ export function broadcast(projectId: string, event: ProjectEvent, except?: WebSo
   const conns = channels.get(projectId);
   if (!conns) return;
   const msg = JSON.stringify(event);
+  let shareMsg: string | null = null;
   for (const conn of conns.keys()) {
-    if (conn !== except && conn.readyState === WebSocket.OPEN) conn.send(msg);
+    if (conn === except || conn.readyState !== WebSocket.OPEN) continue;
+    if (shareLinkConns.has(conn)) {
+      shareMsg ??= JSON.stringify(sanitizeForShareLink(event));
+      conn.send(shareMsg);
+    } else {
+      conn.send(msg);
+    }
   }
 }
 
@@ -138,6 +175,7 @@ export function createEventServer(buildVersion?: string): WebSocketServer {
     const projectId = (req.url ?? '').split('?')[0].split('/').filter(Boolean)[1];
     if (!projectId) return conn.close();
     connEmail.set(conn, (req as { userEmail?: string | null }).userEmail ?? null);
+    if ((req as { viaShareLink?: boolean }).viaShareLink) shareLinkConns.add(conn);
     let conns = channels.get(projectId);
     if (!conns) channels.set(projectId, (conns = new Map()));
     conns.set(conn, null);
@@ -145,7 +183,10 @@ export function createEventServer(buildVersion?: string): WebSocketServer {
       conn.send(JSON.stringify({ type: 'version', version: buildVersion } satisfies ProjectEvent));
     }
     const working = currentAgents(projectId);
-    if (working.length) conn.send(JSON.stringify({ type: 'agents', agents: working, now: Date.now() } satisfies ProjectEvent));
+    if (working.length) {
+      const ev: ProjectEvent = { type: 'agents', agents: working, now: Date.now() };
+      conn.send(JSON.stringify(shareLinkConns.has(conn) ? sanitizeForShareLink(ev) : ev));
+    }
 
     let alive = true;
     conn.on('pong', () => {

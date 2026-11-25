@@ -1,10 +1,10 @@
 import { Component, Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from 'react';
-import { api, type Session } from './api';
+import { api, setProjectShareToken, type Session } from './api';
 import { DialogProvider } from './components/Dialog';
 import { WelcomeNameModal } from './components/WelcomeNameModal';
 import { Landing } from './pages/Landing';
 import { ProjectList } from './pages/ProjectList';
-import { useRoute } from './router';
+import { useRoute, useSearch } from './router';
 import { SessionContext } from './session';
 import { setUserName } from './user';
 
@@ -77,6 +77,7 @@ function usePrefetch(route: string) {
 
 function AppShell() {
   const route = useRoute();
+  const search = useSearch();
   // undefined while loading; null when nobody is signed in.
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
@@ -97,6 +98,11 @@ function AppShell() {
     setSession((prev) => (prev ? { ...prev, name } : prev));
   }, []);
 
+  const routeProjectId = route.match(/^\/(?:project|vault)\/([a-z0-9]+)/)?.[1] ?? null;
+  const shareToken = routeProjectId ? (new URLSearchParams(search).get('share')?.trim() || null) : null;
+  // Register synchronously before child workspaces run their initial fetch / WebSocket effects.
+  setProjectShareToken(routeProjectId, shareToken);
+
   if (error) {
     return (
       <div className="center-page">
@@ -107,8 +113,20 @@ function AppShell() {
     );
   }
   if (session === undefined) return <div className="center-page muted">Loading…</div>;
-  if (session === null) return <Landing />;
-  return <Signedin session={session} route={route} onNameSaved={handleNameSaved} />;
+  if (session === null) {
+    if (routeProjectId && shareToken) {
+      return (
+        <Signedin
+          session={{ email: null, admin: false, auth: 'google', canCreate: false, guest: true }}
+          route={route}
+          search={search}
+          onNameSaved={handleNameSaved}
+        />
+      );
+    }
+    return <Landing />;
+  }
+  return <Signedin session={session} route={route} search={search} onNameSaved={handleNameSaved} />;
 }
 
 export function App() {
@@ -122,10 +140,12 @@ export function App() {
 function Signedin({
   session,
   route,
+  search,
   onNameSaved,
 }: {
   session: Session;
   route: string;
+  search: string;
   onNameSaved: (name: string) => void;
 }) {
   usePrefetch(route);
@@ -135,7 +155,7 @@ function Signedin({
   return (
     <SessionContext.Provider value={session}>
       <DialogProvider>
-        <ErrorBoundary resetKey={route}>
+        <ErrorBoundary resetKey={route + search}>
           <Suspense fallback={<div className="center-page muted">Loading workspace…</div>}>
             {project ? (
               <EditorPage key={project} projectId={project} />

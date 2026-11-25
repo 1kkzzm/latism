@@ -6,7 +6,7 @@ import { FileTree } from '../components/FileTree';
 import { Icon } from '../components/Icon';
 import { AppearanceToggle } from '../components/Marks';
 import { SearchDialog } from '../components/SearchDialog';
-import { ShareByEmailDialog, ShareDialog } from '../components/Share';
+import { copyText, ShareByEmailDialog, ShareDialog } from '../components/Share';
 import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
 import { AgentChips } from '../components/AgentChips';
 import { GitHubDialog } from '../components/GitHub';
@@ -15,7 +15,7 @@ import { SnapshotsDialog } from '../components/Snapshots';
 import { Divider } from '../components/Divider';
 import { uploadPastedImages } from '../editor/clipboard';
 import { countMarkdownWords } from '../wordCount';
-import { useSession } from '../session';
+import { signInUrl, useSession } from '../session';
 import { useUser } from '../user';
 import { NoteEditor, type NoteEditorHandle, type SyncStatus } from '../vault/NoteEditor';
 import { QuickSwitcher } from '../vault/QuickSwitcher';
@@ -146,6 +146,8 @@ export function VaultPage({ projectId }: { projectId: string }) {
   }, []);
 
   const editable = canEdit(project?.role);
+  const isGuest = Boolean(session.guest);
+  const viaShare = Boolean(project?.viaShareLink);
 
   const toast = useCallback((text: string, kind: Toast['kind'] = 'info', action?: Toast['action']) => {
     const id = Date.now() + Math.random();
@@ -161,7 +163,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
     try {
       const p = await api.project(projectId);
       if (p.kind !== 'vault') {
-        navigate(`/project/${projectId}`, { replace: true });
+        navigate(`/project/${projectId}${location.search}`, { replace: true });
         return;
       }
       setProject(p);
@@ -367,6 +369,8 @@ export function VaultPage({ projectId }: { projectId: string }) {
 
   const activeRef = useRef(active);
   activeRef.current = active;
+  const viaShareRef = useRef(viaShare);
+  viaShareRef.current = viaShare;
   const onEvent = useCallback(
     (e: ProjectEvent) => {
       switch (e.type) {
@@ -380,13 +384,19 @@ export function VaultPage({ projectId }: { projectId: string }) {
           break;
         case 'project-deleted':
           dialog
-            .alert({ title: 'Vault deleted', message: 'The owner deleted this vault.', confirmLabel: 'Back to vaults' })
-            .then(() => navigate('/vaults'));
+            .alert({ title: 'Vault deleted', message: 'The owner deleted this vault.', confirmLabel: isGuest ? 'Go to Latism' : 'Back to vaults' })
+            .then(() => navigate(isGuest ? '/' : '/vaults'));
           break;
         case 'access-removed':
           dialog
-            .alert({ title: 'You no longer have access', message: 'The owner removed you from this vault.', confirmLabel: 'Back to vaults' })
-            .then(() => navigate('/vaults'));
+            .alert({
+              title: viaShareRef.current ? 'Share link inactive' : 'You no longer have access',
+              message: viaShareRef.current
+                ? 'The owner turned off or reset the share link for this vault.'
+                : 'The owner removed you from this vault.',
+              confirmLabel: isGuest ? 'Go to Latism' : 'Back to vaults',
+            })
+            .then(() => navigate(isGuest ? '/' : '/vaults'));
           break;
         case 'renamed': {
           const cur = activeRef.current;
@@ -402,11 +412,11 @@ export function VaultPage({ projectId }: { projectId: string }) {
           break;
         }
         case 'update-available':
-          toast('A new version of Latism is live.', 'info', { label: 'Reload', href: location.pathname });
+          toast('A new version of Latism is live.', 'info', { label: 'Reload', href: location.pathname + location.search });
           break;
       }
     },
-    [refreshFiles, refreshLinks, loadProject, setActiveStored, toast, dialog],
+    [refreshFiles, refreshLinks, loadProject, setActiveStored, toast, dialog, isGuest],
   );
   const { users, agents, connected } = useProjectEvents(projectId, user, active, onEvent);
   const others = useMemo(() => {
@@ -656,7 +666,12 @@ export function VaultPage({ projectId }: { projectId: string }) {
       <div className="center-page">
         <h2>Could not open this vault</h2>
         <p className="muted">{loadError}</p>
-        <a className="btn btn-primary" href="/vaults">← Back to vaults</a>
+        <div className="center-actions">
+          {isGuest && <a className="btn btn-primary" href={signInUrl()}>Sign in</a>}
+          <a className={isGuest ? 'btn' : 'btn btn-primary'} href={isGuest ? '/' : '/vaults'}>
+            {isGuest ? 'Latism home' : '← Back to vaults'}
+          </a>
+        </div>
       </div>
     );
   }
@@ -682,7 +697,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
   return (
     <div className="vault" ref={vaultRoot}>
       <nav className="ribbon" aria-label="Vault">
-        <a className="ribbon-home" href="/vaults" aria-label="All vaults" title="All vaults">
+        <a className="ribbon-home" href={isGuest ? '/' : '/vaults'} aria-label={isGuest ? 'Latism home' : 'All vaults'} title={isGuest ? 'Latism home' : 'All vaults'}>
           <img src="/favicon.svg" alt="" width={28} height={28} />
         </a>
         <button className="ribbon-btn" onClick={() => setSwitcher(true)} aria-label="Quick switcher (Ctrl+O)" title="Open a note by name (Ctrl+O)">
@@ -717,9 +732,11 @@ export function VaultPage({ projectId }: { projectId: string }) {
           aria-label={connected ? 'Connected' : 'Disconnected, retrying'}
           title={connected ? 'Connected' : 'Disconnected, retrying…'}
         />
-        <button className="ribbon-btn" onClick={() => setSnapshotsOpen(true)} aria-label="Version history" title="Version history & snapshots">
-          <Icon name="history" size={18} />
-        </button>
+        {!viaShare && (
+          <button className="ribbon-btn" onClick={() => setSnapshotsOpen(true)} aria-label="Version history" title="Version history & snapshots">
+            <Icon name="history" size={18} />
+          </button>
+        )}
         {editable && (
           <button className="ribbon-btn" onClick={() => setGithubOpen(true)} aria-label="GitHub" title="Push to and pull from GitHub">
             <Icon name="github" size={17} />
@@ -728,9 +745,20 @@ export function VaultPage({ projectId }: { projectId: string }) {
         <a className="ribbon-btn" href={zipUrl(projectId)} aria-label="Download vault as .zip" title="Download vault (.zip)">
           <Icon name="download" size={18} />
         </a>
-        <button className="ribbon-btn" onClick={() => setShareOpen(true)} aria-label="Share" title="Share">
-          <Icon name="share" size={18} />
-        </button>
+        {viaShare ? (
+          <button
+            className="ribbon-btn"
+            onClick={() => void copyText(location.href).then(() => toast('Link copied'))}
+            aria-label="Copy share link"
+            title="Copy share link"
+          >
+            <Icon name="copy" size={18} />
+          </button>
+        ) : (
+          <button className="ribbon-btn" onClick={() => setShareOpen(true)} aria-label="Share" title="Share">
+            <Icon name="share" size={18} />
+          </button>
+        )}
         <AppearanceToggle className="ribbon-btn" />
         <button className="ribbon-btn" onClick={() => setSettingsOpen(true)} aria-label="Settings" title="Settings">
           <Icon name="settings" size={18} />
@@ -787,7 +815,10 @@ export function VaultPage({ projectId }: { projectId: string }) {
           {syncText && <span className={`sync-status ${syncStatus === 'gone' ? 'gone' : ''}`}>{syncText}</span>}
           <AgentChips agents={agents} />
           {!editable && (
-            <span className="view-only-note" title="The owner shared this vault with you read-only">
+            <span
+              className="view-only-note"
+              title={viaShare ? 'Viewing via a shared read-only link' : 'The owner shared this vault with you read-only'}
+            >
               <Icon name="eye" size={14} />
               <span className="view-only-label">View only</span>
             </span>
@@ -820,6 +851,9 @@ export function VaultPage({ projectId }: { projectId: string }) {
                 <Icon name={mode === 'edit' ? 'book' : 'pencil'} />
               </button>
             </>
+          )}
+          {isGuest && (
+            <a className="btn-small btn-primary" href={signInUrl()}>Sign in</a>
           )}
           <button className="icon-btn" onClick={toggleRight} aria-label={rightOpen ? 'Hide links and outline' : 'Show links and outline'} aria-pressed={rightOpen} title={rightOpen ? 'Hide links and outline' : 'Show links and outline'}>
             <Icon name="panelRight" />
@@ -884,7 +918,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
             <Suspense fallback={<div className="note-empty muted">Loading PDF viewer…</div>}>
               <PdfViewer
                 key={active}
-                url={`${rawUrl(projectId, active!)}?s=${activeFileSize ?? 0}&r=${rawPdfRev}`}
+                url={rawUrl(projectId, active!, { s: activeFileSize ?? 0, r: rawPdfRev })}
                 zoomStorageKey="latism:vault-pdf-zoom"
                 initialPage={pdfPageJump}
                 toolbarStart={

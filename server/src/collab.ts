@@ -35,7 +35,10 @@ export const CLOSE_FORBIDDEN = 4403;
 /** Signed-in email behind each connection (null when sign-in is off). */
 const connEmail = new WeakMap<WebSocket, string | null>();
 /** Connections from viewers: their document updates are ignored. */
+/** Connections from viewers: their document updates are ignored. */
 const readOnlyConns = new WeakSet<WebSocket>();
+/** Connections authenticated via a project's share link rather than membership. */
+const shareLinkConns = new WeakSet<WebSocket>();
 
 class Room extends Y.Doc {
   readonly conns = new Map<WebSocket, Set<number>>();
@@ -288,6 +291,7 @@ export function createCollabServer(): WebSocketServer {
     const [, projectId, encodedPath] = parts;
     connEmail.set(conn, (req as { userEmail?: string | null }).userEmail ?? null);
     if ((req as { userRole?: string }).userRole === 'viewer') readOnlyConns.add(conn);
+    if ((req as { viaShareLink?: boolean }).viaShareLink) shareLinkConns.add(conn);
     try {
       if (!existsSync(path.join(projectDir(projectId), 'project.json'))) throw new Error('no project');
       const room = openRoom(projectId, decodeURIComponent(encodedPath ?? ''));
@@ -353,6 +357,15 @@ export function disconnectUser(projectId: string, email: string, code = CLOSE_FO
     }
   }
 }
+/** Disconnects everyone viewing/editing via a project's share link (when disabled or rotated). */
+export function disconnectShareViewers(projectId: string) {
+  for (const room of roomsUnder(projectId)) {
+    for (const conn of room.conns.keys()) {
+      if (shareLinkConns.has(conn)) conn.close(CLOSE_FORBIDDEN, 'share link revoked');
+    }
+  }
+}
+
 export const CLOSE_RECONNECT = 4000;
 
 export function flushAll() {

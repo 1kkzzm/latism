@@ -145,6 +145,23 @@ const PATHS = {
       <path d="M12 2.7v2M12 19.3v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.7 12h2M19.3 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
     </>
   ),
+  globe: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3.5 9h17M3.5 15h17M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18" />
+    </>
+  ),
+  lock: (
+    <>
+      <rect x="5" y="11" width="14" height="9.5" rx="2" />
+      <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
+    </>
+  ),
+  refresh: (
+    <>
+      <path d="M20 11a8 8 0 0 0-14.5-4.5L3 9M3 4.5V9h4.5M4 13a8 8 0 0 0 14.5 4.5L21 15M21 19.5V15h-4.5" />
+    </>
+  ),
 } as const;
 
 export type IconName = keyof typeof PATHS;

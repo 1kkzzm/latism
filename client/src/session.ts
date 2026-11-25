@@ -29,4 +29,7 @@ export async function signOut(auth: AuthMode): Promise<void> {
 }
 
 /** Signs in with Google (or Cloudflare Access when configured), then returns to the current page. */
-export const signInUrl = () => `/api/login${location.pathname.length > 1 ? `?next=${encodeURIComponent(location.pathname)}` : ''}`;
+export const signInUrl = () => {
+  const cur = location.pathname + location.search;
+  return `/api/login${cur.length > 1 ? `?next=${encodeURIComponent(cur)}` : ''}`;
+};

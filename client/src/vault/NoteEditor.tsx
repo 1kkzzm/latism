@@ -11,7 +11,7 @@ import { languages } from '@codemirror/language-data';
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext } from '@codemirror/autocomplete';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { tags } from '@lezer/highlight';
-import { wsUrl } from '../api';
+import { getProjectShareToken, wsUrl } from '../api';
 import { noteTemplates, slashTemplates } from '../editor/templates';
 import { recordUsage, usageBoost } from '../editor/usage';
 import { extractPastedImages } from '../editor/clipboard';
@@ -116,7 +116,11 @@ export const NoteEditor = memo(function NoteEditor(props: Props) {
     const ydoc = new Y.Doc();
     const ytext = ydoc.getText('content');
     const room = `${props.projectId}/${encodeURIComponent(props.path)}`;
-    const provider = new WebsocketProvider(wsUrl('/api/collab'), room, ydoc, { disableBc: true });
+    const share = getProjectShareToken(props.projectId);
+    const provider = new WebsocketProvider(wsUrl('/api/collab'), room, ydoc, {
+      disableBc: true,
+      ...(share ? { params: { share } } : {}),
+    });
     const undoManager = new Y.UndoManager(ytext);
     provider.awareness.setLocalStateField('user', {
       name: displayName(props.user),

@@ -22,10 +22,10 @@ import {
   roleFor, setProfileName, startGoogleLogin, type Identity, type Role, type ShareRole,
 } from './auth.js';
 import {
-  CLOSE_RECONNECT, closeForDelete, closeRoomsForMove, createCollabServer, disconnectUser as disconnectEditor,
-  flushAll, flushProject, moveCollabState, replaceText,
+  CLOSE_RECONNECT, closeForDelete, closeRoomsForMove, createCollabServer, disconnectShareViewers as disconnectShareEditors,
+  disconnectUser as disconnectEditor, flushAll, flushProject, moveCollabState, replaceText,
 } from './collab.js';
-import { broadcast, closeChannel, createEventServer, disconnectUser as disconnectEvents } from './events.js';
+import { broadcast, closeChannel, createEventServer, disconnectShareViewers as disconnectShareEvents, disconnectUser as disconnectEvents } from './events.js';
 import { relinkAfterMove } from './relink.js';
 import { backlinksTo, searchProject } from './search.js';
 import { handleMcp } from './mcp.js';
@@ -46,8 +46,8 @@ import { cleanupContainers, removeContainer, stopAllContainersSync, texRunner, w
 import {
   HttpError, collectLinks, collectSymbols, createEntry, kindOf, createProject, createProjectFromFiles, deleteEntry, deleteProject,
   duplicateProject, filesRoot, getProject, isProjectId, isTextFile, listFiles, listProjects, listTemplates,
-  normalizeRel, renameEntry, resolveInProject, setOwner, touchProject, updateProject, updateSharing, writeFileData,
-  type ProjectKind,
+  normalizeRel, renameEntry, resolveInProject, setOwner, touchProject, updateProject, updateShareLink, updateSharing,
+  verifyShareToken, writeFileData, type ProjectKind, type ProjectMeta,
 } from './projects.js';
 
 const app = express();
@@ -83,13 +83,40 @@ function sameOrigin(req: import('node:http').IncomingMessage): boolean {
   }
 }
 
+function cleanShareToken(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 && trimmed.length <= 128 ? trimmed : null;
+}
+
+function extractShareToken(req: Request): string | null {
+  return cleanShareToken(req.headers['x-latism-share']) ?? cleanShareToken(req.query.share);
+}
+
+function extractShareTokenFromUrl(rawUrl: string | undefined): string | null {
+  try {
+    return cleanShareToken(new URL(rawUrl ?? '', 'http://localhost').searchParams.get('share'));
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeMeta(meta: ProjectMeta, viaShareLink = false) {
+  const { shareToken, ...rest } = meta;
+  if (viaShareLink) {
+    const { owner: _owner, members: _members, viewers: _viewers, github: _github, ...publicFields } = rest;
+    return { ...publicFields, linkSharing: Boolean(shareToken), viaShareLink: true };
+  }
+  return { ...rest, linkSharing: Boolean(shareToken) };
+}
+
 /**
  * A page of the app to send someone back to after a sign-in: "/", "/vaults", "/project/<id>" or
  * "/vault/<id>" (an older "#/…" form is accepted too). Anything else, such as another site, is "/".
  */
 export function appPath(next: unknown): string {
   const p = typeof next === 'string' ? next.replace(/^#/, '') : '';
-  return /^\/(?:(?:project|vault)\/[a-z0-9]{12}|vaults)?$/.test(p) ? p : '/';
+  return /^\/(?:(?:project|vault)\/[a-z0-9]{12}(?:\?share=[A-Za-z0-9_-]{8,128})?|vaults)?$/.test(p) ? p : '/';
 }
 
 /** Safe same-site destination after Google OAuth: an app page, or an in-progress MCP OAuth authorize URL. */
@@ -119,27 +146,59 @@ if (AUTH_MODE === 'google') {
   api.get('/auth/logout', (_req, res) => res.redirect(AUTH_MODE === 'access' ? '/cdn-cgi/access/logout' : '/'));
 }
 
-// Every API call needs a signed-in user (always true when sign-in is off).
+// Every API call needs a signed-in user (always true when sign-in is off),
+// except read-only project requests carrying a share token (checked per project below).
 api.use(async (req, res, next) => {
   const user = await authenticate(req);
-  if (!user) {
-    // An AI connector opening /api/oauth/authorize in the browser should sign in with Google first, then continue.
-    if (AUTH_MODE === 'google' && req.method === 'GET' && req.path === '/oauth/authorize') {
-      return res.redirect(`/api/login?next=${encodeURIComponent(req.originalUrl)}`);
-    }
-    throw new HttpError(401, 'Your sign-in has expired. Reload the page to sign in again.');
+  if (user) {
+    res.locals.user = user;
+    return next();
   }
-  res.locals.user = user;
-  next();
+  // An AI connector opening /api/oauth/authorize in the browser should sign in with Google first, then continue.
+  if (AUTH_MODE === 'google' && req.method === 'GET' && req.path === '/oauth/authorize') {
+    return res.redirect(`/api/login?next=${encodeURIComponent(req.originalUrl)}`);
+  }
+  if ((req.method === 'GET' || req.method === 'HEAD') && /^\/projects\/[a-z0-9]{12}(?:\/|$)/.test(req.path) && extractShareToken(req)) {
+    res.locals.user = { email: null, admin: false };
+    res.locals.unauthenticated = true;
+    return next();
+  }
+  throw new HttpError(401, 'Your sign-in has expired. Reload the page to sign in again.');
 });
 
-// Project routes are only reachable by the owner, people it is shared with, and admins.
+// Project routes are only reachable by the owner, people it is shared with, admins, or a valid link-share viewer.
 // Everyone else gets 404, so project IDs cannot be probed.
 api.use('/projects/:id', async (req, res, next) => {
   if (!isProjectId(id(req))) return next(); // e.g. /projects/import
-  const role = roleFor(await getProject(id(req)), userOf(res));
-  if (!role) throw new HttpError(404, 'Project not found');
+  const meta = await getProject(id(req));
+  const unauth = Boolean(res.locals.unauthenticated);
+  let role = unauth ? null : roleFor(meta, userOf(res));
+  let viaShareLink = false;
+  if (!role) {
+    if (verifyShareToken(meta, extractShareToken(req))) {
+      role = 'viewer';
+      viaShareLink = true;
+    } else {
+      throw new HttpError(404, 'Project not found');
+    }
+  }
   res.locals.role = role;
+  res.locals.viaShareLink = viaShareLink;
+  if (viaShareLink) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (req.path === '/members') {
+      throw new HttpError(403, 'Only project members can view the sharing list');
+    }
+    if (req.path === '/snapshots' || req.path.startsWith('/snapshots/')) {
+      throw new HttpError(403, 'Version history is only available to project members');
+    }
+    const shareViewerAllowed =
+      req.method === 'GET' ||
+      req.method === 'HEAD' ||
+      (!unauth && !!userOf(res).email && req.method === 'POST' && (req.path === '/duplicate' || req.path === '/export-latex'));
+    if (!shareViewerAllowed) throw new HttpError(403, 'You can only view this project');
+    return next();
+  }
   // Viewers only read. They may still copy the project for themselves, export a note as their own project, and leave it.
   const viewerAllowed =
     req.method === 'GET' ||
@@ -261,7 +320,7 @@ api.get('/projects', async (_req, res) => {
   const user = userOf(res);
   const visible = (await listProjects()).flatMap((p) => {
     const role = roleFor(p, user);
-    return role ? [{ ...p, role }] : [];
+    return role ? [{ ...sanitizeMeta(p), role }] : [];
   });
   const enriched = await Promise.all(
     visible.map(async (p) => ({
@@ -385,7 +444,7 @@ api.get('/projects/:id', async (req, res) => {
   const meta = await getProject(id(req));
   const foundPdf = kindOf(meta) === 'latex' ? await findOutputPdf(id(req)) : null;
   res.json({
-    ...meta,
+    ...sanitizeMeta(meta, Boolean(res.locals.viaShareLink)),
     role: roleOf(res),
     files: await listFiles(id(req)),
     hasPdf: foundPdf !== null,
@@ -397,7 +456,7 @@ api.patch('/projects/:id', async (req, res) => {
   const { name, mainFile, engine } = req.body ?? {};
   const meta = await updateProject(id(req), { name, mainFile, engine });
   broadcast(id(req), { type: 'project' });
-  res.json(meta);
+  res.json(sanitizeMeta(meta));
 });
 
 api.delete('/projects/:id', async (req, res) => {
@@ -417,15 +476,21 @@ api.post('/projects/:id/duplicate', async (req, res) => {
 
 // ------------------------------------------------------------ sharing
 
-const membersOf = (meta: { owner?: string; members?: string[]; viewers?: string[] }) => ({
+const membersOf = (meta: ProjectMeta, includeShareToken: boolean) => ({
   owner: meta.owner ?? null,
   members: [
     ...(meta.members ?? []).map((email) => ({ email, role: 'editor' as ShareRole })),
     ...(meta.viewers ?? []).map((email) => ({ email, role: 'viewer' as ShareRole })),
   ].sort((a, b) => a.email.localeCompare(b.email)),
+  shareLink: {
+    enabled: Boolean(meta.shareToken),
+    ...(includeShareToken && meta.shareToken ? { token: meta.shareToken } : {}),
+  },
 });
 
-api.get('/projects/:id/members', async (req, res) => res.json(membersOf(await getProject(id(req)))));
+api.get('/projects/:id/members', async (req, res) =>
+  res.json(membersOf(await getProject(id(req)), canManage(roleOf(res)))),
+);
 
 api.post('/projects/:id/members', async (req, res) => {
   if (AUTH_MODE === 'none') throw new HttpError(400, 'Sharing by email needs sign-in to be enabled');
@@ -446,7 +511,7 @@ api.post('/projects/:id/members', async (req, res) => {
   // Open editors reconnect so the new permissions apply right away.
   if (wasShared) disconnectEditor(id(req), email, CLOSE_RECONNECT, 'role changed');
   broadcast(id(req), { type: 'project' });
-  res.status(201).json(membersOf(updated));
+  res.status(201).json(membersOf(updated, true));
 });
 
 // The owner removes anyone; anyone else can only remove themselves (leave the project).
@@ -466,7 +531,25 @@ api.delete('/projects/:id/members', async (req, res) => {
     disconnectEvents(id(req), email);
   }
   broadcast(id(req), { type: 'project' });
-  res.json(membersOf(updated));
+  res.json(membersOf(updated, canManage(roleOf(res))));
+});
+
+api.put('/projects/:id/share-link', async (req, res) => {
+  if (AUTH_MODE === 'none') throw new HttpError(400, 'Link sharing is only needed when sign-in is enabled');
+  if (!canManage(roleOf(res))) throw new HttpError(403, 'Only the owner can manage link sharing');
+  const { enabled, rotate } = req.body ?? {};
+  let action: 'enable' | 'disable' | 'rotate';
+  if (rotate === true) action = 'rotate';
+  else if (enabled === true) action = 'enable';
+  else if (enabled === false) action = 'disable';
+  else throw new HttpError(400, 'Specify enabled or rotate');
+  const updated = await updateShareLink(id(req), action);
+  if (action === 'disable' || action === 'rotate') {
+    disconnectShareEditors(id(req));
+    disconnectShareEvents(id(req));
+  }
+  broadcast(id(req), { type: 'project' });
+  res.json(membersOf(updated, true));
 });
 
 // Admins take over projects that have no owner (created before sign-in was turned on).
@@ -475,7 +558,7 @@ api.post('/projects/:id/claim', async (req, res) => {
   if (!user.admin || !user.email) throw new HttpError(403, 'Only an admin can claim a project');
   const updated = await setOwner(id(req), user.email);
   broadcast(id(req), { type: 'project' });
-  res.json({ ...updated, role: 'owner' });
+  res.json({ ...sanitizeMeta(updated), role: 'owner' });
 });
 
 api.get('/projects/:id/files', async (req, res) => res.json(await listFiles(id(req))));
@@ -822,7 +905,12 @@ if (existsSync(CLIENT_DIST)) {
     express.static(CLIENT_DIST, {
       index: false, // the page itself comes from the route below
       maxAge: '7d',
-      setHeaders: (res, file) => file.endsWith('.html') && res.setHeader('Cache-Control', 'no-cache'),
+      setHeaders: (res, file) => {
+        if (file.endsWith('.html')) {
+          res.setHeader('Cache-Control', 'no-cache');
+          res.setHeader('Referrer-Policy', 'same-origin');
+        }
+      },
     }),
   );
   // Link previews need absolute URLs (og:image), so the page carries the address it was asked for.
@@ -834,6 +922,7 @@ if (existsSync(CLIENT_DIST)) {
     const host = /^[a-z0-9.-]+(:\d+)?$/i.test(req.get('host') ?? '') ? req.get('host')! : 'localhost';
     const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
     res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Referrer-Policy', 'same-origin');
     res.type('html').send(page.replaceAll('__ORIGIN__', `${local ? 'http' : 'https'}://${host}`));
   });
 }
@@ -854,9 +943,20 @@ function rejectUpgrade(socket: Duplex, status: number, text: string) {
   socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 
-async function currentRole(projectId: string, user: Identity): Promise<Role | null> {
+async function resolveWsAccess(
+  projectId: string,
+  user: Identity | null,
+  shareToken: string | null,
+): Promise<{ role: Role; viaShareLink: boolean } | null> {
   try {
-    return isProjectId(projectId) ? roleFor(await getProject(projectId), user) : null;
+    if (!isProjectId(projectId)) return null;
+    const meta = await getProject(projectId);
+    if (user) {
+      const role = roleFor(meta, user);
+      if (role) return { role, viaShareLink: false };
+    }
+    if (verifyShareToken(meta, shareToken)) return { role: 'viewer', viaShareLink: true };
+    return null;
   } catch {
     return null; // no such project
   }
@@ -874,18 +974,22 @@ server.on('upgrade', (req, socket, head) => {
     const target = pathname.startsWith('/collab/') ? collab : pathname.startsWith('/events/') ? events : null;
     if (!target) return socket.destroy();
     if (!sameOrigin(req)) return rejectUpgrade(socket, 403, 'Forbidden');
+    const shareToken = extractShareTokenFromUrl(req.url);
     const user = await authenticate(req);
-    if (!user) return rejectUpgrade(socket, 401, 'Unauthorized');
+    if (!user && !shareToken) return rejectUpgrade(socket, 401, 'Unauthorized');
     const projectId = pathname.split('/')[2] ?? '';
-    const role = await currentRole(projectId, user);
-    if (!role) return rejectUpgrade(socket, 404, 'Not Found');
-    Object.assign(req, { userEmail: user.email, userRole: role });
+    const access = await resolveWsAccess(projectId, user, shareToken);
+    if (!access) return rejectUpgrade(socket, 404, 'Not Found');
+    Object.assign(req, { userEmail: user?.email ?? null, userRole: access.role, viaShareLink: access.viaShareLink });
     target.handleUpgrade(req, socket, head, (ws) => {
       target.emit('connection', ws, req);
       // Sharing may have changed while we were checking: confirm once the socket is registered.
-      currentRole(projectId, user).then((now) => {
-        if (now === role) return;
-        ws.close(now ? CLOSE_RECONNECT : 4403, now ? 'role changed' : 'access removed');
+      resolveWsAccess(projectId, user, shareToken).then((now) => {
+        if (!now) {
+          ws.close(4403, 'access removed');
+        } else if (now.role !== access.role || now.viaShareLink !== access.viaShareLink) {
+          ws.close(CLOSE_RECONNECT, 'role changed');
+        }
       });
     });
   })().catch((err) => {

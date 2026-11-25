@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, canManage, type Members, type Role, type ShareRole } from '../api';
 import { useSession } from '../session';
-import { Modal } from './Dialog';
+import { Modal, useDialog } from './Dialog';
 import { Icon } from './Icon';
 
 /** Sharing dialogs, used by the LaTeX editor and the vault workspace alike. */
@@ -38,19 +38,30 @@ export function ShareByEmailDialog({
   version: number;
   onClose: () => void;
 }) {
+  const dialog = useDialog();
   const [data, setData] = useState<Members | null>(null);
   const [email, setEmail] = useState('');
   const [newRole, setNewRole] = useState<ShareRole>('editor');
   const [busy, setBusy] = useState(false);
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkNotice, setLinkNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const session = useSession();
   const manage = canManage(role);
   const link = `${location.origin}/${route}/${projectId}`;
+  const linkEnabled = Boolean(data?.shareLink?.enabled);
+  const publicLink =
+    linkEnabled && data?.shareLink?.token ? `${location.origin}/${route}/${projectId}?share=${data.shareLink.token}` : null;
+  const activeLink = publicLink ?? link;
 
   useEffect(() => {
     api.members(projectId).then(setData).catch((e: Error) => setError(e.message));
   }, [projectId, version]);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [activeLink]);
 
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -82,6 +93,42 @@ export function ShareByEmailDialog({
       setData(await api.removeMember(projectId, who));
     } catch (err) {
       setError((err as Error).message);
+    }
+  };
+
+  const toggleLinkAccess = async (enabled: boolean) => {
+    if (linkBusy) return;
+    setLinkBusy(true);
+    setError(null);
+    setLinkNotice(null);
+    try {
+      setData(await api.updateShareLink(projectId, { enabled }));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLinkBusy(false);
+    }
+  };
+
+  const rotateLink = async () => {
+    if (linkBusy) return;
+    const ok = await dialog.confirm({
+      title: 'Reset share link?',
+      message: 'A new link will be generated and anyone using the previous link will immediately lose access.',
+      confirmLabel: 'Reset link',
+      danger: true,
+    });
+    if (!ok) return;
+    setLinkBusy(true);
+    setError(null);
+    setLinkNotice(null);
+    try {
+      setData(await api.updateShareLink(projectId, { rotate: true }));
+      setLinkNotice('New link generated — previous links no longer work.');
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLinkBusy(false);
     }
   };
 
@@ -165,20 +212,70 @@ export function ShareByEmailDialog({
       )}
       {!manage && <p className="muted small">Only the owner can add or remove people.</p>}
 
-      <div className="field-label">{route === 'vault' ? 'Vault link' : 'Project link'}</div>
+      <div className="field-label">General access</div>
+      <div className="share-access">
+        <div className={`share-access-icon ${linkEnabled ? 'open' : ''}`} aria-hidden="true">
+          <Icon name={linkEnabled ? 'globe' : 'lock'} size={16} />
+        </div>
+        <div className="share-access-body">
+          <div className="share-access-title">
+            {linkEnabled ? 'Anyone with the link' : 'Restricted'}
+          </div>
+          <p className="muted small share-access-desc">
+            {linkEnabled
+              ? 'Anyone on the internet with the share link can view read-only (even without signing in).'
+              : 'Only people added above can open this link.'}
+          </p>
+        </div>
+        {manage && (
+          <select
+            className="select select-small share-access-select"
+            value={linkEnabled ? 'anyone' : 'restricted'}
+            disabled={linkBusy || !data}
+            onChange={(e) => void toggleLinkAccess(e.target.value === 'anyone')}
+            aria-label="General access"
+          >
+            <option value="restricted">Restricted</option>
+            <option value="anyone">Anyone with the link</option>
+          </select>
+        )}
+      </div>
+
+      <div className="field-label">{publicLink ? 'Share link (view-only)' : route === 'vault' ? 'Vault link' : 'Project link'}</div>
       <div className="share-row">
-        <input className="text-input" readOnly value={link} aria-label={route === 'vault' ? 'Vault link' : 'Project link'} onFocus={(e) => e.target.select()} />
+        <input
+          className="text-input"
+          readOnly
+          value={activeLink}
+          aria-label={publicLink ? 'Share link' : route === 'vault' ? 'Vault link' : 'Project link'}
+          onFocus={(e) => e.target.select()}
+        />
         <button
-          className={`btn copy-btn ${copied ? 'copied' : ''}`}
+          className={`btn ${publicLink ? 'btn-primary ' : ''}copy-btn ${copied ? 'copied' : ''}`}
           onClick={async () => {
-            await copyText(link);
+            await copyText(activeLink);
             setCopied(true);
           }}
         >
           <Icon name={copied ? 'check' : 'copy'} />
-          {copied ? 'Copied' : 'Copy'}
+          {copied ? 'Copied' : 'Copy link'}
         </button>
       </div>
+      {manage && linkEnabled && (
+        <div className="share-link-actions">
+          <button
+            type="button"
+            className="btn-small"
+            disabled={linkBusy}
+            onClick={() => void rotateLink()}
+            title="Generate a new share link and invalidate the previous one"
+          >
+            <Icon name="refresh" size={13} />
+            Reset link
+          </button>
+          {linkNotice && <span className="muted small">{linkNotice}</span>}
+        </div>
+      )}
     </Modal>
   );
 }
