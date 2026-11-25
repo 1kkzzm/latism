@@ -80,6 +80,16 @@ async function fileHash(p: string): Promise<string | null> {
   }
 }
 
+const shellEscapeFlag = (runner: TexRunner) => (runner.kind === 'docker' ? '-shell-restricted' : '-no-shell-escape');
+
+async function ensureEpstopdfConfig(runner: TexRunner, hostOut: string, runnerOut: string): Promise<void> {
+  if (runner.kind !== 'docker') return;
+  const cfgPath = path.join(hostOut, 'epstopdf.cfg');
+  const content = `\\epstopdfsetup{outdir=${runnerOut}/}\n`;
+  const existing = await fs.readFile(cfgPath, 'utf8').catch(() => null);
+  if (existing !== content) await fs.writeFile(cfgPath, content, 'utf8');
+}
+
 async function latexmkArgs(
   runner: TexRunner,
   engine: Engine,
@@ -89,7 +99,7 @@ async function latexmkArgs(
 ): Promise<string[]> {
   const miktex = runner.kind === 'local' && (await detectMiKTeX());
   const extra = engine !== 'lualatex' && miktex ? '-max-print-line=10000 ' : '';
-  const cmd = `${engine} -no-shell-escape ${extra}%O %S`;
+  const cmd = `${engine} ${shellEscapeFlag(runner)} ${extra}%O %S`;
   return [
     '-norc', // never execute a .latexmkrc coming from the project (it is Perl code)
     ENGINE_FLAG[engine],
@@ -225,7 +235,7 @@ async function ensurePreambleFormat(
   // Skip preambles that pull in external files or change catcodes unpredictably via verbatim.
   if (/^[^%\n]*\\(?:input|include|subfile|verb)\b/m.test(preamble)) return null;
 
-  const hash = sha256(`${runner.kind}:${engine}:${preamble}`).slice(0, 12);
+  const hash = sha256(`v2:${runner.kind}:${engine}:${preamble}`).slice(0, 12);
   const cacheKey = `${id}:${hash}`;
   if (unformattable.has(cacheKey)) return null;
 
@@ -248,7 +258,7 @@ async function ensurePreambleFormat(
 
   const dumpArgs = [
     '-ini',
-    '-no-shell-escape',
+    shellEscapeFlag(runner),
     '-interaction=nonstopmode',
     `-jobname=${fmtName}`,
     `-output-directory=${runnerOut}`,
@@ -359,7 +369,7 @@ async function runDirectPass(
 ) {
   const miktex = runner.kind === 'local' && (await detectMiKTeX());
   const args = [
-    '-no-shell-escape',
+    shellEscapeFlag(runner),
     ...(engine !== 'lualatex' && miktex ? ['-max-print-line=10000'] : []),
     `-jobname=${jobName}`,
     '-interaction=nonstopmode',
@@ -408,6 +418,7 @@ async function runCompile(id: string, quick: boolean, requestedFile: string | nu
   // TeX writes .aux files for \include'd files next to them inside the output dir.
   const folders = files.filter((f) => f.type === 'folder');
   await fs.mkdir(hostOut, { recursive: true });
+  await ensureEpstopdfConfig(runner, hostOut, out);
   if (folders.length) {
     await Promise.all(folders.map((f) => fs.mkdir(path.join(hostOut, f.path), { recursive: true })));
   }
@@ -437,6 +448,8 @@ async function runCompile(id: string, quick: boolean, requestedFile: string | nu
     BSTINPUTS: root + sep,
     INDEXSTYLE: root + sep,
     TEXFORMATS: out + sep,
+    TEXINPUTS: `.${sep}${out}${sep}`,
+    TEXMFOUTPUT: out,
   };
 
   let code: number | null;
