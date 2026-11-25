@@ -13,6 +13,7 @@ import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { tags } from '@lezer/highlight';
 import { wsUrl } from '../api';
 import { noteTemplates, slashTemplates } from '../editor/templates';
+import { recordUsage, usageBoost } from '../editor/usage';
 import { extractPastedImages } from '../editor/clipboard';
 import { displayName, type LocalUser } from '../user';
 import { isImage, isNote, noteName } from './links';
@@ -159,18 +160,21 @@ export const NoteEditor = memo(function NoteEditor(props: Props) {
             const hay = fold(f);
             const titleHay = fold(insert);
             if (query && !hay.includes(query)) return [];
-            const boost = !query ? 0 : titleHay.startsWith(query) ? 20 : titleHay.includes(query) ? 10 : 0;
+            const matchBoost = !query ? 0 : titleHay.startsWith(query) ? 20 : titleHay.includes(query) ? 10 : 0;
+            const boost = matchBoost + usageBoost('link', insert, 30);
             return [{
               label: insert,
               detail: f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : undefined,
               boost,
               type: isNote(f) ? 'text' : 'variable',
               apply: (view: EditorView, _c: unknown, a: number, b: number) => {
+                recordUsage('link', insert);
                 const text = closed ? insert : `${insert}]]`;
                 view.dispatch({ changes: { from: a, to: b, insert: text }, selection: { anchor: a + text.length + (closed ? 2 : 0) } });
               },
             }];
-          }),
+          })
+          .sort((a, b) => (b.boost ?? 0) - (a.boost ?? 0) || a.label.localeCompare(b.label)),
       };
     };
 

@@ -4,6 +4,7 @@
  */
 import { snippet, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import type { EditorView } from '@codemirror/view';
+import { recordUsage, usageBoost } from './usage';
 
 export interface Template {
   label: string;
@@ -146,11 +147,12 @@ export function slashTemplates(templates: Template[] | (() => Template[])) {
       options: list.map(
         (t, i): Completion => ({
           label: t.label,
-          // Keep the list in its written order (most used first) rather than alphabetical.
-          boost: 50 - i,
+          // Frequently used templates rise to the top; unused items keep default order.
+          boost: Math.round(Math.max(0, 20 - i * 0.5) + usageBoost('slash', t.label, 50)),
           detail: t.detail ?? (t.packages?.length ? t.packages.join(', ') : undefined),
           type: 'text',
           apply: (view, completion, from, to) => {
+            recordUsage('slash', t.label);
             const shift = t.packages ? ensurePackages(view, t.packages, from) : 0;
             // Replace the "/" too.
             snippet(t.body)(view, completion, from - 1 + shift, to + shift);

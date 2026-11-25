@@ -19,13 +19,35 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="color-scheme" content="light dark" />
     <script>
-      // Apply the chosen appearance before the first paint (see src/appearance.ts).
+      // Apply the chosen appearance & custom theme before the first paint (see src/appearance.ts & src/settings.ts).
       try {
         var a = localStorage.getItem('latex-studio:appearance');
         if (a !== 'light' && a !== 'dark') {
           a = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         }
-        document.documentElement.dataset.theme = a;
+        var root = document.documentElement;
+        root.dataset.theme = a;
+        var raw = localStorage.getItem('latism:settings');
+        if (raw) {
+          var s = JSON.parse(raw);
+          if (s && typeof s === 'object') {
+            if (s.surface === 'editorial' || s.surface === 'pure' || s.surface === 'sepia') {
+              root.dataset.surface = s.surface;
+            }
+            if (s.accentPreset && s.accentPreset !== 'proof') {
+              root.dataset.accent = s.accentPreset;
+              if (s.accentPreset === 'custom' && typeof s.customAccent === 'string' && /^#[0-9a-fA-F]{6}$/.test(s.customAccent)) {
+                root.style.setProperty('--custom-accent', s.customAccent);
+              }
+            }
+            if (typeof s.editorFontSize === 'number' && s.editorFontSize >= 12 && s.editorFontSize <= 20) {
+              root.style.setProperty('--editor-font-size', Math.round(s.editorFontSize) + 'px');
+            }
+            if (s.editorLineHeight === 1.45 || s.editorLineHeight === 1.65 || s.editorLineHeight === 1.85) {
+              root.style.setProperty('--editor-line-height', String(s.editorLineHeight));
+            }
+          }
+        }
       } catch (e) {}
     </script>
   </head>

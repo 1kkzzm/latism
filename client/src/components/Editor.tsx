@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import * as Y from 'yjs';
 import { WebsocketProvider } from 'y-websocket';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
-import { ChangeSet, EditorState, Transaction } from '@codemirror/state';
+import { ChangeSet, Compartment, EditorState, Transaction } from '@codemirror/state';
 import {
   EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars,
   drawSelection, dropCursor, rectangularSelection, crosshairCursor,
@@ -23,6 +23,7 @@ import { lintBib, lintLatex, type LiveDiagnostic, type QuickFix } from '../edito
 import { extractPastedImages, extractPastedTableLatex } from '../editor/clipboard';
 import { ensurePackages } from '../editor/templates';
 import { diffLines, hunksOf } from '../diff';
+import { useSettings } from '../settings';
 import { displayName, type LocalUser } from '../user';
 
 export type SyncStatus = 'connecting' | 'synced' | 'offline' | 'gone';
@@ -276,6 +277,11 @@ export const Editor = memo(function Editor(props: Props) {
   const suppressedCursorRef = useRef<number | null>(null);
   const restoredKeyRef = useRef<string | null>(null);
   const [synced, setSynced] = useState(false);
+  const settings = useSettings();
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const wrapCompRef = useRef(new Compartment());
+  const indentCompRef = useRef(new Compartment());
   // Callbacks change on every render; keep the latest in a ref so the editor is not rebuilt.
   const cb = useRef(props);
   cb.current = props;
@@ -287,18 +293,22 @@ export const Editor = memo(function Editor(props: Props) {
     const filePath = cb.current.filePath;
     const cursorPos = selection.main.head;
     let live: LiveDiagnostic[] = [];
-    if (/\.tex$/i.test(filePath)) {
-      live = lintLatex(text, {
-        filePath,
-        symbols: cb.current.symbols(),
-        symbolsLoaded: (cb.current.symbolsVersion ?? 0) > 0,
-        cursorPos,
-      });
-      const sliceBefore = doc.sliceString(Math.max(0, cursorPos - 32), cursorPos);
-      suppressedCursorRef.current = /\\[a-zA-Z@]+$/.test(sliceBefore) ? cursorPos : null;
-    } else if (/\.bib$/i.test(filePath)) {
-      live = lintBib(text, filePath);
-      suppressedCursorRef.current = null;
+    if (settingsRef.current.liveLint) {
+      if (/\.tex$/i.test(filePath)) {
+        live = lintLatex(text, {
+          filePath,
+          symbols: cb.current.symbols(),
+          symbolsLoaded: (cb.current.symbolsVersion ?? 0) > 0,
+          cursorPos,
+        });
+        const sliceBefore = doc.sliceString(Math.max(0, cursorPos - 32), cursorPos);
+        suppressedCursorRef.current = /\\[a-zA-Z@]+$/.test(sliceBefore) ? cursorPos : null;
+      } else if (/\.bib$/i.test(filePath)) {
+        live = lintBib(text, filePath);
+        suppressedCursorRef.current = null;
+      } else {
+        suppressedCursorRef.current = null;
+      }
     } else {
       suppressedCursorRef.current = null;
     }
@@ -345,6 +355,11 @@ export const Editor = memo(function Editor(props: Props) {
     let textTimer: number | undefined;
     // Everything that changed in the document since the assistant took its target.
     let tracked: { target: EditTarget; changes: ChangeSet } | null = null;
+    const wrapComp = new Compartment();
+    const indentComp = new Compartment();
+    wrapCompRef.current = wrapComp;
+    indentCompRef.current = indentComp;
+    const curSettings = settingsRef.current;
     const state = EditorState.create({
       doc: ytext.toString(),
       extensions: [
@@ -356,7 +371,7 @@ export const Editor = memo(function Editor(props: Props) {
         dropCursor(),
         EditorState.allowMultipleSelections.of(true),
         indentOnInput(),
-        indentUnit.of('  '),
+        indentComp.of(indentUnit.of(curSettings.editorTabSize === 4 ? '    ' : '  ')),
         syntaxHighlighting(latexHighlight),
         bracketMatching(),
         closeBrackets(),
@@ -365,7 +380,7 @@ export const Editor = memo(function Editor(props: Props) {
         highlightActiveLine(),
         highlightSelectionMatches(),
         lintGutter(),
-        EditorView.lineWrapping,
+        wrapComp.of(curSettings.editorWordWrap ? EditorView.lineWrapping : []),
         EditorState.readOnly.of(!!props.readOnly),
         latexLanguage,
         latexLanguageData,
@@ -638,7 +653,18 @@ export const Editor = memo(function Editor(props: Props) {
         });
     }
     runLiveLintRef.current(view);
-  }, [props.diagnostics, props.symbolsVersion, props.symbols, synced]);
+  }, [props.diagnostics, props.symbolsVersion, props.symbols, synced, settings.liveLint]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: [
+        wrapCompRef.current.reconfigure(settings.editorWordWrap ? EditorView.lineWrapping : []),
+        indentCompRef.current.reconfigure(indentUnit.of(settings.editorTabSize === 4 ? '    ' : '  ')),
+      ],
+    });
+  }, [settings.editorWordWrap, settings.editorTabSize]);
 
   // Jump to a line (from the log, outline or SyncTeX) or restore saved cursor/scroll once synced.
   useEffect(() => {

@@ -1,11 +1,12 @@
-import { Component, Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
+import { Component, Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { api, type Session } from './api';
 import { DialogProvider } from './components/Dialog';
+import { WelcomeNameModal } from './components/WelcomeNameModal';
 import { Landing } from './pages/Landing';
 import { ProjectList } from './pages/ProjectList';
 import { useRoute } from './router';
-import { SessionContext, nameFromEmail } from './session';
-import { setUserName, useUser } from './user';
+import { SessionContext } from './session';
+import { setUserName } from './user';
 
 // Heavy workspaces (CodeMirror, pdf.js, Yjs, highlight.js) load on demand; ProjectList is tiny
 // and loaded eagerly so navigating back home never fails on a stale deployment chunk.
@@ -76,7 +77,6 @@ function usePrefetch(route: string) {
 
 function AppShell() {
   const route = useRoute();
-  const user = useUser();
   // undefined while loading; null when nobody is signed in.
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
@@ -85,12 +85,16 @@ function AppShell() {
     api
       .me()
       .then((s) => {
-        // Signed-in users get their name from their email instead of being asked for one.
-        if (s?.email && !user.name) setUserName(nameFromEmail(s.email));
+        if (s?.name) setUserName(s.name);
+        else if (s?.email) setUserName('');
         setSession(s);
       })
       .catch((e: Error) => setError(e.message));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleNameSaved = useCallback((name: string) => {
+    setUserName(name);
+    setSession((prev) => (prev ? { ...prev, name } : prev));
   }, []);
 
   if (error) {
@@ -104,7 +108,7 @@ function AppShell() {
   }
   if (session === undefined) return <div className="center-page muted">Loading…</div>;
   if (session === null) return <Landing />;
-  return <Signedin session={session} route={route} />;
+  return <Signedin session={session} route={route} onNameSaved={handleNameSaved} />;
 }
 
 export function App() {
@@ -115,7 +119,15 @@ export function App() {
   );
 }
 
-function Signedin({ session, route }: { session: Session; route: string }) {
+function Signedin({
+  session,
+  route,
+  onNameSaved,
+}: {
+  session: Session;
+  route: string;
+  onNameSaved: (name: string) => void;
+}) {
   usePrefetch(route);
 
   const project = route.match(/^\/project\/([a-z0-9]+)/)?.[1];
@@ -134,6 +146,7 @@ function Signedin({ session, route }: { session: Session; route: string }) {
             )}
           </Suspense>
         </ErrorBoundary>
+        {session.email && !session.name && <WelcomeNameModal email={session.email} onSaved={onNameSaved} />}
       </DialogProvider>
     </SessionContext.Provider>
   );

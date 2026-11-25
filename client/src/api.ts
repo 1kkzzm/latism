@@ -32,6 +32,8 @@ export type AuthMode = 'google' | 'access' | 'none';
 
 export interface Session {
   email: string | null;
+  /** Saved display name chosen by the user; null until first set. */
+  name?: string | null;
   admin: boolean;
   auth: AuthMode;
   /** The AI assistant is set up on the server and this person may use it. */
@@ -247,6 +249,7 @@ export const api = {
     if (!res.ok) throw await errorOf(res);
     return res.json();
   },
+  updateProfile: (name: string) => request<{ name: string }>('/api/me', json('PATCH', { name })),
   info: () =>
     request<{
       addresses: string[];

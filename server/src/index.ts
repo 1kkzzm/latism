@@ -17,8 +17,8 @@ import {
 } from './ai.js';
 import { lookupBibtex } from './bib.js';
 import {
-  AUTH_MODE, authenticate, canEdit, canManage, finishGoogleLogin, finishLogout, normalizeEmail, roleFor,
-  startGoogleLogin, type Identity, type Role, type ShareRole,
+  AUTH_MODE, authenticate, canEdit, canManage, finishGoogleLogin, finishLogout, normalizeEmail, profileNameFor,
+  roleFor, setProfileName, startGoogleLogin, type Identity, type Role, type ShareRole,
 } from './auth.js';
 import {
   CLOSE_RECONNECT, closeForDelete, closeRoomsForMove, createCollabServer, disconnectUser as disconnectEditor,
@@ -158,8 +158,22 @@ async function mayCreate(user: Identity): Promise<boolean> {
 const INVITE_ONLY = 'Sign in to start projects of your own.';
 
 api.get('/me', async (_req, res) => {
-  const canCreate = await mayCreate(userOf(res));
-  res.json({ ...userOf(res), auth: AUTH_MODE, canCreate, ai: canCreate && (await assistantVersion()) !== null });
+  const user = userOf(res);
+  const canCreate = await mayCreate(user);
+  res.json({
+    ...user,
+    name: profileNameFor(user.email),
+    auth: AUTH_MODE,
+    canCreate,
+    ai: canCreate && (await assistantVersion()) !== null,
+  });
+});
+
+api.patch('/me', async (req, res) => {
+  const user = userOf(res);
+  if (!user.email) throw new HttpError(400, 'Sign in required to save a display name');
+  const name = await setProfileName(user.email, req.body?.name);
+  res.json({ name });
 });
 
 // The home page's "Sign in" link. Cloudflare Access guards /api, so it signs the person in first and

@@ -7,6 +7,7 @@ import {
 import { Modal, useDialog } from '../components/Dialog';
 import { ConnectAiDialog } from '../components/ConnectAi';
 import { ImportGitHubDialog } from '../components/GitHub';
+import { SettingsModal } from '../components/SettingsModal';
 import { SnapshotsDialog } from '../components/Snapshots';
 import { Icon } from '../components/Icon';
 import { AppearanceToggle, Wordmark } from '../components/Marks';
@@ -88,6 +89,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   const [creating, setCreating] = useState(false);
   const [createTemplateId, setCreateTemplateId] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [historyProject, setHistoryProject] = useState<ProjectMeta | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
@@ -342,7 +344,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
     </>
   );
 
-  const accountLabel = session.email ? nameFromEmail(session.email) : (displayName(user) || 'Workspace');
+  const accountLabel = user.name || session.name || (session.email ? nameFromEmail(session.email) : (displayName(user) || 'Workspace'));
 
   return (
     <div className="list-page">
@@ -371,6 +373,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
             email={session.email}
             auth={session.auth}
             label={accountLabel}
+            onSettings={() => setSettingsOpen(true)}
             onGuide={() => setGuideOpen(true)}
             onConnectAi={() => setConnecting(true)}
           />
@@ -672,6 +675,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
       </footer>
 
       {connecting && <ConnectAiDialog onClose={() => setConnecting(false)} />}
+      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
       {guideOpen && <GuideDialog onClose={() => setGuideOpen(false)} />}
       {historyProject && (
         <SnapshotsDialog
@@ -712,12 +716,14 @@ function AccountMenu({
   email,
   auth,
   label,
+  onSettings,
   onGuide,
   onConnectAi,
 }: {
   email: string | null;
   auth: AuthMode;
   label: string;
+  onSettings: () => void;
   onGuide: () => void;
   onConnectAi: () => void;
 }) {
@@ -744,7 +750,7 @@ function AccountMenu({
     };
   }, [open]);
 
-  const initial = (email ?? label).trim().slice(0, 1).toUpperCase() || 'L';
+  const initial = label.trim().slice(0, 1).toUpperCase() || 'L';
 
   return (
     <div className="menu account-menu" ref={root}>
@@ -772,6 +778,20 @@ function AccountMenu({
               <div className="ctx-sep" />
             </>
           )}
+          <button
+            type="button"
+            className="menu-item"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onSettings();
+            }}
+          >
+            <span className="menu-item-lead">
+              <Icon name="settings" size={15} />
+              Settings &amp; theme
+            </span>
+          </button>
           <button
             type="button"
             className="menu-item"

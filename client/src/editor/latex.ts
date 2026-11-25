@@ -10,6 +10,7 @@ import {
   autocompletion, snippet, snippetCompletion, type Completion, type CompletionContext, type CompletionResult,
 } from '@codemirror/autocomplete';
 import { latexTemplates, slashTemplates } from './templates';
+import { withUsageBoost } from './usage';
 import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
 import { keymap, type EditorView } from '@codemirror/view';
 
@@ -270,7 +271,7 @@ export function latexCompletion(getSymbols: () => ProjectSymbols): Extension {
       const labels = new Set([...symbols.labels, ...local.labels]);
       return {
         from,
-        options: [...labels].map((l) => ({ label: l, type: 'variable', apply: applyBraceArg(l) })),
+        options: [...labels].map((l) => withUsageBoost('ref', { label: l, type: 'variable', apply: applyBraceArg(l) })),
         validFor: /^[^}]*$/,
       };
     }
@@ -282,7 +283,7 @@ export function latexCompletion(getSymbols: () => ProjectSymbols): Extension {
       const from = cite.from + lastSep + 1 + (cite.text.slice(lastSep + 1).match(/^\s*/)?.[0].length ?? 0);
       return {
         from,
-        options: symbols.citations.map((c) => ({ label: c, type: 'text', apply: applyBraceArg(c, true) })),
+        options: symbols.citations.map((c) => withUsageBoost('cite', { label: c, type: 'text', apply: applyBraceArg(c, true) })),
         validFor: /^[^},\s]*$/,
       };
     }
@@ -294,12 +295,14 @@ export function latexCompletion(getSymbols: () => ProjectSymbols): Extension {
       const from = pkg.from + lastSep + 1 + (pkg.text.slice(lastSep + 1).match(/^\s*/)?.[0].length ?? 0);
       return {
         from,
-        options: commonPackages.map(([name, detail]) => ({
-          label: name,
-          detail,
-          type: 'namespace',
-          apply: applyBraceArg(name, true),
-        })),
+        options: commonPackages.map(([name, detail]) =>
+          withUsageBoost('pkg', {
+            label: name,
+            detail,
+            type: 'namespace',
+            apply: applyBraceArg(name, true),
+          }),
+        ),
         validFor: /^[a-zA-Z0-9_-]*$/,
       };
     }
@@ -320,7 +323,7 @@ export function latexCompletion(getSymbols: () => ProjectSymbols): Extension {
         .map((f) => (cmd === 'input' || cmd === 'include' || cmd === 'bibliography' ? f.replace(/\.(tex|bib)$/i, '') : f));
       return {
         from,
-        options: files.map((f) => ({ label: f, type: 'namespace', apply: applyBraceArg(f) })),
+        options: files.map((f) => withUsageBoost('file', { label: f, type: 'namespace', apply: applyBraceArg(f) })),
         validFor: /^[^}]*$/,
       };
     }
@@ -330,12 +333,20 @@ export function latexCompletion(getSymbols: () => ProjectSymbols): Extension {
     if (begin) {
       return {
         from: begin.from,
-        options: environments.map((env) => ({
-          label: `\\begin{${env}}`,
-          detail: 'environment',
-          type: 'class',
-          apply: applyEnvironment(env),
-        })),
+        options: environments.map((env) =>
+          withUsageBoost(
+            'env',
+            {
+              label: `\\begin{${env}}`,
+              detail: 'environment',
+              type: 'class',
+              apply: applyEnvironment(env),
+            },
+            0,
+            40,
+            env,
+          ),
+        ),
         validFor: /^\\begin\{[a-zA-Z*]*$/,
       };
     }
@@ -348,13 +359,28 @@ export function latexCompletion(getSymbols: () => ProjectSymbols): Extension {
       const allEnvs = openEnv ? [openEnv, ...environments.filter((e) => e !== openEnv)] : environments;
       return {
         from,
-        options: allEnvs.map((env) => ({
-          label: env,
-          detail: env === openEnv ? 'close open block' : 'environment',
-          boost: env === openEnv ? 99 : 0,
-          type: 'class',
-          apply: applyBraceArg(env),
-        })),
+        options: allEnvs.map((env) =>
+          env === openEnv
+            ? {
+                label: env,
+                detail: 'close open block',
+                boost: 99,
+                type: 'class',
+                apply: applyBraceArg(env),
+              }
+            : withUsageBoost(
+                'env',
+                {
+                  label: env,
+                  detail: 'environment',
+                  type: 'class',
+                  apply: applyBraceArg(env),
+                },
+                0,
+                40,
+                env,
+              ),
+        ),
         validFor: /^[a-zA-Z*]*$/,
       };
     }
@@ -364,13 +390,20 @@ export function latexCompletion(getSymbols: () => ProjectSymbols): Extension {
     const openEnv = cmd.text.startsWith('\\e') ? findUnclosedEnvironment(ctx.state.doc.toString(), cmd.from) : null;
     const customMacros = [...new Set([...(symbols.commands ?? []), ...local.commands])]
       .filter((c) => !BUILTIN_CMD_SET.has(c))
-      .map((c): Completion => ({ label: `\\${c}`, detail: 'project macro', type: 'function', boost: 3 }));
+      .map((c): Completion =>
+        withUsageBoost('cmd', { label: `\\${c}`, detail: 'project macro', type: 'function' }, 3),
+      );
+    const rankedCommands = commandCompletions.map((c) =>
+      c.label.startsWith('\\begin{')
+        ? withUsageBoost('env', c, c.boost ?? 0, 40, c.label.slice(7, -1))
+        : withUsageBoost('cmd', c, c.boost ?? 0),
+    );
     const closeCompletion: Completion[] = openEnv
       ? [{ label: `\\end{${openEnv}}`, detail: 'close open block', type: 'class', boost: 99 }]
       : [];
     return {
       from: cmd.from,
-      options: [...closeCompletion, ...customMacros, ...commandCompletions],
+      options: [...closeCompletion, ...customMacros, ...rankedCommands],
       validFor: /^\\[a-zA-Z]*$/,
     };
   };

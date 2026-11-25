@@ -10,6 +10,7 @@ import { ShareByEmailDialog, ShareDialog } from '../components/Share';
 import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
 import { AgentChips } from '../components/AgentChips';
 import { GitHubDialog } from '../components/GitHub';
+import { SettingsModal } from '../components/SettingsModal';
 import { SnapshotsDialog } from '../components/Snapshots';
 import { Divider } from '../components/Divider';
 import { uploadPastedImages } from '../editor/clipboard';
@@ -111,6 +112,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const [shareOpen, setShareOpen] = useState(false);
   const [githubOpen, setGithubOpen] = useState(false);
   const [snapshotsOpen, setSnapshotsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [shareVersion, setShareVersion] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -702,6 +704,9 @@ export function VaultPage({ projectId }: { projectId: string }) {
           <Icon name="share" size={18} />
         </button>
         <AppearanceToggle className="ribbon-btn" />
+        <button className="ribbon-btn" onClick={() => setSettingsOpen(true)} aria-label="Settings" title="Settings">
+          <Icon name="settings" size={18} />
+        </button>
       </nav>
 
       {leftOpen && (
@@ -972,6 +977,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
       )}
 
       {githubOpen && <GitHubDialog project={project} onClose={() => setGithubOpen(false)} onChanged={() => void loadProject()} />}
+      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
       {shareOpen &&
         (session.auth !== 'none' ? (
           <ShareByEmailDialog

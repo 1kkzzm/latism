@@ -22,6 +22,7 @@ import { AppearanceToggle, Slug, Wordmark, type Severity } from '../components/M
 import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
 import { AgentChips } from '../components/AgentChips';
 import { GitHubDialog } from '../components/GitHub';
+import { SettingsModal } from '../components/SettingsModal';
 import { SnapshotsDialog } from '../components/Snapshots';
 import { uploadPastedImages } from '../editor/clipboard';
 import { countLatexWords } from '../wordCount';
@@ -145,6 +146,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const [snapshotsOpen, setSnapshotsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [authExpired, setAuthExpired] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const body = useRef<HTMLDivElement>(null);
@@ -600,10 +602,21 @@ export function EditorPage({ projectId }: { projectId: string }) {
       title: 'Display name',
       message: 'Shown to the people editing with you.',
       defaultValue: user.name,
-      placeholder: 'e.g. Alex',
+      placeholder: 'e.g. Clara',
       confirmLabel: 'Save',
     });
-    if (name) setUserName(name);
+    if (!name) return;
+    if (session.email) {
+      try {
+        const res = await api.updateProfile(name);
+        setUserName(res.name);
+        return;
+      } catch (err) {
+        fail(err);
+        return;
+      }
+    }
+    setUserName(name);
   };
 
   const [nameDismissed, setNameDismissed] = useStored('latex-studio:name-dismissed', false);
@@ -957,6 +970,14 @@ export function EditorPage({ projectId }: { projectId: string }) {
             ]}
           />
           <AppearanceToggle className="btn topbar-btn topbar-icon" />
+          <button
+            className="btn topbar-btn topbar-icon"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Settings"
+            title="Settings"
+          >
+            <Icon name="settings" />
+          </button>
           <button className="user-chip" onClick={changeUserName} title="Change display name" aria-label={`Display name: ${me}. Change`}>
             <span className="avatar small" style={{ background: user.color }} aria-hidden="true">{me.slice(0, 1).toUpperCase()}</span>
             <span className="btn-label">{me}</span>
@@ -1207,6 +1228,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
         />
       )}
       {searchOpen && <SearchDialog projectId={projectId} kind="latex" onOpen={openFile} onClose={() => setSearchOpen(false)} />}
+      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
       {githubOpen && <GitHubDialog project={project} onClose={() => setGithubOpen(false)} onChanged={() => void loadProject()} />}
       {shareOpen &&
         (session.auth !== 'none' ? (

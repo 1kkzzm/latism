@@ -122,6 +122,66 @@ const sessions: Record<string, StoredSession> = (() => {
   return {};
 })();
 
+interface StoredProfile {
+  name: string;
+  updatedAt: string;
+}
+
+const PROFILES_FILE = path.join(DATA_DIR, 'profiles.json');
+const profiles: Record<string, StoredProfile> = (() => {
+  try {
+    if (existsSync(PROFILES_FILE)) {
+      const parsed = JSON.parse(readFileSync(PROFILES_FILE, 'utf8')) as { profiles?: Record<string, StoredProfile> };
+      return parsed.profiles ?? {};
+    }
+  } catch (err) {
+    console.error('[auth] Could not read profiles.json, starting empty:', err);
+  }
+  return {};
+})();
+
+let savingProfiles: Promise<void> = Promise.resolve();
+function saveProfiles(): Promise<void> {
+  const data = JSON.stringify({ profiles }, null, 2);
+  savingProfiles = savingProfiles.then(async () => {
+    try {
+      await fs.mkdir(DATA_DIR, { recursive: true });
+      const tmp = `${PROFILES_FILE}.${process.pid}.tmp`;
+      await fs.writeFile(tmp, data, { mode: 0o600 });
+      await fs.rename(tmp, PROFILES_FILE);
+    } catch (err) {
+      console.error('[auth] Could not save profiles.json:', err);
+    }
+  });
+  return savingProfiles;
+}
+
+export function profileNameFor(email: string | null): string | null {
+  if (!email) return null;
+  return profiles[email.toLowerCase()]?.name ?? null;
+}
+
+export function sanitizeProfileName(raw: unknown): string {
+  if (typeof raw !== 'string') throw new HttpError(400, 'Please enter a display name');
+  const cleaned = raw
+    .replace(/[\x00-\x1f\x7f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 40)
+    .trim();
+  if (!cleaned) throw new HttpError(400, 'Please enter a display name');
+  return cleaned;
+}
+
+export async function setProfileName(email: string, raw: unknown): Promise<string> {
+  const key = normalizeEmail(email);
+  if (!key) throw new HttpError(400, 'Valid email required');
+  const name = sanitizeProfileName(raw);
+  profiles[key] = { name, updatedAt: new Date().toISOString() };
+  await saveProfiles();
+  return name;
+}
+
 let savingSessions: Promise<void> = Promise.resolve();
 function saveSessions(): Promise<void> {
   const now = Date.now();

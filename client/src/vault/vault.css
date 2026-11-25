@@ -87,7 +87,7 @@
 .note-editor { position: relative; }
 .note-editor .cm-editor { background: transparent; color: var(--text); }
 .note-editor .cm-editor.cm-focused { outline: none; }
-.note-editor .cm-scroller { overflow: visible; font-family: var(--serif); font-size: 17px; line-height: 1.6; }
+.note-editor .cm-scroller { overflow: visible; font-family: var(--serif); font-size: calc(var(--editor-font-size, 14px) + 3px); line-height: var(--editor-line-height, 1.6); }
 .note-editor .cm-content { padding: 0; caret-color: var(--accent); }
 .note-editor .cm-line { padding: 0; }
 .note-editor .cm-cursor { border-left: 2px solid var(--accent); }
