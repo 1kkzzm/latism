@@ -64,6 +64,84 @@ const latexHighlight = HighlightStyle.define([
   { tag: tags.invalid, color: 'var(--danger)' },
 ]);
 
+const ERROR_TOKEN_PATTERNS = [
+  /\\[a-zA-Z@]+(?:\[[^\]]*\])?\{[^{}\\]+\}$/,
+  /\\(?:[a-zA-Z@]+|[^a-zA-Z\s])$/,
+  /\{[^{}\\]+\}$/,
+  /[^\s{}[\]\\]+$/,
+];
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Narrows a diagnostic from a whole source line down to the offending TeX token when possible. */
+function diagnosticSpan(
+  line: { from: number; to: number; text: string },
+  entry: CompileEntry,
+): { from: number; to: number; exact: boolean } {
+  const text = line.text;
+  const firstNonWs = text.search(/\S/);
+  if (firstNonWs === -1) return { from: line.from, to: line.from, exact: true };
+  const trimEnd = text.trimEnd().length;
+
+  if (entry.level === 'error') {
+    // TeX's `l.<n> <prefix>` context line ends right at the failing token.
+    const ctxMatch = entry.content.match(/^l\.\d+\s(.*)$/m);
+    if (ctxMatch) {
+      let raw = ctxMatch[1];
+      const truncated = raw.startsWith('...');
+      if (truncated) raw = raw.slice(3);
+      let endCol = -1;
+      if (!truncated && raw.length > 0 && text.startsWith(raw)) {
+        endCol = raw.length;
+      } else if (raw.trim()) {
+        let idx = text.indexOf(raw);
+        let len = raw.length;
+        if (idx === -1) {
+          const trimmed = raw.trimStart();
+          idx = text.indexOf(trimmed);
+          len = trimmed.length;
+        }
+        if (idx !== -1) endCol = idx + len;
+      }
+      if (endCol > 0) {
+        const prefix = text.slice(0, endCol);
+        for (const pat of ERROR_TOKEN_PATTERNS) {
+          const m = prefix.match(pat);
+          if (m && m[0].length > 0) {
+            return { from: line.from + endCol - m[0].length, to: line.from + endCol, exact: true };
+          }
+        }
+        if (/\S/.test(text[endCol - 1])) {
+          return { from: line.from + endCol - 1, to: line.from + endCol, exact: true };
+        }
+      }
+    }
+
+    const candidates: string[] = [];
+    const envMatch = entry.message.match(/Environment (\S+) undefined/);
+    if (envMatch) candidates.push(`\\begin{${envMatch[1]}}`, envMatch[1]);
+    const endMatch = entry.message.match(/ended by \\end\{([^}]+)\}/);
+    if (endMatch) candidates.push(`\\end{${endMatch[1]}}`, endMatch[1]);
+    const fileMatch = entry.message.match(/File `([^']+)' not found/);
+    if (fileMatch) candidates.push(fileMatch[1]);
+
+    for (const token of candidates) {
+      const m = text.match(new RegExp(escapeRegex(token)));
+      if (m && m.index !== undefined) {
+        return { from: line.from + m.index, to: line.from + m.index + m[0].length, exact: true };
+      }
+    }
+  }
+
+  return {
+    from: line.from + firstNonWs,
+    to: line.from + trimEnd,
+    exact: trimEnd - firstNonWs <= 48,
+  };
+}
+
 interface Props {
   projectId: string;
   filePath: string;
@@ -355,10 +433,12 @@ export const Editor = memo(function Editor(props: Props) {
       .filter((e) => e.line !== null && e.line >= 1 && e.line <= doc.lines)
       .map((e) => {
         const line = doc.line(e.line!);
+        const span = diagnosticSpan(line, e);
         return {
-          from: line.from,
-          to: line.to,
+          from: span.from,
+          to: span.to,
           severity: e.level === 'error' ? 'error' : e.level === 'warning' ? 'warning' : 'info',
+          markClass: !span.exact && e.level === 'error' ? 'cm-lintRange-line' : undefined,
           message: e.message,
         };
       });

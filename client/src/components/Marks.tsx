@@ -4,8 +4,8 @@ import { Icon } from './Icon';
 export type Severity = 'error' | 'warning' | 'typesetting';
 
 /**
- * TeX's draft-mode "overfull rule": a solid bar in the margin. Its width carries the severity
- * (error widest, typesetting a hairline), so the mark reads the same in either appearance.
+ * TeX's draft-mode "overfull rule": a solid bar in the margin. Width carries severity
+ * (error widest, typesetting a hairline), and errors take the danger red accent.
  */
 export function Slug({ level }: { level: Severity }) {
   return <span className={`slug slug-${level}`} aria-hidden="true" />;

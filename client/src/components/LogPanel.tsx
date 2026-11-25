@@ -55,7 +55,7 @@ export function LogPanel({ result, onJump, onClose, onClearCache, onFixWithAi }:
         <button role="tab" aria-selected={tab === 'issues'} className={`tab ${tab === 'issues' ? 'active' : ''}`} onClick={() => setTab('issues')}>
           Errors & warnings
           {counts.error > 0 && (
-            <span className="count" aria-label={`${counts.error} errors`}>
+            <span className="count count-error" aria-label={`${counts.error} errors`}>
               <Slug level="error" />
               {counts.error}
             </span>

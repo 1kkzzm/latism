@@ -681,7 +681,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
           <Icon name="list" size={14} />
           Log
           {errorCount > 0 && (
-            <span className="count" aria-label={`${errorCount} errors`}>
+            <span className="count count-error" aria-label={`${errorCount} errors`}>
               <Slug level="error" />
               {errorCount}
             </span>
@@ -853,7 +853,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
               <button key={v} className={view === v ? 'active' : ''} aria-pressed={view === v} onClick={() => setView(v)}>
                 {v === 'files' ? 'Files' : v === 'source' ? 'Source' : 'PDF'}
                 {v === 'pdf' && errorCount > 0 && (
-                  <span className="count" aria-label={`${errorCount} errors`}>
+                  <span className="count count-error" aria-label={`${errorCount} errors`}>
                     <Slug level="error" />
                     {errorCount}
                   </span>

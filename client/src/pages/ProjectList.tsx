@@ -37,7 +37,7 @@ const SECTION = {
     route: '/vaults',
     open: 'vault',
     noun: 'vault',
-    blurb: 'Markdown notes that link to each other, edited together in real time.',
+    blurb: 'Markdown notes that link to each other.',
     importTitle: 'A .zip of a folder of Markdown notes',
   },
 } as const;
