@@ -18,14 +18,36 @@ export function Divider({
     const el = e.currentTarget;
     el.setPointerCapture(e.pointerId);
     document.body.classList.add('dragging');
-    const move = (ev: PointerEvent) => onDrag(ev.clientX);
+    let rafId: number | null = null;
+    let pendingX: number | null = null;
+    let flushedX: number | null = null;
+    const flushDrag = () => {
+      if (pendingX !== null && pendingX !== flushedX) {
+        flushedX = pendingX;
+        onDrag(pendingX);
+      }
+    };
+    const move = (ev: PointerEvent) => {
+      pendingX = ev.clientX;
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        flushDrag();
+      });
+    };
     const end = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      flushDrag();
       document.body.classList.remove('dragging');
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', end);
       el.removeEventListener('pointercancel', end);
       el.removeEventListener('lostpointercapture', end);
       onDragEnd?.();
+      window.dispatchEvent(new Event('latism:drag-end'));
     };
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', end);

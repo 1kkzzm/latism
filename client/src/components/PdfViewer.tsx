@@ -384,6 +384,7 @@ export const PdfViewer = memo(function PdfViewer({
   const [findActive, setFindActive] = useState(0);
   const pageTextCache = useRef<WeakMap<PDFDocumentProxy, Map<number, string>>>(new WeakMap());
   const scrollRatio = useRef(0);
+  const lastScrollRatioRef = useRef(0);
   const prevBaseUrlRef = useRef<string | null>(basePdfIdentity(url));
   const appliedInitialNonce = useRef<number | null>(null);
   const initialPageRef = useRef(initialPage);
@@ -409,11 +410,14 @@ export const PdfViewer = memo(function PdfViewer({
 
     if (!url) {
       scrollRatio.current = 0;
+      lastScrollRatioRef.current = 0;
       setDoc(null);
       setSizes([]);
       setError(null);
+      setRenderScale(0);
       return;
     }
+    if (!sameDoc) lastScrollRatioRef.current = 0;
     let cancelled = false;
     let settled = false;
     const task = getDocument({ url });
@@ -444,24 +448,19 @@ export const PdfViewer = memo(function PdfViewer({
   // Free the previous document once a new one replaces it.
   useEffect(() => () => void doc?.loadingTask.destroy(), [doc]);
 
-  // Track container dimensions for Fit width / Fit page, throttled during pane divider drag.
+  // Track container dimensions immediately for 60fps Fit width / Fit page CSS scaling.
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    setBoxSize({ w: el.clientWidth, h: el.clientHeight });
-    let timer: number | undefined;
-    const ro = new ResizeObserver(() => {
-      const dragging = document.body.classList.contains('dragging');
-      window.clearTimeout(timer);
-      const update = () => setBoxSize({ w: el.clientWidth, h: el.clientHeight });
-      if (!dragging) update();
-      else timer = window.setTimeout(update, 90);
-    });
-    ro.observe(el);
-    return () => {
-      window.clearTimeout(timer);
-      ro.disconnect();
+    const measure = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      setBoxSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
     };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
   const maxW = Math.max(1, ...sizes.map((s) => s.w));
@@ -475,6 +474,50 @@ export const PdfViewer = memo(function PdfViewer({
 
   const ready = doc !== null && sizes.length > 0;
   const safePage = ready ? Math.min(Math.max(1, currentPage), sizes.length) : 1;
+
+  const [renderScale, setRenderScale] = useState(0);
+  const scaleRef = useRef(scale);
+  scaleRef.current = scale;
+  const lastScaleChangeAt = useRef(0);
+  const prevZoomRef = useRef(zoom);
+  const prevReadyRef = useRef(false);
+  const renderTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    window.clearTimeout(renderTimerRef.current);
+    if (!ready) {
+      prevReadyRef.current = false;
+      setRenderScale(0);
+      return;
+    }
+    const now = performance.now();
+    const justReady = !prevReadyRef.current;
+    const zoomChanged = prevZoomRef.current !== zoom;
+    const rapid = now - lastScaleChangeAt.current < 150;
+    prevReadyRef.current = true;
+    prevZoomRef.current = zoom;
+    lastScaleChangeAt.current = now;
+
+    if (justReady || (!document.body.classList.contains('dragging') && (zoomChanged || !rapid))) {
+      setRenderScale(scale);
+      return;
+    }
+    renderTimerRef.current = window.setTimeout(() => {
+      setRenderScale(scaleRef.current);
+    }, 130);
+    return () => window.clearTimeout(renderTimerRef.current);
+  }, [scale, zoom, ready]);
+
+  useEffect(() => {
+    const flush = () => {
+      window.clearTimeout(renderTimerRef.current);
+      if (prevReadyRef.current) setRenderScale(scaleRef.current);
+    };
+    window.addEventListener('latism:drag-end', flush);
+    return () => window.removeEventListener('latism:drag-end', flush);
+  }, []);
+
+  const effectiveRenderScale = renderScale > 0 ? renderScale : scale;
 
   useEffect(() => {
     if (ready && currentPage > sizes.length) setCurrentPage(sizes.length);
@@ -491,6 +534,23 @@ export const PdfViewer = memo(function PdfViewer({
     if (init && appliedInitialNonce.current !== init.nonce) return;
     if (el && doc) el.scrollTop = scrollRatio.current * el.scrollHeight;
   }, [doc]);
+
+  const prevScaleRef = useRef(scale);
+  const prevDocForScaleRef = useRef(doc);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (
+      doc &&
+      prevDocForScaleRef.current === doc &&
+      prevScaleRef.current !== scale &&
+      el &&
+      lastScrollRatioRef.current > 0
+    ) {
+      el.scrollTop = lastScrollRatioRef.current * el.scrollHeight;
+    }
+    prevScaleRef.current = scale;
+    prevDocForScaleRef.current = doc;
+  }, [scale, doc]);
 
   const pageTop = useCallback(
     (page: number) => {
@@ -530,6 +590,7 @@ export const PdfViewer = memo(function PdfViewer({
   const onScroll = () => {
     const el = scroller.current;
     if (!el || sizes.length === 0) return;
+    lastScrollRatioRef.current = el.scrollTop / Math.max(1, el.scrollHeight);
     const mid = el.scrollTop + el.clientHeight / 3;
     let page = 1;
     while (page < sizes.length && pageTop(page + 1) <= mid) page++;
@@ -863,6 +924,7 @@ export const PdfViewer = memo(function PdfViewer({
               width={s.w}
               height={s.h}
               scale={scale}
+              renderScale={effectiveRenderScale}
               root={scroller.current}
               flash={flash && flash.page === i + 1 ? flash : null}
               findQuery={activeQuery}
@@ -882,6 +944,7 @@ interface PageProps {
   width: number;
   height: number;
   scale: number;
+  renderScale: number;
   root: HTMLElement | null;
   flash: SyncTexPosition | null;
   findQuery: string;
@@ -890,12 +953,25 @@ interface PageProps {
   onOpenLink: (link: PdfLinkBox) => void;
 }
 
-function PdfPage({ doc, index, width, height, scale, root, flash, findQuery, activePageHitIdx, onReverse, onOpenLink }: PageProps) {
+const PdfPage = memo(function PdfPage({
+  doc,
+  index,
+  width,
+  height,
+  scale,
+  renderScale,
+  root,
+  flash,
+  findQuery,
+  activePageHitIdx,
+  onReverse,
+  onOpenLink,
+}: PageProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const textLayerDiv = useRef<HTMLDivElement>(null);
-  const scaleRef = useRef(scale);
-  scaleRef.current = scale;
+  const renderScaleRef = useRef(renderScale);
+  renderScaleRef.current = renderScale;
   const renderedLayerRef = useRef<{ layer: TextLayer; page: PDFPageProxy } | null>(null);
   const pointerDownPos = useRef<{ x: number; y: number } | null>(null);
   const [visible, setVisible] = useState(false);
@@ -922,7 +998,7 @@ function PdfPage({ doc, index, width, height, scale, root, flash, findQuery, act
       const page = await doc.getPage(index);
       if (cancelled) return;
       const dpr = window.devicePixelRatio || 1;
-      const viewport = page.getViewport({ scale: scale * dpr });
+      const viewport = page.getViewport({ scale: renderScale * dpr });
       const off = document.createElement('canvas');
       off.width = Math.floor(viewport.width);
       off.height = Math.floor(viewport.height);
@@ -940,7 +1016,7 @@ function PdfPage({ doc, index, width, height, scale, root, flash, findQuery, act
       cancelled = true;
       task?.cancel();
     };
-  }, [doc, index, scale, visible]);
+  }, [doc, index, renderScale, visible]);
 
   // Build the selectable text overlay + clickable link rectangles once while visible.
   useEffect(() => {
@@ -956,7 +1032,7 @@ function PdfPage({ doc, index, width, height, scale, root, flash, findQuery, act
       const page = await doc.getPage(index);
       if (cancelled) return;
       const vp1 = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: scaleRef.current });
+      const viewport = page.getViewport({ scale: renderScaleRef.current });
       container.style.setProperty('--user-unit', String(viewport.userUnit));
       layer = new TextLayer({
         textContentSource: page.streamTextContent({
@@ -1016,8 +1092,8 @@ function PdfPage({ doc, index, width, height, scale, root, flash, findQuery, act
 
   useEffect(() => {
     const cur = renderedLayerRef.current;
-    if (cur) cur.layer.update({ viewport: cur.page.getViewport({ scale }) });
-  }, [scale]);
+    if (cur) cur.layer.update({ viewport: cur.page.getViewport({ scale: renderScale }) });
+  }, [renderScale]);
 
   // Apply or clear Find highlights inside `.textLayer` spans cleanly.
   useEffect(() => {
@@ -1097,7 +1173,7 @@ function PdfPage({ doc, index, width, height, scale, root, flash, findQuery, act
     <div
       className={`pdf-page ${hoveredLink ? 'hover-link' : ''}`}
       ref={box}
-      style={{ width: width * scale, height: height * scale, marginTop: PAGE_GAP, '--scale-factor': scale } as CSSProperties}
+      style={{ width: width * scale, height: height * scale, marginTop: PAGE_GAP, '--scale-factor': renderScale } as CSSProperties}
       onMouseDown={handleMouseDown}
       onMouseMove={handleMouseMove}
       onMouseLeave={() => hoveredLinkIdx !== null && setHoveredLinkIdx(null)}
@@ -1131,4 +1207,4 @@ function PdfPage({ doc, index, width, height, scale, root, flash, findQuery, act
       )}
     </div>
   );
-}
+});

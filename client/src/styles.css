@@ -1826,7 +1826,7 @@ h1, h2 { margin: 0; }
   user-select: none;
 }
 .pdf-page .textLayer.selecting .endOfContent { top: 0; }
-body.dragging .pdf-page .textLayer { pointer-events: none; }
+body.dragging .pdf-page .textLayer { pointer-events: none; visibility: hidden; }
 .pdf-flash { position: absolute; z-index: 3; border-radius: 2px; background: color-mix(in srgb, var(--accent) 18%, transparent); outline: 2px solid var(--accent); animation: flash 2s ease-out forwards; pointer-events: none; }
 @keyframes flash { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
 .pdf-empty { margin: auto; padding: 24px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; color: var(--text-2); max-width: 320px; line-height: 1.6; }
