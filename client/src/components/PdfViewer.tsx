@@ -1,10 +1,166 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy, type RenderTask } from 'pdfjs-dist';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ClipboardEvent as ReactClipboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react';
+import {
+  getDocument,
+  GlobalWorkerOptions,
+  normalizeUnicode,
+  TextLayer,
+  type PDFDocumentProxy,
+  type PDFPageProxy,
+  type RenderTask,
+} from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { SyncTexPosition } from '../api';
 import { Icon } from './Icon';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
+
+const activeTextLayers = new Map<HTMLDivElement, HTMLDivElement>();
+let selectionAC: AbortController | null = null;
+let isFirefoxOrModernChromium: boolean | undefined;
+let prevRange: Range | null = null;
+
+function resetLayer(end: HTMLDivElement, layer: HTMLDivElement) {
+  if (end.parentElement !== layer || layer.lastElementChild !== end) {
+    layer.append(end);
+  }
+  end.style.width = '';
+  end.style.height = '';
+  end.style.userSelect = '';
+  layer.classList.remove('selecting');
+}
+
+function ensureGlobalSelectionListeners() {
+  if (selectionAC) return;
+  selectionAC = new AbortController();
+  const { signal } = selectionAC;
+  let isPointerDown = false;
+  prevRange = null;
+
+  document.addEventListener('pointerdown', () => {
+    isPointerDown = true;
+  }, { signal });
+
+  document.addEventListener('pointerup', () => {
+    isPointerDown = false;
+    activeTextLayers.forEach(resetLayer);
+  }, { signal });
+
+  window.addEventListener('blur', () => {
+    isPointerDown = false;
+    activeTextLayers.forEach(resetLayer);
+  }, { signal });
+
+  document.addEventListener('keyup', () => {
+    if (!isPointerDown) activeTextLayers.forEach(resetLayer);
+  }, { signal });
+
+  document.addEventListener('selectionchange', () => {
+    const sel = document.getSelection();
+    if (!sel || sel.rangeCount === 0) {
+      activeTextLayers.forEach(resetLayer);
+      return;
+    }
+
+    const hitLayers = new Set<HTMLDivElement>();
+    for (let i = 0; i < sel.rangeCount; i++) {
+      const range = sel.getRangeAt(i);
+      if (range.collapsed && !isPointerDown) continue;
+      for (const layerDiv of activeTextLayers.keys()) {
+        if (!hitLayers.has(layerDiv) && range.intersectsNode(layerDiv)) {
+          hitLayers.add(layerDiv);
+        }
+      }
+    }
+
+    for (const [layerDiv, endDiv] of activeTextLayers) {
+      if (hitLayers.has(layerDiv)) {
+        layerDiv.classList.add('selecting');
+      } else {
+        resetLayer(endDiv, layerDiv);
+      }
+    }
+
+    if (isFirefoxOrModernChromium === undefined) {
+      const firstEnd = activeTextLayers.values().next().value;
+      if (firstEnd) {
+        isFirefoxOrModernChromium = getComputedStyle(firstEnd).getPropertyValue('-moz-user-select') === 'none';
+      }
+      if (!isFirefoxOrModernChromium) {
+        const nav = navigator as Navigator & {
+          userAgentData?: { brands: { brand: string; version: string }[] };
+        };
+        const chromiumVersion = nav.userAgentData
+          ? nav.userAgentData.brands.find(({ brand }) => brand === 'Chromium')?.version
+          : /\bChrome\/(\d+)\b/.exec(navigator.userAgent)?.[1];
+        isFirefoxOrModernChromium = !!chromiumVersion && parseInt(chromiumVersion, 10) >= 148;
+      }
+    }
+    if (isFirefoxOrModernChromium || hitLayers.size === 0) return;
+
+    const range = sel.getRangeAt(0);
+    const modifyStart =
+      prevRange !== null &&
+      prevRange.startContainer.isConnected &&
+      (range.compareBoundaryPoints(Range.END_TO_END, prevRange) === 0 ||
+        range.compareBoundaryPoints(Range.START_TO_END, prevRange) === 0);
+
+    let anchor: Node | null = modifyStart ? range.startContainer : range.endContainer;
+    if (anchor.nodeType === Node.TEXT_NODE) {
+      anchor = anchor.parentNode;
+    }
+    if (anchor instanceof Element && anchor.classList.contains('highlight')) {
+      anchor = anchor.parentNode;
+    }
+    if (!modifyStart && range.endOffset === 0) {
+      while (anchor) {
+        while (anchor && !anchor.previousSibling) {
+          anchor = anchor.parentNode;
+        }
+        anchor = anchor?.previousSibling ?? null;
+        if (anchor && anchor.childNodes.length > 0) break;
+      }
+    }
+
+    const anchorEl = anchor instanceof Element ? anchor : null;
+    const parentTextLayer = anchorEl?.parentElement?.closest('.textLayer');
+    if (parentTextLayer instanceof HTMLDivElement) {
+      const endDiv = activeTextLayers.get(parentTextLayer);
+      if (endDiv && anchorEl?.parentElement) {
+        endDiv.style.width = parentTextLayer.style.width;
+        endDiv.style.height = parentTextLayer.style.height;
+        endDiv.style.userSelect = 'text';
+        anchorEl.parentElement.insertBefore(endDiv, modifyStart ? anchorEl : anchorEl.nextSibling);
+      }
+    }
+    prevRange = range.cloneRange();
+  }, { signal });
+}
+
+function registerTextLayer(container: HTMLDivElement, end: HTMLDivElement) {
+  activeTextLayers.set(container, end);
+  ensureGlobalSelectionListeners();
+}
+
+function unregisterTextLayer(container: HTMLDivElement) {
+  activeTextLayers.delete(container);
+  if (activeTextLayers.size === 0) {
+    selectionAC?.abort();
+    selectionAC = null;
+    prevRange = null;
+    TextLayer.cleanup();
+  }
+}
 
 interface Props {
   url: string | null;
@@ -164,6 +320,23 @@ export const PdfViewer = memo(function PdfViewer({ url, highlight, onReverse, to
     };
   }, []);
 
+  const handleCopy = useCallback((e: ReactClipboardEvent<HTMLDivElement>) => {
+    const sel = document.getSelection();
+    const el = scroller.current;
+    if (!sel || sel.isCollapsed || !el || sel.rangeCount === 0) return;
+    let intersects = false;
+    for (let i = 0; i < sel.rangeCount; i++) {
+      if (sel.getRangeAt(i).intersectsNode(el)) {
+        intersects = true;
+        break;
+      }
+    }
+    if (!intersects) return;
+    const cleaned = String(normalizeUnicode(sel.toString())).replace(/\0/g, '');
+    e.clipboardData.setData('text/plain', cleaned);
+    e.preventDefault();
+  }, []);
+
   const ready = doc !== null && sizes.length > 0;
   return (
     <div className="pdf-viewer">
@@ -186,7 +359,7 @@ export const PdfViewer = memo(function PdfViewer({ url, highlight, onReverse, to
       </div>
       {compiling && <div className="progress-bar" role="progressbar" aria-label="Compiling" />}
       {compiling && doc && <div className="pdf-stale-note">Recompiling. Showing the previous build.</div>}
-      <div className={`pdf-scroll ${compiling && doc ? 'stale' : ''}`} ref={scroller} onScroll={onScroll}>
+      <div className={`pdf-scroll ${compiling && doc ? 'stale' : ''}`} ref={scroller} onScroll={onScroll} onCopy={handleCopy}>
         {!url && !compiling && (
           <div className="pdf-empty">
             <Icon name="pdf" size={28} className="pdf-empty-icon" />
@@ -207,7 +380,7 @@ export const PdfViewer = memo(function PdfViewer({ url, highlight, onReverse, to
               scale={scale}
               root={scroller.current}
               flash={flash && flash.page === i + 1 ? flash : null}
-              onDoubleClick={(x, y) => onReverse(i + 1, x, y)}
+              onReverse={(x, y) => onReverse(i + 1, x, y)}
             />
           ))}
       </div>
@@ -223,12 +396,16 @@ interface PageProps {
   scale: number;
   root: HTMLElement | null;
   flash: SyncTexPosition | null;
-  onDoubleClick: (x: number, y: number) => void;
+  onReverse: (x: number, y: number) => void;
 }
 
-function PdfPage({ doc, index, width, height, scale, root, flash, onDoubleClick }: PageProps) {
+function PdfPage({ doc, index, width, height, scale, root, flash, onReverse }: PageProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const textLayerDiv = useRef<HTMLDivElement>(null);
+  const scaleRef = useRef(scale);
+  scaleRef.current = scale;
+  const renderedLayerRef = useRef<{ layer: TextLayer; page: PDFPageProxy } | null>(null);
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -270,20 +447,83 @@ function PdfPage({ doc, index, width, height, scale, root, flash, onDoubleClick 
     };
   }, [doc, index, scale, visible]);
 
-  const handleDoubleClick = (e: React.MouseEvent) => {
+  // Build the selectable text overlay once while visible; zoom changes rescale via CSS vars.
+  useEffect(() => {
+    const container = textLayerDiv.current;
+    if (!visible || !container) return;
+    let layer: TextLayer | null = null;
+    let cancelled = false;
+    container.replaceChildren();
+    (async () => {
+      const page = await doc.getPage(index);
+      if (cancelled) return;
+      const viewport = page.getViewport({ scale: scaleRef.current });
+      container.style.setProperty('--user-unit', String(viewport.userUnit));
+      layer = new TextLayer({
+        textContentSource: page.streamTextContent({
+          includeMarkedContent: true,
+          disableNormalization: true,
+        }),
+        container,
+        viewport,
+      });
+      renderedLayerRef.current = { layer, page };
+      await layer.render();
+      if (cancelled) return;
+      const end = document.createElement('div');
+      end.className = 'endOfContent';
+      container.append(end);
+      registerTextLayer(container, end);
+    })().catch(() => {
+      /* cancelled text layer render */
+    });
+    return () => {
+      cancelled = true;
+      renderedLayerRef.current = null;
+      unregisterTextLayer(container);
+      layer?.cancel();
+      container.replaceChildren();
+    };
+  }, [doc, index, visible]);
+
+  useEffect(() => {
+    const cur = renderedLayerRef.current;
+    if (cur) cur.layer.update({ viewport: cur.page.getViewport({ scale }) });
+  }, [scale]);
+
+  const handleMouseDown = (e: ReactMouseEvent) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+    } else if (e.button === 0) {
+      textLayerDiv.current?.classList.add('selecting');
+    }
+  };
+
+  const handleClick = (e: ReactMouseEvent) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
     const rect = box.current!.getBoundingClientRect();
-    onDoubleClick((e.clientX - rect.left) / scale, (e.clientY - rect.top) / scale);
+    onReverse((e.clientX - rect.left) / scale, (e.clientY - rect.top) / scale);
+  };
+
+  const handleDoubleClick = (e: ReactMouseEvent) => {
+    const selected = window.getSelection()?.toString().trim() ?? '';
+    if (selected.length > 0) return;
+    const rect = box.current!.getBoundingClientRect();
+    onReverse((e.clientX - rect.left) / scale, (e.clientY - rect.top) / scale);
   };
 
   return (
     <div
       className="pdf-page"
       ref={box}
-      style={{ width: width * scale, height: height * scale, marginTop: PAGE_GAP }}
+      style={{ width: width * scale, height: height * scale, marginTop: PAGE_GAP, '--scale-factor': scale } as CSSProperties}
+      onMouseDown={handleMouseDown}
+      onClick={handleClick}
       onDoubleClick={handleDoubleClick}
-      title="Double-click to jump to the matching source"
     >
       <canvas ref={canvas} style={{ width: '100%', height: '100%' }} />
+      <div ref={textLayerDiv} className="textLayer" />
       {flash && (
         <div
           className="pdf-flash"

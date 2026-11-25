@@ -1151,7 +1151,7 @@ h1, h2 { margin: 0; }
 
 .pdf-area { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pdf-viewer { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
-.pdf-toolbar { gap: 6px; }
+.pdf-toolbar { gap: 6px; user-select: none; }
 /* Segmented optical zoom capsule */
 .zoom-group {
   display: inline-flex;
@@ -1183,9 +1183,99 @@ h1, h2 { margin: 0; }
 .pdf-scroll { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center; padding-bottom: 24px; transition: opacity 0.2s; }
 .pdf-scroll.stale { opacity: 0.55; }
 .pdf-stale-note { position: absolute; top: 48px; left: 50%; transform: translateX(-50%); z-index: 4; padding: 2px 10px; font-size: 12px; font-weight: 600; background: var(--slug); color: var(--paper); border-radius: 3px; pointer-events: none; white-space: nowrap; }
-.pdf-page { position: relative; background: #fff; box-shadow: 0 0 0 1px var(--page-edge); flex-shrink: 0; }
-.pdf-page canvas { display: block; }
-.pdf-flash { position: absolute; border-radius: 2px; background: color-mix(in srgb, var(--accent) 18%, transparent); outline: 2px solid var(--accent); animation: flash 2s ease-out forwards; pointer-events: none; }
+.pdf-page {
+  --scale-factor: 1;
+  --scale-round-x: 0.01px;
+  --scale-round-y: 0.01px;
+  position: relative;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--page-edge);
+  flex-shrink: 0;
+}
+.pdf-page canvas { display: block; user-select: none; }
+.pdf-page .textLayer {
+  --user-unit: 1;
+  --total-scale-factor: calc(var(--scale-factor) * var(--user-unit));
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  color-scheme: only light;
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  -webkit-text-size-adjust: none;
+  -moz-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 2;
+}
+.pdf-page .textLayer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.pdf-page .textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.pdf-page .textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.pdf-page .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  user-select: text;
+}
+.pdf-page .textLayer > :not(.markedContent),
+.pdf-page .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.pdf-page .textLayer .markedContent { display: contents; }
+.pdf-page .textLayer span[role="img"] {
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+.pdf-page .textLayer::selection,
+.pdf-page .textLayer ::selection {
+  background: rgba(47, 79, 179, 0.24);
+  color: transparent;
+}
+.pdf-page .textLayer::-moz-selection,
+.pdf-page .textLayer ::-moz-selection {
+  background: rgba(47, 79, 179, 0.24);
+  color: transparent;
+}
+.pdf-page .textLayer br::selection,
+.pdf-page .textLayer .endOfContent::selection {
+  background: transparent;
+  color: transparent;
+}
+.pdf-page .textLayer br::-moz-selection,
+.pdf-page .textLayer .endOfContent::-moz-selection {
+  background: transparent;
+  color: transparent;
+}
+.pdf-page .textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+}
+.pdf-page .textLayer.selecting .endOfContent { top: 0; }
+body.dragging .pdf-page .textLayer { pointer-events: none; }
+.pdf-flash { position: absolute; z-index: 3; border-radius: 2px; background: color-mix(in srgb, var(--accent) 18%, transparent); outline: 2px solid var(--accent); animation: flash 2s ease-out forwards; pointer-events: none; }
 @keyframes flash { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
 .pdf-empty { margin: auto; padding: 24px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; color: var(--text-2); max-width: 320px; line-height: 1.6; }
 .pdf-empty p { margin: 4px 0 0; font-family: var(--serif); font-size: 22px; color: var(--text); }
