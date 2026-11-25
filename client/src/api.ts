@@ -233,12 +233,14 @@ export const api = {
   templates: () => request<TemplateInfo[]>('/api/templates'),
   projects: () => request<ProjectMeta[]>('/api/projects'),
   createProject: (name: string, template: string) => request<ProjectMeta>('/api/projects', json('POST', { name, template })),
-  importZip: (file: File, kind: ProjectKind = 'latex') => {
+  importProject: (files: File[], opts: { name?: string; kind?: ProjectKind } = {}) => {
     const form = new FormData();
-    form.append('file', file);
-    form.append('kind', kind);
+    for (const file of files) form.append('files', file);
+    form.append('kind', opts.kind ?? 'latex');
+    if (opts.name?.trim()) form.append('name', opts.name.trim());
     return request<ProjectMeta>('/api/projects/import', { method: 'POST', body: form });
   },
+  importZip: (file: File, kind: ProjectKind = 'latex') => api.importProject([file], { kind }),
   project: (id: string) => request<ProjectMeta & { files: FileEntry[]; hasPdf: boolean }>(p(id)),
   updateProject: (id: string, patch: Partial<Pick<ProjectMeta, 'name' | 'mainFile' | 'engine'>>) =>
     request<ProjectMeta>(p(id), json('PATCH', patch)),

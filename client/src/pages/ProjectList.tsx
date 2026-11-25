@@ -30,7 +30,6 @@ const SECTION = {
     open: 'project',
     noun: 'project',
     blurb: 'Write and compile LaTeX, collaborate in real time.',
-    importTitle: 'For example a .zip downloaded from Overleaf',
   },
   vault: {
     tab: 'Vaults',
@@ -38,7 +37,6 @@ const SECTION = {
     open: 'vault',
     noun: 'vault',
     blurb: 'Markdown notes that link to each other.',
-    importTitle: 'A .zip of a folder of Markdown notes',
   },
 } as const;
 
@@ -60,7 +58,6 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   const [exportingId, setExportingId] = useState<string | null>(null);
   const [fromGithub, setFromGithub] = useState(false);
   const [query, setQuery] = useState('');
-  const zipInput = useRef<HTMLInputElement>(null);
 
   const load = () =>
     api.projects().then(setProjects).catch((e) => setError(e.message));
@@ -72,14 +69,6 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   }, []);
 
   const open = (p: ProjectMeta) => navigate(openUrl(p));
-
-  const importZip = async (file: File) => {
-    try {
-      open(await api.importZip(file, section));
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
 
   const rename = async (p: ProjectMeta) => {
     const name = await dialog.prompt({ title: 'Rename project', defaultValue: p.name, confirmLabel: 'Save' });
@@ -177,25 +166,10 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
           </button>
           {canCreate && (
             <>
-              <button className="btn" onClick={() => zipInput.current?.click()} title={sec.importTitle}>
-                <Icon name="upload" />
-                Import .zip
-              </button>
               <button className="btn" onClick={() => setFromGithub(true)} title={`Import a GitHub repository as a ${sec.noun}`}>
                 <Icon name="github" />
                 GitHub
               </button>
-              <input
-                ref={zipInput}
-                type="file"
-                accept=".zip"
-                hidden
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) importZip(f);
-                  e.target.value = '';
-                }}
-              />
               <button className="btn btn-primary" onClick={() => setCreating(true)}>
                 <Icon name="plus" />
                 New {sec.noun}
@@ -247,8 +221,8 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
             <h2>No {sec.noun}s yet</h2>
             <p className="muted">
               {section === 'vault'
-                ? 'A vault is a folder of Markdown notes that link to each other. Start an empty one, or import a .zip of notes.'
-                : 'Create your first project from a template, or import a .zip (for example from Overleaf).'}
+                ? 'A vault is a folder of Markdown notes that link to each other. Start an empty one, or import a .zip or .md file.'
+                : 'Create your first project from a template, or import a .zip archive or .tex file.'}
             </p>
             <button className="btn btn-primary" onClick={() => setCreating(true)}>
               <Icon name="plus" />
@@ -375,72 +349,228 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
           kind={section}
           templates={templates.filter((t) => kindOf(t) === section)}
           onClose={() => setCreating(false)}
-          onCreate={async (name, template) => {
-            try {
-              open(await api.createProject(name, template));
-            } catch (e) {
-              setError((e as Error).message);
-              setCreating(false);
-            }
-          }}
+          onCreated={(created) => open(created)}
         />
       )}
     </div>
   );
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function primaryImportStem(files: File[], vault: boolean): string {
+  const zip = files.find((f) => /\.zip$/i.test(f.name));
+  if (zip) return zip.name.replace(/\.zip$/i, '');
+  const main = vault
+    ? files.find((f) => /\.(md|markdown)$/i.test(f.name))
+    : (files.find((f) => /^main\.tex$/i.test(f.name)) ?? files.find((f) => /\.tex$/i.test(f.name)));
+  return main ? main.name.replace(/\.(tex|md|markdown)$/i, '') : '';
+}
+
+function validateImportFiles(files: File[], vault: boolean): string | null {
+  if (files.some((f) => /\.zip$/i.test(f.name))) {
+    return files.length === 1 ? null : 'Drop a single .zip archive, or source files without a .zip.';
+  }
+  if (vault) {
+    return files.some((f) => /\.(md|markdown)$/i.test(f.name))
+      ? null
+      : 'Select a .zip archive or at least one .md file.';
+  }
+  return files.some((f) => /\.tex$/i.test(f.name))
+    ? null
+    : 'Select a .zip archive or at least one .tex file.';
+}
+
 function NewProjectDialog({
   kind,
   templates,
   onClose,
-  onCreate,
+  onCreated,
 }: {
   kind: ProjectKind;
   templates: TemplateInfo[];
   onClose: () => void;
-  onCreate: (name: string, template: string) => void;
+  onCreated: (project: ProjectMeta) => void;
 }) {
   const [name, setName] = useState('');
   const vault = kind === 'vault';
   const [template, setTemplate] = useState(templates[0]?.id ?? (vault ? 'vault' : 'blank'));
+  const [importFiles, setImportFiles] = useState<File[]>([]);
+  const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const dragDepth = useRef(0);
 
-  const submit = () => {
+  const importing = importFiles.length > 0;
+  const totalBytes = importFiles.reduce((sum, f) => sum + f.size, 0);
+  const primaryStem = primaryImportStem(importFiles, vault);
+
+  const pickFiles = (list: FileList | File[]) => {
+    const files = Array.from(list);
+    if (!files.length) return;
+    const err = validateImportFiles(files, vault);
+    if (err) {
+      setError(err);
+      return;
+    }
+    setError(null);
+    setImportFiles(files);
+    if (!name.trim()) {
+      const stem = primaryImportStem(files, vault);
+      if (stem && !/^main$/i.test(stem)) setName(stem);
+    }
+  };
+
+  const clearImport = () => {
+    setImportFiles([]);
+    setError(null);
+    if (fileInput.current) fileInput.current.value = '';
+  };
+
+  const submit = async (chosenTemplate?: string) => {
     if (busy) return;
     setBusy(true);
-    onCreate(name.trim() || (vault ? 'Untitled vault' : 'Untitled project'), template);
+    setError(null);
+    try {
+      if (!chosenTemplate && importFiles.length > 0) {
+        onCreated(await api.importProject(importFiles, { name, kind }));
+      } else {
+        const finalName = name.trim() || (vault ? 'Untitled vault' : 'Untitled project');
+        onCreated(await api.createProject(finalName, chosenTemplate ?? template));
+      }
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
   };
+
+  const summaryTitle =
+    importFiles.length === 1
+      ? importFiles[0].name
+      : `${importFiles.length} files (${primaryStem || importFiles[0]?.name})`;
 
   return (
     <Modal title={vault ? 'New vault' : 'New project'} onClose={onClose} wide={!vault}>
-      <label className="field-label" htmlFor="project-name">{vault ? 'Vault name' : 'Project name'}</label>
-      <input
-        id="project-name"
-        className="text-input"
-        autoFocus
-        placeholder={vault ? 'e.g. Course notes' : 'e.g. Internship report'}
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && submit()}
-      />
-      {!vault && <div className="field-label">Template</div>}
-      {!vault && <div className="template-grid">
-        {templates.map((t) => (
+      <div
+        onDragEnter={(e) => {
+          e.preventDefault();
+          dragDepth.current += 1;
+          setDragging(true);
+        }}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        }}
+        onDragLeave={(e) => {
+          e.preventDefault();
+          dragDepth.current = Math.max(0, dragDepth.current - 1);
+          if (dragDepth.current === 0) setDragging(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          dragDepth.current = 0;
+          setDragging(false);
+          if (e.dataTransfer.files.length) pickFiles(e.dataTransfer.files);
+        }}
+      >
+        <label className="field-label" htmlFor="project-name">{vault ? 'Vault name' : 'Project name'}</label>
+        <input
+          id="project-name"
+          className="text-input"
+          autoFocus
+          placeholder={vault ? 'e.g. Course notes' : 'e.g. Internship report'}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && void submit()}
+        />
+        {!vault && <div className="field-label">Template</div>}
+        {!vault && (
+          <div className="template-grid">
+            {templates.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={`template-card ${!importing && template === t.id ? 'selected' : ''}`}
+                aria-pressed={!importing && template === t.id}
+                onClick={() => {
+                  setTemplate(t.id);
+                  setImportFiles([]);
+                  setError(null);
+                }}
+                onDoubleClick={() => {
+                  setTemplate(t.id);
+                  setImportFiles([]);
+                  setError(null);
+                  void submit(t.id);
+                }}
+              >
+                <span className="template-name">{t.name}</span>
+                <span className="template-desc">{t.description}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="field-label">{vault ? 'Or import files' : 'Or import .zip / .tex'}</div>
+        <div className={`import-dropzone ${dragging ? 'dragging' : ''} ${importing ? 'has-files' : ''}`}>
           <button
-            key={t.id}
-            className={`template-card ${template === t.id ? 'selected' : ''}`}
-            aria-pressed={template === t.id}
-            onClick={() => setTemplate(t.id)}
-            onDoubleClick={submit}
+            type="button"
+            className="import-dropzone-pick"
+            onClick={() => fileInput.current?.click()}
           >
-            <span className="template-name">{t.name}</span>
-            <span className="template-desc">{t.description}</span>
+            <Icon name={importing ? 'check' : 'upload'} className="import-dropzone-icon" />
+            <span className="import-dropzone-copy">
+              <span className="import-dropzone-title">
+                {importing
+                  ? summaryTitle
+                  : vault
+                    ? 'Drop a .zip or .md file here, or click to browse'
+                    : 'Drop a .zip or .tex file here, or click to browse'}
+              </span>
+              <span className="import-dropzone-sub">
+                {importing
+                  ? `${formatBytes(totalBytes)} ready to import`
+                  : vault
+                    ? 'Single .zip archive or Markdown notes'
+                    : 'Overleaf .zip archive, or one or more .tex files'}
+              </span>
+            </span>
           </button>
-        ))}
-      </div>}
-      <div className="dialog-actions">
-        <button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn btn-primary" onClick={submit} disabled={busy}>{busy ? 'Creating…' : vault ? 'Create vault' : 'Create project'}</button>
+          {importing && (
+            <button type="button" className="btn-small import-clear" onClick={clearImport}>
+              Clear
+            </button>
+          )}
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            accept={vault ? '.zip,.md,.markdown' : '.zip,.tex,.bib,.cls,.sty,.png,.jpg,.jpeg,.pdf'}
+            onChange={(e) => {
+              if (e.target.files?.length) pickFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+        </div>
+
+        {error && <p className="error-text small import-error" role="alert">{error}</p>}
+
+        <div className="dialog-actions">
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-primary" onClick={() => void submit()} disabled={busy}>
+            {busy
+              ? (importing ? 'Importing…' : 'Creating…')
+              : importing
+                ? (vault ? 'Import vault' : 'Import project')
+                : (vault ? 'Create vault' : 'Create project')}
+          </button>
+        </div>
       </div>
     </Modal>
   );

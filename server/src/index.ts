@@ -41,6 +41,7 @@ import {
   HttpError, collectLinks, collectSymbols, createEntry, kindOf, createProject, createProjectFromFiles, deleteEntry, deleteProject,
   duplicateProject, filesRoot, getProject, isProjectId, isTextFile, listFiles, listProjects, listTemplates,
   normalizeRel, renameEntry, resolveInProject, setOwner, touchProject, updateProject, updateSharing, writeFileData,
+  type ProjectKind,
 } from './projects.js';
 
 const app = express();
@@ -246,22 +247,89 @@ api.post('/projects', async (req, res) => {
   res.status(201).json(await createProject(String(req.body?.name ?? ''), req.body?.template, userOf(res).email));
 });
 
-api.post('/projects/import', upload.single('file'), async (req, res) => {
-  if (!(await mayCreate(userOf(res)))) throw new HttpError(403, INVITE_ONLY);
-  if (!req.file) throw new HttpError(400, 'No .zip file selected');
-  let zip: AdmZip;
-  try {
-    zip = new AdmZip(req.file.buffer);
-  } catch {
-    throw new HttpError(400, 'Invalid .zip file');
+const SAFE_TEX_BASE_RE = /^[a-zA-Z0-9._-]+\.tex$/i;
+
+function sanitizeImportedName(rawName: string, kind: ProjectKind): string {
+  const base = path.posix.basename(rawName.replace(/\\/g, '/').trim());
+  if (kind === 'vault') {
+    const cleaned = base
+      .replace(/\.markdown$/i, '.md')
+      .replace(/[\\/:*?"<>|#^\[\]\x00-\x1f]/g, '')
+      .trim();
+    return cleaned || 'Untitled.md';
   }
-  const entries = zip.getEntries().filter((e) => !e.isDirectory && !/(^|\/)(__MACOSX|\.git)\//.test(e.entryName));
-  // If everything sits inside a single top-level folder, strip it.
-  const tops = new Set(entries.map((e) => e.entryName.split('/')[0]));
-  const strip = tops.size === 1 && entries.every((e) => e.entryName.includes('/')) ? [...tops][0].length + 1 : 0;
-  const files = entries.map((e) => ({ path: normalizeRel(e.entryName.slice(strip)), data: e.getData() }));
-  const name = String(req.body?.name || utf8Name(req.file.originalname).replace(/\.zip$/i, ''));
-  const kind = req.body?.kind === 'vault' ? 'vault' : 'latex';
+  if (/\.tex$/i.test(base)) {
+    return SAFE_TEX_BASE_RE.test(base) ? base : 'main.tex';
+  }
+  return base.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').trim() || 'file';
+}
+
+function uniqueRelPath(rawName: string, kind: ProjectKind, used: Set<string>): string {
+  const clean = sanitizeImportedName(rawName, kind);
+  let candidate = normalizeRel(clean);
+  if (!used.has(candidate.toLowerCase())) {
+    used.add(candidate.toLowerCase());
+    return candidate;
+  }
+  const dot = clean.lastIndexOf('.');
+  const stem = dot > 0 ? clean.slice(0, dot) : clean;
+  const ext = dot > 0 ? clean.slice(dot) : '';
+  for (let n = 2; ; n++) {
+    candidate = normalizeRel(`${stem}-${n}${ext}`);
+    if (!used.has(candidate.toLowerCase())) {
+      used.add(candidate.toLowerCase());
+      return candidate;
+    }
+  }
+}
+
+api.post('/projects/import', upload.fields([{ name: 'file', maxCount: 1 }, { name: 'files', maxCount: 50 }]), async (req, res) => {
+  if (!(await mayCreate(userOf(res)))) throw new HttpError(403, INVITE_ONLY);
+  const uploaded = req.files as Record<string, Express.Multer.File[]> | undefined;
+  const incoming = [...(uploaded?.files ?? []), ...(uploaded?.file ?? [])];
+  if (incoming.length === 0) throw new HttpError(400, 'No file selected');
+
+  const kind: ProjectKind = req.body?.kind === 'vault' ? 'vault' : 'latex';
+  const requestedName = String(req.body?.name ?? '').trim();
+
+  if (incoming.length === 1 && /\.zip$/i.test(utf8Name(incoming[0].originalname))) {
+    let zip: AdmZip;
+    try {
+      zip = new AdmZip(incoming[0].buffer);
+    } catch {
+      throw new HttpError(400, 'Invalid .zip file');
+    }
+    const entries = zip.getEntries().filter((e) => !e.isDirectory && !/(^|\/)(__MACOSX|\.git)\//.test(e.entryName));
+    if (entries.length === 0) throw new HttpError(400, 'The .zip archive is empty');
+    // If everything sits inside a single top-level folder, strip it.
+    const tops = new Set(entries.map((e) => e.entryName.split('/')[0]));
+    const strip = tops.size === 1 && entries.every((e) => e.entryName.includes('/')) ? [...tops][0].length + 1 : 0;
+    const files = entries.map((e) => ({ path: normalizeRel(e.entryName.slice(strip)), data: e.getData() }));
+    const name = requestedName || utf8Name(incoming[0].originalname).replace(/\.zip$/i, '');
+    res.status(201).json(await createProjectFromFiles(name, files, userOf(res).email, kind));
+    return;
+  }
+
+  const named = incoming.map((f) => ({ orig: utf8Name(f.originalname), data: f.buffer }));
+  if (named.some((f) => /\.zip$/i.test(f.orig))) {
+    throw new HttpError(400, 'Upload a single .zip archive or source files separately');
+  }
+  if (kind === 'latex' && !named.some((f) => /\.tex$/i.test(f.orig))) {
+    throw new HttpError(400, 'Select a .zip archive or a .tex file');
+  }
+  if (kind === 'vault' && !named.some((f) => /\.(md|markdown)$/i.test(f.orig))) {
+    throw new HttpError(400, 'Select a .zip archive or a .md file');
+  }
+
+  const used = new Set<string>();
+  const files = named.map((f) => ({ path: uniqueRelPath(f.orig, kind, used), data: f.data }));
+  const primary =
+    kind === 'vault'
+      ? named.find((f) => /\.(md|markdown)$/i.test(f.orig))
+      : (named.find((f) => /\.tex$/i.test(f.orig) && /\\documentclass\b/.test(f.data.toString('utf8'))) ??
+          named.find((f) => /\.tex$/i.test(f.orig)));
+  const stem = primary ? path.posix.basename(primary.orig.replace(/\\/g, '/')).replace(/\.(tex|md|markdown)$/i, '') : '';
+  const name = requestedName || (kind === 'latex' && /^main$/i.test(stem) ? '' : stem);
   res.status(201).json(await createProjectFromFiles(name, files, userOf(res).email, kind));
 });
 

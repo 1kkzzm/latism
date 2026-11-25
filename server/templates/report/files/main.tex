@@ -1,4 +1,4 @@
-% Simple multi-file report template.
+% Multi-file academic report template.
 % Tip: for Vietnamese text, change [english] to [vietnamese] in babel below.
 % Tip: if your university requires Times New Roman, switch the compiler menu to XeLaTeX
 %      and add: \usepackage{fontspec} \setmainfont{Times New Roman}
@@ -15,12 +15,17 @@
 \usepackage{graphicx}
 \graphicspath{{images/}}
 \usepackage{booktabs}
-\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+\definecolor{accent}{HTML}{1E3A8A}
+\usepackage[colorlinks=true, linkcolor=accent, citecolor=accent, urlcolor=accent]{hyperref}
 
 \newcommand{\university}{UNIVERSITY NAME}
 \newcommand{\faculty}{FACULTY / DEPARTMENT}
+\newcommand{\doctype}{Technical Report}
 \newcommand{\reporttitle}{Project Report Title}
-\newcommand{\authorname}{Student Name — ID: 20240001}
+\newcommand{\reportsubtitle}{A clear, concise subtitle describing the scope of work}
+\newcommand{\authorname}{Student Name}
+\newcommand{\studentid}{20240001}
 \newcommand{\supervisor}{Supervisor Name}
 
 \begin{document}
@@ -28,16 +33,27 @@
 % ---------- Title page ----------
 \begin{titlepage}
   \centering
-  {\large\bfseries \university \par}
-  \vspace{0.2cm}
-  {\normalsize \faculty \par}
-  \vspace{1.2cm}
-  \includegraphics[width=0.22\linewidth]{logo}\par
-  \vspace{1.5cm}
-  {\LARGE\bfseries \reporttitle \par}
+  {\large\bfseries \MakeUppercase{\university}\par}
+  \vspace{0.18cm}
+  {\normalsize \MakeUppercase{\faculty}\par}
+  \vspace{0.35cm}
+  {\color{accent}\rule{0.45\linewidth}{0.8pt}}\par
+  \vspace{1.0cm}
+  \includegraphics[width=2.8cm]{logo}\par
+  \vspace{1.1cm}
+  {\small\textsc{\doctype}\par}
+  \vspace{0.5cm}
+  {\color{accent}\rule{\linewidth}{0.8pt}}\par
+  \vspace{0.45cm}
+  {\LARGE\bfseries \reporttitle\par}
+  \vspace{0.35cm}
+  {\normalsize\itshape \reportsubtitle\par}
+  \vspace{0.45cm}
+  {\color{accent}\rule{\linewidth}{0.8pt}}\par
   \vfill
-  \begin{tabular}{ll}
+  \begin{tabular}{@{}ll@{}}
     \textbf{Author:}     & \authorname \\[4pt]
+    \textbf{Student ID:} & \studentid \\[4pt]
     \textbf{Supervisor:} & \supervisor \\
   \end{tabular}
   \vfill

@@ -1,6 +1,6 @@
 {
   "name": "Presentation (Beamer)",
-  "description": "Clean 16:9 slide deck with bullet lists, two-column layout, math and a quick guide.",
+  "description": "Modern flat 16:9 slide deck with slate-navy palette, two-column layout, math, and tables.",
   "mainFile": "main.tex",
   "engine": "pdflatex"
 }

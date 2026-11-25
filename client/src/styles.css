@@ -652,6 +652,55 @@ h1, h2 { margin: 0; }
 .template-name { display: block; font-family: var(--serif); font-size: 16px; margin-bottom: 4px; }
 .template-desc { display: block; font-size: 12px; color: var(--text-2); line-height: 1.5; }
 
+.import-dropzone {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--paper);
+  padding: 6px 10px 6px 6px;
+  transition: border-color 0.14s var(--ease-out), background 0.14s var(--ease-out);
+}
+.import-dropzone:hover,
+.import-dropzone:focus-within {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+.import-dropzone.dragging {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.import-dropzone.has-files {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.import-dropzone-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.import-dropzone-pick:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.import-dropzone-icon { color: var(--text-2); flex-shrink: 0; }
+.import-dropzone.has-files .import-dropzone-icon,
+.import-dropzone.dragging .import-dropzone-icon { color: var(--accent-text); }
+.import-dropzone-copy { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.import-dropzone-title { font-weight: 600; font-size: 13px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.import-dropzone-sub { font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.import-clear { flex-shrink: 0; }
+.import-error { margin: 10px 0 0; }
+
 /* ------------------------------------------------------------ project-wide search modal */
 
 .search-modal { width: min(620px, 100%); max-height: min(560px, 76vh); display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow-pop); animation: pop 0.16s var(--ease-out); }

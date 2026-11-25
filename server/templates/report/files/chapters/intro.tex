@@ -1,24 +1,25 @@
-\chapter{Introduction \& Quick Guide}
+\chapter{Introduction \& Overview}
 \label{chap:intro}
 
-\section{Working with a Multi-File Report}
-This template keeps the setup in \texttt{main.tex}, chapters inside \texttt{chapters/}, images in \texttt{images/}, and bibliography entries in \texttt{references.bib}.
+\section{Project Structure}
+This multi-file template keeps global packages and metadata in \texttt{main.tex}, chapter sources inside \texttt{chapters/}, figures inside \texttt{images/}, and bibliography entries in \texttt{references.bib}.
 
 \begin{itemize}
-  \item \textbf{Compile from any file:} Pressing \textbf{Ctrl+S} while editing a chapter fragment automatically compiles \texttt{main.tex}. If you create another standalone \texttt{.tex} file with its own \verb|\documentclass|, opening and compiling it builds its own PDF.
-  \item \textbf{Cross-references \& citations:} Type \verb|\ref{| to pick any \verb|\label| in the project (like Figure~\ref{fig:sample} or Table~\ref{tab:results}), and type \verb|\cite{| to pick entries from \texttt{references.bib}~\cite{knuth1984,lamport1994}.
-  \item \textbf{Insert blocks fast:} Type \texttt{/} on an empty line to insert tables, figures, subfigures, equations, or code blocks.
+  \item \textbf{Compile from any file:} Pressing \textbf{Ctrl+S} while editing a chapter fragment automatically builds \texttt{main.tex}.
+  \item \textbf{References \& citations:} Type \verb|\ref{| to pick any label in the project (such as Figure~\ref{fig:convergence} or Table~\ref{tab:results}), and type \verb|\cite{| to insert BibTeX keys from \texttt{references.bib}~\cite{knuth1984,lamport1994}.
+  \item \textbf{Quick blocks:} Type \texttt{/} on an empty line to insert tables, figures, subfigures, equations, or code blocks.
 \end{itemize}
 
 \section{Sample Figure, Equation \& Table}
+Figure~\ref{fig:convergence} illustrates a sample convergence comparison placed in \texttt{images/convergence.png}:
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.22\linewidth]{logo}
-  \caption{Drop images into \texttt{images/} and reference them with \texttt{\textbackslash includegraphics}.}
-  \label{fig:sample}
+  \includegraphics[width=0.76\linewidth]{convergence}
+  \caption{Validation loss across training epochs comparing the baseline and proposed methods.}
+  \label{fig:convergence}
 \end{figure}
 
-Equation~\eqref{eq:loss} shows a numbered equation:
+Equation~\eqref{eq:loss} shows a numbered objective:
 \begin{equation}
   \mathcal{L}(\theta) = \frac{1}{n} \sum_{i=1}^{n} \bigl(f_\theta(x_i) - y_i\bigr)^2
   \label{eq:loss}
@@ -26,14 +27,14 @@ Equation~\eqref{eq:loss} shows a numbered equation:
 
 \begin{table}[htbp]
   \centering
-  \caption{Comparison of methods}
+  \caption{Comparison of baseline and proposed methods}
   \label{tab:results}
-  \begin{tabular}{lcc}
+  \begin{tabular}{@{}lcc@{}}
     \toprule
-    \textbf{Method} & \textbf{Score (\%)} & \textbf{Time (s)} \\
+    \textbf{Method} & \textbf{Validation Loss} & \textbf{Time (s)} \\
     \midrule
-    Baseline & 88.4 & 1.2 \\
-    \textbf{Proposed} & \textbf{93.1} & \textbf{0.9} \\
+    Baseline & 0.325 & 1.2 \\
+    \textbf{Proposed} & \textbf{0.098} & \textbf{0.9} \\
     \bottomrule
   \end{tabular}
 \end{table}

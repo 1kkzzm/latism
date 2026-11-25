@@ -1,4 +1,4 @@
-\documentclass[12pt,a4paper]{article}
+\documentclass[11pt,a4paper]{article}
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
 % Tip: replace [english] with [vietnamese] below when writing in Vietnamese.
@@ -7,43 +7,48 @@
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
 \usepackage{graphicx}
+\usepackage{xcolor}
+\definecolor{accent}{HTML}{1E3A8A}
 \usepackage[margin=2.5cm]{geometry}
-\usepackage[hidelinks]{hyperref}
+\usepackage[colorlinks=true, linkcolor=accent, citecolor=accent, urlcolor=accent]{hyperref}
 
 \title{Document Title}
-\author{Your Name}
+\author{Your Name \\ \small Department or Affiliation}
 \date{\today}
 
 \begin{document}
 \maketitle
 
-\section{Quick Guide to Latism}
-Replace everything below \verb|\maketitle| when you are ready to write.
+\begin{abstract}
+Replace this sample text with a concise summary of your work, methodology, and key findings.
+\end{abstract}
+
+\section{Introduction}
+Write your introduction here. Press \textbf{Ctrl+S} for a quick preview compile, or click \textbf{Compile} in the toolbar to update all cross-references.
 
 \begin{itemize}
-  \item \textbf{Compile:} Press \textbf{Ctrl+S} (or \textbf{Ctrl+Enter}) for a fast preview, or click \textbf{Compile} for a full build (references \& table of contents). Toggle \textbf{Auto} to compile automatically as you type.
-  \item \textbf{Jump between source and PDF:} \textbf{Ctrl+click} anywhere on the PDF to jump to that exact line in the editor, or click \textbf{Go to PDF} in the toolbar.
-  \item \textbf{Slash blocks \& autocomplete:} Type \texttt{/} at the start of a line to insert a table, figure, or equation. Type \verb|\| for commands, \verb|\ref{| for labels, and \verb|\usepackage{| for packages.
-  \item \textbf{AI Assistant \& Search:} Select lines (or leave nothing selected) and press \textbf{Ctrl+K} to ask the assistant—changes appear as a diff before applying. Press \textbf{Ctrl+Shift+F} to search all files.
+  \item \textbf{Jump source $\leftrightarrow$ PDF:} \textbf{Ctrl+click} anywhere on the PDF to jump to the corresponding line.
+  \item \textbf{Slash blocks \& completion:} Type \texttt{/} at the start of a line to insert tables, figures, or equations, or type \verb|\| to autocomplete commands and labels.
+  \item \textbf{AI Assistant \& Search:} Press \textbf{Ctrl+K} to edit with AI diff preview, or \textbf{Ctrl+Shift+F} to search the project.
 \end{itemize}
 
-\section{Minimal Examples}
-Inline math works as $E = mc^2$, and numbered equations can be referenced with \eqref{eq:gaussian}:
+\section{Equations \& Results}
+Inline math works as $E = mc^2$, and numbered equations can be referenced with~\eqref{eq:gaussian}:
 \begin{equation}
   \int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
   \label{eq:gaussian}
 \end{equation}
 
-Table~\ref{tab:shortcuts} summarizes the main keyboard shortcuts:
+Table~\ref{tab:summary} summarizes key keyboard shortcuts in the editor:
 \begin{table}[htbp]
   \centering
-  \caption{Useful shortcuts in the editor}
-  \label{tab:shortcuts}
-  \begin{tabular}{ll}
+  \caption{Editor shortcuts and actions}
+  \label{tab:summary}
+  \begin{tabular}{@{}ll@{}}
     \toprule
     \textbf{Shortcut} & \textbf{Action} \\
     \midrule
-    \texttt{Ctrl+S} / \texttt{Ctrl+Enter} & Quick compile open \texttt{.tex} file \\
+    \texttt{Ctrl+S} / \texttt{Ctrl+Enter} & Quick compile active \texttt{.tex} file \\
     \texttt{Ctrl+B} / \texttt{Ctrl+I} / \texttt{Ctrl+U} & Bold, italic, underline \\
     \texttt{Ctrl+K} & Open AI Assistant \\
     \texttt{Ctrl+Shift+F} & Search across project \\

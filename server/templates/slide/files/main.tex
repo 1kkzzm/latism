@@ -3,11 +3,59 @@
 \usepackage[T1]{fontenc}
 % Tip: change [english] to [vietnamese] when writing slides in Vietnamese.
 \usepackage[english]{babel}
+\usepackage{lmodern}
+\usefonttheme{professionalfonts}
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
+\usepackage{xcolor}
 
-\usetheme{Madrid}
-\setbeamertemplate{navigation symbols}{} % cleaner bottom corner
+% ---------- Flat slate-navy theme ----------
+\usetheme{default}
+\definecolor{SlateInk}{HTML}{121826}
+\definecolor{ProofBlue}{HTML}{24429C}
+\definecolor{SoftTint}{HTML}{EEF2FA}
+\definecolor{MutedGray}{HTML}{64748B}
+
+\setbeamercolor{structure}{fg=ProofBlue}
+\setbeamercolor{normal text}{fg=SlateInk}
+\setbeamercolor{title}{fg=SlateInk}
+\setbeamercolor{subtitle}{fg=MutedGray}
+\setbeamercolor{author}{fg=SlateInk}
+\setbeamercolor{institute}{fg=MutedGray}
+\setbeamercolor{date}{fg=MutedGray}
+\setbeamercolor{frametitle}{fg=SlateInk}
+\setbeamercolor{block title}{bg=ProofBlue,fg=white}
+\setbeamercolor{block body}{bg=SoftTint,fg=SlateInk}
+\setbeamercolor{alerted text}{fg=ProofBlue}
+\setbeamercolor{item}{fg=ProofBlue}
+
+\setbeamerfont{title}{size=\LARGE,series=\bfseries}
+\setbeamerfont{frametitle}{size=\Large,series=\bfseries}
+\setbeamerfont{block title}{size=\normalsize,series=\bfseries}
+
+\setbeamertemplate{blocks}[rounded][shadow=false]
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize items}[circle]
+
+\setbeamertemplate{frametitle}{%
+  \vspace*{0.45cm}%
+  \insertframetitle\par%
+  \vspace*{0.18cm}%
+  {\color{ProofBlue!25}\hrule height 0.6pt}%
+  \vspace*{0.15cm}%
+}
+
+\setbeamertemplate{footline}{%
+  \leavevmode%
+  \hbox{%
+    \hspace*{0.7cm}%
+    \usebeamercolor[fg]{institute}\scriptsize\insertshorttitle%
+    \hfill%
+    \insertframenumber\,/\,\inserttotalframenumber%
+    \hspace*{0.7cm}%
+  }%
+  \vspace*{0.3cm}%
+}
 
 \title[Short Title]{Presentation Title}
 \subtitle{Subtitle or Course Name}
@@ -17,55 +65,60 @@
 
 \begin{document}
 
-\begin{frame}
+\begin{frame}[plain]
+  \vspace*{0.6cm}
+  {\color{ProofBlue}\rule{2.4cm}{2pt}}\par
+  \vspace{0.5cm}
   \titlepage
 \end{frame}
 
-\section{Quick Guide}
-\begin{frame}{Editing Slides in Latism}
+\section{Overview}
+\begin{frame}{Overview \& Workflow}
   \begin{itemize}
-    \item \textbf{New slide:} Type \texttt{/Slide} on a new line (or \texttt{\textbackslash begin\{frame\}\{Title\}}) to add a slide.
-    \item \textbf{Fast preview:} Press \textbf{Ctrl+S} for a 1-second compile; \textbf{Ctrl+click} any slide in the PDF to jump right to its code.
-    \item \textbf{AI Assistant:} Select a slide and press \textbf{Ctrl+K} to ask AI to condense bullets, format tables, or fix errors.
+    \item \textbf{New slide:} Type \texttt{/Slide} on an empty line (or \texttt{\textbackslash begin\{frame\}\{Title\}}) to add a slide.
+    \item \textbf{Fast preview:} Press \textbf{Ctrl+S} for a quick compile; \textbf{Ctrl+click} any slide in the PDF to jump to its source line.
+    \item \textbf{AI Assistant:} Select a frame and press \textbf{Ctrl+K} to condense bullets, polish wording, or fix errors.
   \end{itemize}
 \end{frame}
 
-\section{Main Content}
-\begin{frame}{Two-Column Layout \& Math}
+\section{Method \& Results}
+\begin{frame}{Two-Column Method \& Results}
   \begin{columns}[T]
     \column{0.52\textwidth}
-      \begin{block}{Key Idea}
-        Pair short bullet points on the left with a formula, table, or figure on the right.
+      \begin{block}{Core Idea}
+        Pair short takeaways on the left with an equation, chart, or table on the right.
       \end{block}
+      \vspace{0.3cm}
       \begin{itemize}
-        \item Keep each slide focused on one message
-        \item Use \texttt{\textbackslash alert\{text\}} to \alert{highlight} key terms
+        \item Keep each slide focused on one clear message
+        \item Use \texttt{\textbackslash alert\{text\}} to \alert{emphasize} key terms
       \end{itemize}
 
     \column{0.44\textwidth}
       \begin{equation*}
         \hat{y} = \sigma\!\left(\sum_{i=1}^{d} w_i x_i + b\right)
       \end{equation*}
+      \vspace{0.2cm}
       \centering
-      \begin{tabular}{lc}
+      \begin{tabular}{@{}lc@{}}
         \toprule
-        \textbf{Model} & \textbf{Acc.} \\
+        \textbf{Model} & \textbf{Accuracy} \\
         \midrule
         Baseline & 89.2\% \\
-        Ours     & \textbf{94.6\%} \\
+        \textbf{Proposed} & \textbf{94.6\%} \\
         \bottomrule
       \end{tabular}
   \end{columns}
 \end{frame}
 
-\section{Summary}
-\begin{frame}{Summary}
+\section{Takeaways}
+\begin{frame}{Key Takeaways}
   \begin{itemize}
-    \item Main takeaway 1
-    \item Main takeaway 2
+    \item Summary point one
+    \item Summary point two
   \end{itemize}
-  \vspace{0.6cm}
-  \centering\Large \textbf{Thank you! Questions?}
+  \vspace{0.7cm}
+  \centering\Large\bfseries\color{ProofBlue} Thank you — Questions?
 \end{frame}
 
 \end{document}

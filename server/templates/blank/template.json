@@ -1,6 +1,6 @@
 {
-  "name": "Starter Document",
-  "description": "Clean single-file article with a quick guide to Latism, math, tables and shortcuts.",
+  "name": "Article",
+  "description": "Clean single-file article with abstract, math, cross-references, and a booktabs table.",
   "mainFile": "main.tex",
   "engine": "pdflatex"
 }
