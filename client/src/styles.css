@@ -1390,8 +1390,7 @@ h1, h2 { margin: 0; }
 
 .topbar {
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
+  display: flex;
   align-items: center;
   gap: 10px;
   min-height: 52px;
@@ -1401,9 +1400,10 @@ h1, h2 { margin: 0; }
   border-bottom: 1px solid var(--shell-line);
   flex-shrink: 0;
 }
-.topbar-start { display: flex; align-items: center; gap: 8px; min-width: 0; justify-self: start; }
-.topbar-center { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; max-width: 100%; }
-.topbar-end { display: flex; align-items: center; justify-content: flex-end; gap: 7px; min-width: 0; justify-self: end; }
+.topbar-start { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.topbar-center { display: flex; align-items: center; justify-content: flex-start; gap: 8px; flex: 1 1 140px; min-width: 110px; padding-left: 10px; border-left: 1px solid var(--shell-line); overflow: hidden; }
+.topbar-end { display: flex; align-items: center; justify-content: flex-end; gap: 7px; flex: 0 1 auto; min-width: 0; margin-left: auto; }
+.topbar-end > .btn, .topbar-end > .menu { flex-shrink: 0; }
 
 .topbar .btn {
   height: 32px;
@@ -1432,7 +1432,8 @@ h1, h2 { margin: 0; }
 .brand:hover { color: var(--shell-focus); }
 
 .project-name {
-  max-width: min(360px, 30vw);
+  max-width: 100%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1480,15 +1481,15 @@ h1, h2 { margin: 0; }
 .avatar.small { width: 22px; height: 22px; font-size: 12px; border: none; }
 
 /* AI agents at work through the MCP server */
-.agent-chips { display: flex; gap: 6px; min-width: 0; overflow: hidden; }
-.agent-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; max-width: 280px; padding: 0 10px 0 8px; border: 1px solid var(--shell-btn-border); border-radius: 13px; background: rgba(255, 255, 255, 0.03); color: var(--shell-text-2); font-size: 12px; white-space: nowrap; min-width: 0; }
+.agent-chips { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; max-width: min(300px, 28vw); min-width: 0; overflow: hidden; }
+.agent-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; flex: 0 1 auto; max-width: 100%; overflow: hidden; padding: 0 10px 0 8px; border: 1px solid var(--shell-btn-border); border-radius: 13px; background: rgba(255, 255, 255, 0.03); color: var(--shell-text-2); font-size: 12px; white-space: nowrap; min-width: 0; }
 .agent-chip svg { flex-shrink: 0; opacity: 0.7; }
-.agent-chip .agent-name { color: var(--shell-text-2); }
+.agent-chip .agent-name { color: var(--shell-text-2); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .agent-chip.active .agent-name { color: var(--shell-text); font-weight: 600; }
-.agent-chip .agent-doing { color: var(--shell-text); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.agent-chip .agent-doing { color: var(--shell-text); flex: 0 2 auto; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .agent-chip .agent-time { color: var(--shell-text-2); font-variant-numeric: tabular-nums; }
 .agent-spinner { display: inline-block; width: 1em; flex-shrink: 0; text-align: center; font-size: 12px; line-height: 1; color: var(--shell-text); }
-.view-header .agent-chips { flex: 0 1 auto; max-width: 40%; margin: 0 6px; }
+.view-header .agent-chips { flex: 0 1 auto; max-width: min(260px, 34%); min-width: 0; margin: 0 6px; }
 .view-header .agent-chip { max-width: 100%; border-color: var(--line); background: var(--paper); color: var(--text-2); }
 .view-header .agent-chip .agent-name, .view-header .agent-chip .agent-time { color: var(--text-2); }
 .view-header .agent-chip.active .agent-name, .view-header .agent-chip .agent-doing { color: var(--text); }
@@ -1514,7 +1515,9 @@ h1, h2 { margin: 0; }
   border-radius: var(--radius);
   background: transparent;
   color: var(--shell-text);
-  max-width: 165px;
+  flex: 0 1 auto;
+  min-width: 34px;
+  max-width: 150px;
   overflow: hidden;
   white-space: nowrap;
   transition: background 0.14s, border-color 0.14s;
@@ -2009,7 +2012,6 @@ body.dragging .pdf-page .textLayer { pointer-events: none; visibility: hidden; }
 @media (max-width: 1180px) {
   .topbar-btn .btn-label, .topbar .user-chip .btn-label { display: none; }
   .topbar-btn { padding: 0 9px !important; }
-  .project-name { max-width: min(260px, 28vw); }
 }
 
 @media (max-width: 900px) {
@@ -2019,8 +2021,8 @@ body.dragging .pdf-page .textLayer { pointer-events: none; visibility: hidden; }
 @media (max-width: 640px) {
   .topbar { display: flex; flex-wrap: wrap; row-gap: 8px; column-gap: 6px; padding: 8px 10px; }
   .topbar-start { flex: 0 0 auto; }
-  .topbar-center { flex: 1 1 0; justify-content: flex-start; min-width: 0; }
-  .topbar-end { flex: 0 0 auto; margin-left: auto; }
+  .topbar-center { flex: 1 1 0; justify-content: flex-start; min-width: 0; padding-left: 0; border-left: none; }
+  .topbar-end { flex: 0 1 auto; max-width: 100%; margin-left: auto; }
   .project-name { flex: 1; min-width: 0; max-width: none; padding: 4px 6px; text-align: left; }
   .topbar .menu-caret, .conn-dot { display: none; }
   .topbar-btn, .topbar-icon { width: 34px !important; padding: 0 !important; justify-content: center; }

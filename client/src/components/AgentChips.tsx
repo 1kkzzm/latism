@@ -72,29 +72,36 @@ export function AgentChips({ agents }: { agents: AgentStatus[] }) {
   if (!shown.length) return null;
   return (
     <div className="agent-chips">
-      {shown.map((a) => (
-        <span
-          key={a.id}
-          className={`agent-chip ${a.working ? 'active' : ''}`}
-          title={`${a.client}${a.model ? ` · ${a.model}` : ''}${a.by ? `, agent of ${a.by}` : ''}`}
-        >
-          {a.working ? (
-            <Spinner />
-          ) : (
-            <span className="agent-spinner done" aria-hidden="true">
-              ✻
-            </span>
-          )}
-          <span className="agent-name">{a.model ?? a.client}</span>
-          {a.working ? (
-            <span className="agent-doing">
-              {capital(what(a.action, a.path))}… <span className="agent-time">({elapsed(now - a.since)})</span>
-            </span>
-          ) : (
-            a.last && <span className={`agent-doing done ${a.last.ok ? '' : 'failed'}`}>{doneText(a.last)}</span>
-          )}
-        </span>
-      ))}
+      {shown.map((a) => {
+        const statusText = a.working
+          ? `${capital(what(a.action, a.path))}… (${elapsed(now - a.since)})`
+          : a.last
+            ? doneText(a.last)
+            : null;
+        return (
+          <span
+            key={a.id}
+            className={`agent-chip ${a.working ? 'active' : ''}`}
+            title={`${a.client}${a.model ? ` · ${a.model}` : ''}${a.by ? `, agent of ${a.by}` : ''}${statusText ? ` — ${statusText}` : ''}`}
+          >
+            {a.working ? (
+              <Spinner />
+            ) : (
+              <span className="agent-spinner done" aria-hidden="true">
+                ✻
+              </span>
+            )}
+            <span className="agent-name">{a.model ?? a.client}</span>
+            {a.working ? (
+              <span className="agent-doing">
+                {capital(what(a.action, a.path))}… <span className="agent-time">({elapsed(now - a.since)})</span>
+              </span>
+            ) : (
+              a.last && <span className={`agent-doing done ${a.last.ok ? '' : 'failed'}`}>{doneText(a.last)}</span>
+            )}
+          </span>
+        );
+      })}
     </div>
   );
 }

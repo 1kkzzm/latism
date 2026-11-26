@@ -65,7 +65,7 @@
 /* ------------------------------------------------------------ note pane */
 .vault-main { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; background: var(--surface); }
 .view-header { display: flex; align-items: center; gap: 3px; height: 40px; flex-shrink: 0; padding: 0 8px; border-bottom: 1px solid var(--line); background: var(--paper); }
-.view-title { flex: 1; min-width: 0; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; color: var(--text); }
+.view-title { flex: 1; min-width: 60px; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; color: var(--text); }
 .crumb { color: var(--text-2); }
 .crumb-sep { margin: 0 6px; color: var(--text-3); }
 .view-header .sync-status { max-width: 40%; }
