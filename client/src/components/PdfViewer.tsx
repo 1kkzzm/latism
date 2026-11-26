@@ -2208,7 +2208,7 @@ const PdfPage = memo(function PdfPage({
 
   const handleMouseDown = (e: ReactMouseEvent) => {
     pointerDownPos.current = { x: e.clientX, y: e.clientY };
-    if (onReverse && (e.ctrlKey || e.metaKey)) {
+    if (onReverse && (e.ctrlKey || e.metaKey || (e.button === 0 && e.detail === 2))) {
       e.preventDefault();
     } else if (e.button === 0) {
       textLayerDiv.current?.classList.add('selecting');
@@ -2245,8 +2245,8 @@ const PdfPage = memo(function PdfPage({
 
   const handleDoubleClick = (e: ReactMouseEvent) => {
     if (!onReverse) return;
-    const selected = window.getSelection()?.toString().trim() ?? '';
-    if (selected.length > 0) return;
+    e.preventDefault();
+    window.getSelection()?.removeAllRanges();
     const rect = box.current!.getBoundingClientRect();
     onReverse((e.clientX - rect.left) / scale, (e.clientY - rect.top) / scale);
   };
