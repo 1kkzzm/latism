@@ -226,6 +226,15 @@ const PATHS = {
       <path d="M15.5 8.5l-2 5-5 2 2-5z" />
     </>
   ),
+  /** Graph view: notes joined by links. */
+  graph: (
+    <>
+      <circle cx="6" cy="7" r="2.3" />
+      <circle cx="17.5" cy="5.5" r="2.3" />
+      <circle cx="12" cy="17.5" r="2.8" />
+      <path d="M8.2 7.8l7-1.6M7.3 9l3.6 6.3M16.6 7.6l-3.4 7.5" />
+    </>
+  ),
   link: <path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1" />,
 } as const;
 

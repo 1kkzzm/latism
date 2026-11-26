@@ -31,6 +31,7 @@ import type { RenderContext } from '../vault/render';
 import 'katex/dist/katex.min.css';
 import '../vault/vault.css';
 
+const GraphView = lazy(() => import('../vault/GraphView').then((m) => ({ default: m.GraphView })));
 const PdfViewer = lazy(() => import('../components/PdfViewer').then((m) => ({ default: m.PdfViewer })));
 
 type RenderFn = (source: string, ctx: RenderContext) => string;
@@ -118,6 +119,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('connecting');
   const [links, setLinks] = useState<Record<string, NoteLink[]>>({});
   const [switcher, setSwitcher] = useState(false);
+  const [graphOpen, setGraphOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [githubOpen, setGithubOpen] = useState(false);
@@ -234,6 +236,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
 
   const show = useCallback(
     (path: string | null) => {
+      setGraphOpen(false);
       setActiveStored(path);
       setJump(null);
       if (path) setRecent([path, ...recent.filter((r) => r !== path)].slice(0, 20));
@@ -244,6 +247,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
 
   const openNote = useCallback(
     (path: string, heading?: string | null, line?: number) => {
+      setGraphOpen(false);
       if (isPdf(path)) {
         const page = parsePdfPageHeading(heading);
         setPdfPageJump(page ? { page, nonce: Date.now() } : null);
@@ -365,6 +369,9 @@ export function VaultPage({ projectId }: { projectId: string }) {
       } else if (k === 'e' && !e.shiftKey) {
         e.preventDefault();
         setMode(mode === 'edit' ? 'read' : 'edit');
+      } else if (k === 'g' && !e.shiftKey) {
+        e.preventDefault();
+        setGraphOpen((v) => !v);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -700,7 +707,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const isActivePdf = !!active && isPdf(active) && fileSet.has(active);
   const activeFileSize = active ? files.find((f) => f.path === active && f.type === 'file')?.size : undefined;
   const crumbs = active ? dirOf(active).split('/').filter(Boolean) : [];
-  const syncText = isActiveNote ? SYNC_TEXT[syncStatus] : null;
+  const syncText = isActiveNote && !graphOpen ? SYNC_TEXT[syncStatus] : null;
 
   const toggleLeft = () => (phone ? setLeftFloat(!leftFloat) : setLeftPref(!leftPref));
   const toggleRight = () => (narrow ? setRightFloat(!rightFloat) : setRightPref(!rightPref));
@@ -730,6 +737,15 @@ export function VaultPage({ projectId }: { projectId: string }) {
           </button>
           <button className="ribbon-btn" onClick={() => setSearchOpen(true)} aria-label="Search all notes (Ctrl+Shift+F)" data-tip="Search · Ctrl+Shift+F">
             <Icon name="search" size={18} />
+          </button>
+          <button
+            className="ribbon-btn"
+            onClick={() => setGraphOpen(!graphOpen)}
+            aria-label="Graph view (Ctrl+G)"
+            aria-pressed={graphOpen}
+            data-tip="Graph view · Ctrl+G"
+          >
+            <Icon name="graph" size={18} />
           </button>
         </div>
         <span className="spacer" />
@@ -802,12 +818,18 @@ export function VaultPage({ projectId }: { projectId: string }) {
           <button className="icon-btn vault-nav" onClick={goForward} disabled={!history.forward.length} aria-label="Forward" title="Forward">
             <Icon name="arrowRight" />
           </button>
-          <div className="view-title" title={active ?? undefined}>
-            {crumbs.map((c, i) => (
-              <span key={i} className="crumb">{c}<span className="crumb-sep" aria-hidden="true">/</span></span>
-            ))}
-            {active && <span className="crumb-note">{noteName(active)}</span>}
-          </div>
+          {graphOpen ? (
+            <div className="view-title">
+              <span className="crumb-note">Graph view</span>
+            </div>
+          ) : (
+            <div className="view-title" title={active ?? undefined}>
+              {crumbs.map((c, i) => (
+                <span key={i} className="crumb">{c}<span className="crumb-sep" aria-hidden="true">/</span></span>
+              ))}
+              {active && <span className="crumb-note">{noteName(active)}</span>}
+            </div>
+          )}
           {syncText && <span className={`sync-status ${syncStatus === 'gone' ? 'gone' : ''}`}>{syncText}</span>}
           <AgentChips agents={agents} />
           {!editable && (
@@ -819,7 +841,13 @@ export function VaultPage({ projectId }: { projectId: string }) {
               <span className="view-only-label">View only</span>
             </span>
           )}
-          {isActiveNote && (
+          {graphOpen && (
+            <button className="btn-small graph-close" onClick={() => setGraphOpen(false)} title="Back to the note (Ctrl+G)">
+              <Icon name="close" size={14} />
+              <span className="vault-share-label">Close graph</span>
+            </button>
+          )}
+          {isActiveNote && !graphOpen && (
             <>
               <NoteDisplayControl />
               <div className="md-mode-group vault-mode" role="group" aria-label="Note view">
@@ -894,6 +922,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
 
         <div
           className={`note-scroll ${isActivePdf ? 'note-scroll-pdf' : ''}`}
+          hidden={graphOpen}
           ref={scroller}
           onMouseDown={() => {
             if (leftFloat) setLeftFloat(false);
@@ -1007,7 +1036,19 @@ export function VaultPage({ projectId }: { projectId: string }) {
             </div>
           )}
         </div>
-        {isActiveNote && (
+        {graphOpen && (
+          <Suspense fallback={<div className="note-empty muted">Loading graph…</div>}>
+            <GraphView
+              notes={notes}
+              links={links}
+              resolve={resolver}
+              active={isActiveNote ? active : null}
+              onOpen={(p) => openNote(p)}
+              onOpenMissing={(name) => followLink({ target: name, heading: null, wiki: true })}
+            />
+          </Suspense>
+        )}
+        {isActiveNote && !graphOpen && (
           <div className="vault-status" aria-label="Note statistics">
             <span className="tabular">{noteStats.words.toLocaleString()} {noteStats.words === 1 ? 'word' : 'words'}</span>
             <span className="tabular">{noteStats.chars.toLocaleString()} characters</span>
