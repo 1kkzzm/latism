@@ -3,6 +3,13 @@ import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemir
 import { syntaxTree } from '@codemirror/language';
 import katex from 'katex';
 import { isImage, isPdf, linkLabel, noteName, parsePdfPageHeading, parseWikilink } from './links';
+import {
+  currentMermaidTheme,
+  formatMermaidError,
+  getCachedMermaidSvg,
+  renderMermaidSvg,
+  type MermaidTheme,
+} from './mermaid';
 import { renderPdfPageToCanvas } from '../pdfThumb';
 
 /**
@@ -160,6 +167,79 @@ class TableWidget extends WidgetType {
   }
 }
 
+const mermaidAborts = new WeakMap<HTMLElement, AbortController>();
+
+class MermaidWidget extends WidgetType {
+  constructor(readonly source: string, readonly theme: MermaidTheme) {
+    super();
+  }
+  eq(other: MermaidWidget) {
+    return other.source === this.source && other.theme === this.theme;
+  }
+  toDOM(view: EditorView) {
+    const wrap = document.createElement('div');
+    wrap.className = 'cm-md-mermaid';
+    if (!view.state.readOnly) {
+      wrap.dataset.editable = '1';
+      const hint = document.createElement('span');
+      hint.className = 'cm-md-mermaid-hint';
+      hint.textContent = 'Click to edit';
+      hint.setAttribute('aria-hidden', 'true');
+      wrap.appendChild(hint);
+    }
+
+    const cached = getCachedMermaidSvg(this.source, this.theme);
+    if (cached !== undefined) {
+      const diag = document.createElement('div');
+      diag.className = 'mermaid-diagram';
+      diag.innerHTML = cached;
+      wrap.appendChild(diag);
+      return wrap;
+    }
+
+    const status = document.createElement('div');
+    status.className = 'mermaid-status';
+    status.textContent = 'Rendering diagram…';
+    wrap.appendChild(status);
+
+    const ac = new AbortController();
+    mermaidAborts.set(wrap, ac);
+    void renderMermaidSvg(this.source, this.theme)
+      .then((svg) => {
+        if (ac.signal.aborted) return;
+        status.remove();
+        const diag = document.createElement('div');
+        diag.className = 'mermaid-diagram';
+        diag.innerHTML = svg;
+        wrap.appendChild(diag);
+        view.requestMeasure();
+      })
+      .catch((err) => {
+        if (ac.signal.aborted) return;
+        status.remove();
+        const errEl = document.createElement('div');
+        errEl.className = 'mermaid-error';
+        errEl.textContent = `Mermaid syntax error: ${formatMermaidError(err)}`;
+        const pre = document.createElement('pre');
+        pre.className = 'mermaid-source';
+        const codeEl = document.createElement('code');
+        codeEl.textContent = this.source;
+        pre.appendChild(codeEl);
+        wrap.append(errEl, pre);
+        view.requestMeasure();
+      });
+
+    return wrap;
+  }
+  destroy(dom: HTMLElement) {
+    mermaidAborts.get(dom)?.abort();
+    mermaidAborts.delete(dom);
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
 class BulletWidget extends WidgetType {
   eq() {
     return true;
@@ -279,12 +359,43 @@ function buildRange(
   const tree = syntaxTree(state);
 
   const code: { from: number; to: number }[] = [];
-  const tables: { from: number; to: number }[] = [];
+  const replaced: { from: number; to: number }[] = [];
   tree.iterate({
     from: rangeFrom,
     to: rangeTo,
     enter: (node) => {
       if (CODE_NODES.has(node.name)) {
+        if (node.name === 'FencedCode') {
+          const sl = doc.lineAt(node.from).number;
+          const el = doc.lineAt(node.to).number;
+          const from = doc.line(sl).from;
+          const to = doc.line(el).to;
+          if (blocksOut && el > sl) blocksOut.push({ from, to, startLine: sl, endLine: el });
+          const info = node.node.getChild('CodeInfo');
+          const lang = info ? doc.sliceString(info.from, info.to).trim().split(/\s+/)[0]?.toLowerCase() : '';
+          const marks = node.node.getChildren('CodeMark');
+          if (
+            lang === 'mermaid' &&
+            marks.length >= 2 &&
+            el > sl + 1 &&
+            doc.sliceString(from, node.from).trim() === ''
+          ) {
+            const source = doc.sliceString(doc.line(sl + 1).from, doc.line(el - 1).to);
+            if (from >= rangeFrom && to <= rangeTo && !isActive(from, to) && source.trim()) {
+              replaced.push({ from, to });
+              code.push({ from, to });
+              out.push(
+                Decoration.replace({
+                  widget: new MermaidWidget(source, currentMermaidTheme()),
+                  block: true,
+                }).range(from, to),
+              );
+              return false;
+            }
+          }
+          code.push({ from: node.from, to: node.to });
+          return false;
+        }
         code.push({ from: node.from, to: node.to });
         if (blocksOut && node.name !== 'InlineCode') {
           const sl = doc.lineAt(node.from).number;
@@ -300,7 +411,7 @@ function buildRange(
         const to = doc.line(el).to;
         if (blocksOut && el > sl) blocksOut.push({ from, to, startLine: sl, endLine: el });
         if (from >= rangeFrom && to <= rangeTo && !isActive(from, to)) {
-          tables.push({ from, to });
+          replaced.push({ from, to });
           code.push({ from, to });
           out.push(Decoration.replace({ widget: new TableWidget(doc.sliceString(from, to), opts.render), block: true }).range(from, to));
         }
@@ -309,9 +420,9 @@ function buildRange(
     },
   });
   code.sort((a, b) => a.from - b.from);
-  tables.sort((a, b) => a.from - b.from);
+  replaced.sort((a, b) => a.from - b.from);
 
-  const taken: { from: number; to: number }[] = [...tables];
+  const taken: { from: number; to: number }[] = [...replaced];
   const firstLine = doc.lineAt(rangeFrom).number;
   const lastLine = doc.lineAt(rangeTo).number;
 

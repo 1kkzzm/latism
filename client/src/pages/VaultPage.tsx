@@ -1,9 +1,11 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../router';
 import { api, canEdit, rawDownloadUrl, rawUrl, zipUrl, type FileEntry, type NoteLink, type ProjectMeta } from '../api';
+import { useAppearance } from '../appearance';
 import { useDialog } from '../components/Dialog';
 import { FileTree } from '../components/FileTree';
 import { Icon } from '../components/Icon';
+import { MarkdownWidthControl } from '../components/MarkdownWidthControl';
 import { AppearanceToggle } from '../components/Marks';
 import { SearchDialog } from '../components/SearchDialog';
 import { copyText, ShareByEmailDialog, ShareDialog } from '../components/Share';
@@ -20,6 +22,7 @@ import { useUser } from '../user';
 import { NoteEditor, type NoteEditorHandle, type SyncStatus } from '../vault/NoteEditor';
 import { QuickSwitcher } from '../vault/QuickSwitcher';
 import type { LinkClick } from '../vault/livePreview';
+import { hydrateMermaidBlocks } from '../vault/mermaid';
 import {
   buildLinkResolver, dirOf, headingsOf, isImage, isNote, isPdf, newNotePath, noteName, parsePdfPageHeading, resolveRelative,
 } from '../vault/links';
@@ -86,6 +89,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const user = useUser();
   const dialog = useDialog();
   const session = useSession();
+  const appearance = useAppearance();
 
   const [project, setProject] = useState<ProjectMeta | null>(null);
   const [files, setFiles] = useState<FileEntry[]>([]);
@@ -128,6 +132,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const editor = useRef<NoteEditorHandle | null>(null);
   const focusOnSync = useRef(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const readingRef = useRef<HTMLElement>(null);
   const vaultRoot = useRef<HTMLDivElement>(null);
 
   // Lazy-load `render.ts` (`highlight.js` + `markdown-it` + `DOMPurify`) so opening a vault is fast.
@@ -628,6 +633,13 @@ export function VaultPage({ projectId }: { projectId: string }) {
     return fn(text, { path: active, resolve, files: fileSet, assetUrl: (p) => rawUrl(projectId, p) });
   }, [mode, active, text, textFor, resolve, fileSet, projectId, renderReady]);
 
+  useEffect(() => {
+    if (mode !== 'read' || !html || !readingRef.current) return;
+    const ac = new AbortController();
+    void hydrateMermaidBlocks(readingRef.current, appearance, ac.signal);
+    return () => ac.abort();
+  }, [mode, html, appearance]);
+
   const onReadingClick = (e: React.MouseEvent) => {
     const a = (e.target as HTMLElement).closest('a');
     if (!a || !a.classList.contains('wikilink')) return;
@@ -842,6 +854,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
                   <span className="vault-export-label">{exporting ? 'Exporting…' : 'Export to LaTeX'}</span>
                 </button>
               )}
+              <MarkdownWidthControl variant="icon" />
               <button
                 className="icon-btn"
                 onClick={() => setMode(mode === 'edit' ? 'read' : 'edit')}
@@ -911,7 +924,12 @@ export function VaultPage({ projectId }: { projectId: string }) {
                 />
               </div>
               {mode === 'read' && (
-                <article className="note-reading" onClick={onReadingClick} dangerouslySetInnerHTML={{ __html: html }} />
+                <article
+                  ref={readingRef}
+                  className="note-reading"
+                  onClick={onReadingClick}
+                  dangerouslySetInnerHTML={{ __html: html }}
+                />
               )}
             </div>
           ) : isActivePdf ? (

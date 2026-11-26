@@ -1,9 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { rawUrl, type FileEntry } from '../api';
+import { useAppearance } from '../appearance';
 import type { LocalUser } from '../user';
 import { NoteEditor, type NoteEditorHandle, type SyncStatus } from '../vault/NoteEditor';
 import { buildLinkResolver, resolveRelative } from '../vault/links';
 import type { LinkClick } from '../vault/livePreview';
+import { hydrateMermaidBlocks } from '../vault/mermaid';
 import { renderNote } from '../vault/render';
 import '../vault/vault.css';
 
@@ -41,7 +43,9 @@ export const MarkdownPane = memo(function MarkdownPane({
 }: Props) {
   const [liveText, setLiveText] = useState('');
   const [liveFor, setLiveFor] = useState<string | null>(null);
+  const appearance = useAppearance();
   const scroller = useRef<HTMLDivElement>(null);
+  const readingRef = useRef<HTMLElement>(null);
   const editor = useRef<NoteEditorHandle | null>(null);
   const pathRef = useRef(path);
   pathRef.current = path;
@@ -134,6 +138,13 @@ export const MarkdownPane = memo(function MarkdownPane({
     el?.scrollIntoView({ block: 'start' });
   }, [jump, mode]);
 
+  useEffect(() => {
+    if (mode !== 'read' || !html || !readingRef.current) return;
+    const ac = new AbortController();
+    void hydrateMermaidBlocks(readingRef.current, appearance, ac.signal);
+    return () => ac.abort();
+  }, [mode, html, appearance]);
+
   return (
     <div className="md-pane-scroll" ref={scroller}>
       <div
@@ -165,7 +176,12 @@ export const MarkdownPane = memo(function MarkdownPane({
         </div>
         {mode === 'read' &&
           (liveFor === path ? (
-            <article className="note-reading" onClick={onReadingClick} dangerouslySetInnerHTML={{ __html: html }} />
+            <article
+              ref={readingRef}
+              className="note-reading"
+              onClick={onReadingClick}
+              dangerouslySetInnerHTML={{ __html: html }}
+            />
           ) : (
             <div className="note-loading">Loading…</div>
           ))}

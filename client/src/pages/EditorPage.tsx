@@ -16,6 +16,7 @@ import { Divider } from '../components/Divider';
 import { SearchDialog } from '../components/SearchDialog';
 import { useDialog } from '../components/Dialog';
 import { Icon } from '../components/Icon';
+import { MarkdownWidthControl } from '../components/MarkdownWidthControl';
 import { Menu } from '../components/Menu';
 import { copyText, ShareByEmailDialog, ShareDialog } from '../components/Share';
 import { AppearanceToggle, Slug, Wordmark, type Severity } from '../components/Marks';
@@ -1197,19 +1198,22 @@ export function EditorPage({ projectId }: { projectId: string }) {
                       </button>
                     )}
                     {activeIsMd && (
-                      <div className="md-mode-group" role="group" aria-label="Markdown view">
-                        {(['live', 'read', 'source'] as const).map((m) => (
-                          <button
-                            key={m}
-                            type="button"
-                            className={mdMode === m ? 'active' : undefined}
-                            aria-pressed={mdMode === m}
-                            onClick={() => setMdMode(m)}
-                          >
-                            {m === 'live' ? 'Live' : m === 'read' ? 'Preview' : 'Source'}
-                          </button>
-                        ))}
-                      </div>
+                      <>
+                        {mdMode !== 'source' && <MarkdownWidthControl variant="toolbar" />}
+                        <div className="md-mode-group" role="group" aria-label="Markdown view">
+                          {(['live', 'read', 'source'] as const).map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              className={mdMode === m ? 'active' : undefined}
+                              aria-pressed={mdMode === m}
+                              onClick={() => setMdMode(m)}
+                            >
+                              {m === 'live' ? 'Live' : m === 'read' ? 'Preview' : 'Source'}
+                            </button>
+                          ))}
+                        </div>
+                      </>
                     )}
                     {!activeIsMd && (
                       <button className="btn-small" onClick={forwardSync} disabled={!hasPdf} title="Find the cursor position in the PDF">

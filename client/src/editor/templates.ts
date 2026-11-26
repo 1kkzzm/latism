@@ -98,6 +98,7 @@ export const noteTemplates = (): Template[] => [
   { label: 'Equation', detail: 'math block', body: '$$\n${}\n$$\n' },
   { label: 'Aligned equations', body: '$$\n\\begin{aligned}\n${a} &= ${b} \\\\\n &= ${c}\n\\end{aligned}\n$$\n' },
   { label: 'Code block', body: '```${python}\n${}\n```\n' },
+  { label: 'Mermaid diagram', detail: 'flowchart', body: '```mermaid\ngraph TD\n  ${A}[Start] --> ${B}[End]\n```\n' },
   { label: 'Link to note', detail: '[[wikilink]]', body: '[[${}]]' },
   { label: 'Image', detail: '![[embed]]', body: '![[${}]]' },
   { label: 'Heading 1', body: '# ${}' },

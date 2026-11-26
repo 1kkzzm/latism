@@ -2419,7 +2419,51 @@ body.dragging .pdf-page .textLayer { pointer-events: none; visibility: hidden; }
 .md-mode-group button.active { background: var(--accent-soft); color: var(--accent-text); }
 
 .md-pane-scroll { flex: 1; min-height: 0; overflow: auto; background: var(--surface); }
-.md-pane-column { max-width: 760px; margin: 0 auto; padding: 24px 28px 25vh; }
+.md-pane-column {
+  max-width: var(--md-max-width, 760px);
+  margin: 0 auto;
+  padding: 24px 28px 25vh;
+  transition: max-width 0.14s var(--ease-out);
+}
+
+.md-width-wrap { position: relative; flex-shrink: 0; }
+.md-width-btn { gap: 5px; }
+.md-width-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 50;
+  width: min(252px, calc(100vw - 24px));
+  padding: 12px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+  animation: pop 0.16s var(--ease-out);
+}
+.md-width-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.md-width-val { font-size: 12px; color: var(--text-2); font-weight: 600; }
+.md-width-presets { display: flex; width: 100%; }
+.md-width-presets .seg-btn { flex: 1; justify-content: center; padding: 5px 8px; }
+.md-width-slider-block { margin-top: 10px; }
+.md-width-slider { display: block; width: 100%; accent-color: var(--accent); cursor: pointer; }
+.md-width-ticks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-3);
+}
 
 /* ------------------------------------------------------------ responsive */
 
@@ -2430,6 +2474,10 @@ body.dragging .pdf-page .textLayer { pointer-events: none; visibility: hidden; }
 
 @media (max-width: 900px) {
   .folio-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 720px) {
+  .md-width-label { display: none; }
 }
 
 @media (max-width: 640px) {
@@ -2493,11 +2541,11 @@ body.dragging .pdf-page .textLayer { pointer-events: none; visibility: hidden; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .modal, .modal-backdrop, .menu-list, .ctx-menu, .search-modal, .toast, .switcher, .welcome-card { animation: fade 0.12s ease-out; }
+  .modal, .modal-backdrop, .menu-list, .ctx-menu, .md-width-popover, .search-modal, .toast, .switcher, .welcome-card { animation: fade 0.12s ease-out; }
   .progress-bar::after { animation: blink 1.4s ease-in-out infinite; width: 100%; }
   .conn-dot.off { animation: none; }
   .spinner { animation-duration: 1.6s; }
-  .pdf-scroll, .folio-card, .starter-card { transition: none; }
+  .pdf-scroll, .folio-card, .starter-card, .md-pane-column { transition: none; }
   .landing-compile { display: none; }
   .sheet { animation: none; }
 }

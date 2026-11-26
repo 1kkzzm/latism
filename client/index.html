@@ -46,6 +46,15 @@
             if (s.editorLineHeight === 1.45 || s.editorLineHeight === 1.65 || s.editorLineHeight === 1.85) {
               root.style.setProperty('--editor-line-height', String(s.editorLineHeight));
             }
+            if (s.markdownWidth === 'full') {
+              root.style.setProperty('--md-max-width', '100%');
+            } else if (s.markdownWidth === 'wide') {
+              root.style.setProperty('--md-max-width', '1080px');
+            } else if (s.markdownWidth === 'custom' && typeof s.markdownWidthPx === 'number' && s.markdownWidthPx >= 600 && s.markdownWidthPx <= 1800) {
+              root.style.setProperty('--md-max-width', Math.round(s.markdownWidthPx) + 'px');
+            } else if (s.markdownWidth === 'standard') {
+              root.style.setProperty('--md-max-width', '760px');
+            }
           }
         }
       } catch (e) {}

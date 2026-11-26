@@ -2,6 +2,20 @@ import { useSyncExternalStore } from 'react';
 
 export type AccentPreset = 'proof' | 'emerald' | 'burgundy' | 'amber' | 'plum' | 'slate' | 'custom';
 export type SurfaceTone = 'editorial' | 'pure' | 'sepia';
+export type MarkdownWidthPreset = 'standard' | 'wide' | 'full' | 'custom';
+
+export const MARKDOWN_WIDTH_MIN = 600;
+export const MARKDOWN_WIDTH_MAX = 1800;
+
+export const MARKDOWN_WIDTH_PRESETS: readonly {
+  id: Exclude<MarkdownWidthPreset, 'custom'>;
+  label: string;
+  px: number | null;
+}[] = [
+  { id: 'standard', label: 'Standard', px: 760 },
+  { id: 'wide', label: 'Wide', px: 1080 },
+  { id: 'full', label: 'Full', px: null },
+];
 
 export interface UserSettings {
   accentPreset: AccentPreset;
@@ -13,6 +27,8 @@ export interface UserSettings {
   editorTabSize: 2 | 4;
   liveLint: boolean;
   rankSuggestionsByUsage: boolean;
+  markdownWidth: MarkdownWidthPreset;
+  markdownWidthPx: number;
 }
 
 export const ACCENT_PRESETS: readonly {
@@ -45,13 +61,30 @@ export const DEFAULT_SETTINGS: UserSettings = {
   editorTabSize: 2,
   liveLint: true,
   rankSuggestionsByUsage: true,
+  markdownWidth: 'standard',
+  markdownWidthPx: 760,
 };
 
 const KEY = 'latism:settings';
 const VALID_ACCENTS = new Set<string>(['proof', 'emerald', 'burgundy', 'amber', 'plum', 'slate', 'custom']);
 const VALID_SURFACES = new Set<string>(['editorial', 'pure', 'sepia']);
 const VALID_LINE_HEIGHTS = [1.45, 1.65, 1.85] as const;
+const VALID_MD_WIDTHS = new Set<string>(['standard', 'wide', 'full', 'custom']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export function markdownMaxWidthCss(s: Pick<UserSettings, 'markdownWidth' | 'markdownWidthPx'>): string {
+  if (s.markdownWidth === 'full') return '100%';
+  if (s.markdownWidth === 'wide') return '1080px';
+  if (s.markdownWidth === 'custom') return `${s.markdownWidthPx}px`;
+  return '760px';
+}
+
+export function markdownWidthLabel(s: Pick<UserSettings, 'markdownWidth' | 'markdownWidthPx'>): string {
+  if (s.markdownWidth === 'full') return 'Full';
+  if (s.markdownWidth === 'wide') return 'Wide';
+  if (s.markdownWidth === 'custom') return `${s.markdownWidthPx}px`;
+  return 'Standard';
+}
 
 export function sanitizeSettings(raw: unknown): UserSettings {
   const s = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
@@ -82,6 +115,14 @@ export function sanitizeSettings(raw: unknown): UserSettings {
     ? s.rankSuggestionsByUsage
     : DEFAULT_SETTINGS.rankSuggestionsByUsage;
 
+  const markdownWidth = typeof s.markdownWidth === 'string' && VALID_MD_WIDTHS.has(s.markdownWidth)
+    ? (s.markdownWidth as MarkdownWidthPreset)
+    : DEFAULT_SETTINGS.markdownWidth;
+  const parsedMdPx = typeof s.markdownWidthPx === 'number' ? Math.round(s.markdownWidthPx) : DEFAULT_SETTINGS.markdownWidthPx;
+  const markdownWidthPx = Number.isFinite(parsedMdPx)
+    ? Math.min(MARKDOWN_WIDTH_MAX, Math.max(MARKDOWN_WIDTH_MIN, parsedMdPx))
+    : DEFAULT_SETTINGS.markdownWidthPx;
+
   return {
     accentPreset,
     customAccent,
@@ -92,6 +133,8 @@ export function sanitizeSettings(raw: unknown): UserSettings {
     editorTabSize,
     liveLint,
     rankSuggestionsByUsage,
+    markdownWidth,
+    markdownWidthPx,
   };
 }
 
@@ -119,6 +162,7 @@ export function applySettingsToDom(s: UserSettings): void {
   }
   root.style.setProperty('--editor-font-size', `${s.editorFontSize}px`);
   root.style.setProperty('--editor-line-height', String(s.editorLineHeight));
+  root.style.setProperty('--md-max-width', markdownMaxWidthCss(s));
 }
 
 let current: UserSettings = readSettings();

@@ -159,6 +159,18 @@ function createParser(ctx: RenderContext): MarkdownIt {
     return t.block ? `<div class="math-block">${html}</div>\n` : html;
   };
 
+  const defaultFence =
+    md.renderer.rules.fence ?? ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
+  md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+    const token = tokens[idx];
+    const lang = token.info.trim().split(/\s+/)[0]?.toLowerCase();
+    if (lang === 'mermaid') {
+      const lineAttr = token.map ? ` data-line="${token.map[0] + 1}"` : '';
+      return `<div class="mermaid-block"${lineAttr}><pre class="mermaid-source"><code>${escapeHtml(token.content)}</code></pre></div>\n`;
+    }
+    return defaultFence(tokens, idx, options, env, self);
+  };
+
   md.renderer.rules.wikilink = (tokens, idx) => {
     const { content, meta } = tokens[idx];
     const link = parseWikilink(content);

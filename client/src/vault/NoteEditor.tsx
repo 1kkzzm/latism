@@ -12,6 +12,7 @@ import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, t
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { tags } from '@lezer/highlight';
 import { getProjectShareToken, wsUrl } from '../api';
+import { useAppearance } from '../appearance';
 import { noteTemplates, slashTemplates } from '../editor/templates';
 import { recordUsage, usageBoost } from '../editor/usage';
 import { extractPastedImages } from '../editor/clipboard';
@@ -105,6 +106,7 @@ interface Props {
 }
 
 export const NoteEditor = memo(function NoteEditor(props: Props) {
+  const appearance = useAppearance();
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const [synced, setSynced] = useState(false);
@@ -281,7 +283,7 @@ export const NoteEditor = memo(function NoteEditor(props: Props) {
 
   useEffect(() => {
     if (viewRef.current) refreshPreview(viewRef.current);
-  }, [props.filesVersion]);
+  }, [props.filesVersion, appearance]);
 
   useEffect(() => {
     const view = viewRef.current;

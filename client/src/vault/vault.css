@@ -72,7 +72,7 @@
 .view-only-note { display: inline-flex; align-items: center; gap: 5px; margin: 0 6px; font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
 .vault .icon-btn[aria-pressed='true'] { background: var(--selected); border-color: var(--line-strong); color: var(--text); }
 .note-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; }
-.note-column { max-width: 720px; margin: 0 auto; padding: 44px 36px 30vh; }
+.note-column { max-width: var(--md-max-width, 760px); margin: 0 auto; padding: 44px 36px 30vh; transition: max-width 0.14s var(--ease-out); }
 .inline-title { margin: 0 0 18px; font-family: var(--serif); font-size: 32px; font-weight: 400; line-height: 1.2; letter-spacing: -0.005em; color: var(--text); overflow-wrap: anywhere; caret-color: var(--accent); }
 .inline-title:focus { outline: none; box-shadow: 0 1px 0 var(--line-strong); }
 .note-loading { padding: 4px 0; color: var(--text-3); font-family: var(--font); font-size: 14px; }
@@ -149,6 +149,74 @@
 .cm-md-math-block { display: block; padding: 6px 0; overflow-x: auto; text-align: center; }
 .cm-md-mathsrc { font-family: var(--mono); font-size: 14px; color: var(--syn-math); }
 
+.cm-md-mermaid,
+.note-reading .mermaid-block {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.cm-md-mermaid { margin: 8px 0; }
+.note-reading .mermaid-block { margin: 0 0 0.9em; }
+.cm-md-mermaid[data-editable='1'] { cursor: pointer; }
+.cm-md-mermaid[data-editable='1']:hover { border-color: var(--line-strong); }
+.cm-md-mermaid-hint {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--text-2);
+  font-family: var(--font);
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s var(--ease-out);
+}
+.cm-md-mermaid[data-editable='1']:hover .cm-md-mermaid-hint { opacity: 1; }
+.mermaid-diagram {
+  padding: 16px 12px;
+  overflow-x: auto;
+  text-align: center;
+}
+.mermaid-diagram svg {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  height: auto;
+}
+.mermaid-status {
+  padding: 16px 12px;
+  text-align: center;
+  font-family: var(--font);
+  font-size: 13px;
+  color: var(--text-2);
+}
+.mermaid-error {
+  padding: 7px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--danger) 25%, var(--line));
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-family: var(--font);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.cm-md-mermaid .mermaid-source,
+.note-reading .mermaid-block .mermaid-source {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 0;
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-x: auto;
+}
+
 /* ------------------------------------------------------------ the note: reading */
 .note-reading { font-family: var(--serif); font-size: 17px; line-height: 1.6; color: var(--text); overflow-wrap: break-word; }
 .note-reading > :first-child { margin-top: 0; }
@@ -216,4 +284,5 @@
 .vault-export-btn { flex-shrink: 0; margin-right: 2px; }
 @media (prefers-reduced-motion: reduce) {
   .switcher { animation: fade 0.12s ease-out; }
+  .note-column, .cm-md-mermaid-hint { transition: none; }
 }
