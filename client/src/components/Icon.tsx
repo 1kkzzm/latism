@@ -210,6 +210,23 @@ const PATHS = {
       <path d="M20 11a8 8 0 0 0-14.5-4.5L3 9M3 4.5V9h4.5M4 13a8 8 0 0 0 14.5 4.5L21 15M21 19.5V15h-4.5" />
     </>
   ),
+  /** Text display ("Tt"): note font, size and spacing. */
+  type: <path d="M3.5 7V5h11v2M9 5v14M7 19h4M14 11.5V10h7v1.5M17.5 10v9M16 19h3" />,
+  more: (
+    <>
+      <circle cx="5.5" cy="12" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none" />
+      <circle cx="18.5" cy="12" r="1.3" fill="currentColor" stroke="none" />
+    </>
+  ),
+  /** Quick switcher: jump to a note by name. */
+  jump: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M15.5 8.5l-2 5-5 2 2-5z" />
+    </>
+  ),
+  link: <path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1" />,
 } as const;
 
 export type IconName = keyof typeof PATHS;

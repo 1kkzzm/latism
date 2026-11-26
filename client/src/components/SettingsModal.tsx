@@ -5,9 +5,6 @@ import { resetCompletionUsage } from '../editor/usage';
 import { useSession } from '../session';
 import {
   ACCENT_PRESETS,
-  MARKDOWN_WIDTH_MAX,
-  MARKDOWN_WIDTH_MIN,
-  MARKDOWN_WIDTH_PRESETS,
   SURFACE_TONES,
   resetSettings,
   updateSettings,
@@ -16,8 +13,9 @@ import {
 import { USER_COLORS, setUserColor, setUserName, useUser } from '../user';
 import { Modal } from './Dialog';
 import { Icon } from './Icon';
+import { NoteDisplayFields } from './NoteDisplay';
 
-type SettingsTab = 'profile' | 'appearance' | 'editor';
+type SettingsTab = 'profile' | 'appearance' | 'editor' | 'notes';
 
 export function SettingsModal({ onClose }: { onClose: () => void }) {
   const session = useSession();
@@ -63,6 +61,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             ['profile', 'Profile'],
             ['appearance', 'Theme'],
             ['editor', 'Editor & Suggestions'],
+            ['notes', 'Notes'],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -237,7 +236,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           <div className="settings-row">
             <div>
               <label className="settings-label" htmlFor="settings-font-size">Editor font size</label>
-              <p className="settings-desc">Controls LaTeX source and proportionally scales Markdown notes.</p>
+              <p className="settings-desc">Controls LaTeX source. Markdown notes have their own size under Notes.</p>
             </div>
             <div className="range-row">
               <input
@@ -299,68 +298,6 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
             </div>
           </div>
 
-          <div className="settings-row">
-            <div>
-              <span className="settings-label">Markdown page width</span>
-              <p className="settings-desc">Column width for Markdown previews and Vault notes.</p>
-            </div>
-            <div className="seg-group" role="group" aria-label="Markdown page width preset">
-              {MARKDOWN_WIDTH_PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`seg-btn ${settings.markdownWidth === p.id ? 'active' : ''}`}
-                  aria-pressed={settings.markdownWidth === p.id}
-                  onClick={() =>
-                    updateSettings(
-                      p.px !== null
-                        ? { markdownWidth: p.id, markdownWidthPx: p.px }
-                        : { markdownWidth: 'full' },
-                    )
-                  }
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="settings-row">
-            <div>
-              <label className="settings-label" htmlFor="settings-md-width">Custom Markdown width</label>
-              <p className="settings-desc">Fine-tune column width between {MARKDOWN_WIDTH_MIN} and {MARKDOWN_WIDTH_MAX} px.</p>
-            </div>
-            <div className="range-row">
-              <input
-                id="settings-md-width"
-                type="range"
-                min={MARKDOWN_WIDTH_MIN}
-                max={MARKDOWN_WIDTH_MAX}
-                step={20}
-                value={
-                  settings.markdownWidth === 'full'
-                    ? MARKDOWN_WIDTH_MAX
-                    : settings.markdownWidth === 'wide'
-                      ? 1080
-                      : settings.markdownWidth === 'standard'
-                        ? 760
-                        : settings.markdownWidthPx
-                }
-                onChange={(e) =>
-                  updateSettings({
-                    markdownWidth: 'custom',
-                    markdownWidthPx: Number(e.target.value),
-                  })
-                }
-              />
-              <span className="tabular settings-val">
-                {settings.markdownWidth === 'full'
-                  ? '100%'
-                  : `${settings.markdownWidth === 'wide' ? 1080 : settings.markdownWidth === 'standard' ? 760 : settings.markdownWidthPx} px`}
-              </span>
-            </div>
-          </div>
-
           <div className="settings-toggles">
             <label className="checkbox settings-check">
               <input
@@ -400,6 +337,15 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {tab === 'notes' && (
+        <div className="settings-panel" role="tabpanel">
+          <p className="settings-desc settings-notes-intro">
+            How Markdown notes look in vaults and in the Markdown view of LaTeX projects. Only on this device.
+          </p>
+          <NoteDisplayFields />
         </div>
       )}
 

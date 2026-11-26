@@ -5,7 +5,8 @@ import { useAppearance } from '../appearance';
 import { useDialog } from '../components/Dialog';
 import { FileTree } from '../components/FileTree';
 import { Icon } from '../components/Icon';
-import { MarkdownWidthControl } from '../components/MarkdownWidthControl';
+import { Menu, MENU_SEPARATOR } from '../components/Menu';
+import { NoteDisplayControl } from '../components/NoteDisplay';
 import { AppearanceToggle } from '../components/Marks';
 import { SearchDialog } from '../components/SearchDialog';
 import { copyText, ShareByEmailDialog, ShareDialog } from '../components/Share';
@@ -617,6 +618,12 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const exportToLatex = useCallback(async () => {
     const note = activeRef.current;
     if (!note || exporting) return;
+    const ok = await dialog.confirm({
+      title: 'Export to LaTeX',
+      message: `Create a new LaTeX project from “${noteName(note)}” and its images, then open it? This note stays as it is.`,
+      confirmLabel: 'Create project',
+    });
+    if (!ok) return;
     setExporting(true);
     try {
       const created = await api.exportVaultToLatex(projectId, note);
@@ -625,7 +632,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
       fail(err);
       setExporting(false);
     }
-  }, [projectId, exporting, fail]);
+  }, [projectId, exporting, fail, dialog]);
 
   const html = useMemo(() => {
     const fn = renderFnRef.current;
@@ -709,20 +716,22 @@ export function VaultPage({ projectId }: { projectId: string }) {
   return (
     <div className="vault" ref={vaultRoot}>
       <nav className="ribbon" aria-label="Vault">
-        <a className="ribbon-home" href={isGuest ? '/' : '/vaults'} aria-label={isGuest ? 'Latism home' : 'All vaults'} title={isGuest ? 'Latism home' : 'All vaults'}>
+        <a className="ribbon-home" href={isGuest ? '/' : '/vaults'} aria-label={isGuest ? 'Latism home' : 'All vaults'} data-tip={isGuest ? 'Latism home' : 'All vaults'}>
           <img src="/favicon.svg" alt="" width={28} height={28} />
         </a>
-        <button className="ribbon-btn" onClick={() => setSwitcher(true)} aria-label="Quick switcher (Ctrl+O)" title="Open a note by name (Ctrl+O)">
-          <Icon name="book" size={18} />
-        </button>
-        <button className="ribbon-btn" onClick={() => setSearchOpen(true)} aria-label="Search in vault (Ctrl+Shift+F)" title="Search all notes (Ctrl+Shift+F)">
-          <Icon name="search" size={18} />
-        </button>
-        {editable && (
-          <button className="ribbon-btn" onClick={() => void newNote()} aria-label="New note" title="New note">
-            <Icon name="filePlus" size={18} />
+        <div className="ribbon-group">
+          {editable && (
+            <button className="ribbon-btn" onClick={() => void newNote()} aria-label="New note" data-tip="New note">
+              <Icon name="filePlus" size={18} />
+            </button>
+          )}
+          <button className="ribbon-btn" onClick={() => setSwitcher(true)} aria-label="Open a note by name (Ctrl+O)" data-tip="Open note · Ctrl+O">
+            <Icon name="jump" size={18} />
           </button>
-        )}
+          <button className="ribbon-btn" onClick={() => setSearchOpen(true)} aria-label="Search all notes (Ctrl+Shift+F)" data-tip="Search · Ctrl+Shift+F">
+            <Icon name="search" size={18} />
+          </button>
+        </div>
         <span className="spacer" />
         {others.length > 0 && (
           <div className="ribbon-people" aria-label={`Also here: ${others.map((u) => u.name).join(', ')}`}>
@@ -744,37 +753,12 @@ export function VaultPage({ projectId }: { projectId: string }) {
           aria-label={connected ? 'Connected' : 'Disconnected, retrying'}
           title={connected ? 'Connected' : 'Disconnected, retrying…'}
         />
-        {!viaShare && (
-          <button className="ribbon-btn" onClick={() => setSnapshotsOpen(true)} aria-label="Version history" title="Version history & snapshots">
-            <Icon name="history" size={18} />
+        <div className="ribbon-group">
+          <AppearanceToggle className="ribbon-btn" tip />
+          <button className="ribbon-btn" onClick={() => setSettingsOpen(true)} aria-label="Settings" data-tip="Settings">
+            <Icon name="settings" size={18} />
           </button>
-        )}
-        {editable && (
-          <button className="ribbon-btn" onClick={() => setGithubOpen(true)} aria-label="GitHub" title="Push to and pull from GitHub">
-            <Icon name="github" size={17} />
-          </button>
-        )}
-        <a className="ribbon-btn" href={zipUrl(projectId)} aria-label="Download vault as .zip" title="Download vault (.zip)">
-          <Icon name="download" size={18} />
-        </a>
-        {viaShare ? (
-          <button
-            className="ribbon-btn"
-            onClick={() => void copyText(location.href).then(() => toast('Link copied'))}
-            aria-label="Copy share link"
-            title="Copy share link"
-          >
-            <Icon name="copy" size={18} />
-          </button>
-        ) : (
-          <button className="ribbon-btn" onClick={() => setShareOpen(true)} aria-label="Share" title="Share">
-            <Icon name="share" size={18} />
-          </button>
-        )}
-        <AppearanceToggle className="ribbon-btn" />
-        <button className="ribbon-btn" onClick={() => setSettingsOpen(true)} aria-label="Settings" title="Settings">
-          <Icon name="settings" size={18} />
-        </button>
+        </div>
       </nav>
 
       {leftOpen && (
@@ -812,10 +796,10 @@ export function VaultPage({ projectId }: { projectId: string }) {
           <button className="icon-btn" onClick={toggleLeft} aria-label={leftOpen ? 'Hide notes' : 'Show notes'} aria-pressed={leftOpen} title={leftOpen ? 'Hide notes' : 'Show notes'}>
             <Icon name="panelLeft" />
           </button>
-          <button className="icon-btn" onClick={goBack} disabled={!history.back.length} aria-label="Back" title="Back">
+          <button className="icon-btn vault-nav" onClick={goBack} disabled={!history.back.length} aria-label="Back" title="Back">
             <Icon name="arrowLeft" />
           </button>
-          <button className="icon-btn" onClick={goForward} disabled={!history.forward.length} aria-label="Forward" title="Forward">
+          <button className="icon-btn vault-nav" onClick={goForward} disabled={!history.forward.length} aria-label="Forward" title="Forward">
             <Icon name="arrowRight" />
           </button>
           <div className="view-title" title={active ?? undefined}>
@@ -837,37 +821,72 @@ export function VaultPage({ projectId }: { projectId: string }) {
           )}
           {isActiveNote && (
             <>
-              <span
-                className="muted small tabular vault-count"
-                title={`${noteStats.words.toLocaleString()} words · ${noteStats.chars.toLocaleString()} characters · ~${noteStats.minutes} min read`}
-              >
-                {noteStats.words.toLocaleString()} {noteStats.words === 1 ? 'word' : 'words'}
-              </span>
-              {(session.canCreate ?? true) && (
+              <NoteDisplayControl />
+              <div className="md-mode-group vault-mode" role="group" aria-label="Note view">
                 <button
-                  className="btn-small vault-export-btn"
-                  onClick={() => void exportToLatex()}
-                  disabled={exporting}
-                  title="Convert this note (and its images) into a new LaTeX project"
+                  type="button"
+                  className={mode === 'edit' ? 'active' : undefined}
+                  aria-pressed={mode === 'edit'}
+                  onClick={() => setMode('edit')}
+                  title={editable ? 'Edit with live preview (Ctrl+E)' : 'Live preview (Ctrl+E)'}
                 >
-                  <Icon name="pdf" size={14} />
-                  <span className="vault-export-label">{exporting ? 'Exporting…' : 'Export to LaTeX'}</span>
+                  <Icon name="pencil" size={14} />
+                  <span className="vault-mode-label">{editable ? 'Edit' : 'Live'}</span>
                 </button>
-              )}
-              <MarkdownWidthControl variant="icon" />
-              <button
-                className="icon-btn"
-                onClick={() => setMode(mode === 'edit' ? 'read' : 'edit')}
-                aria-label={mode === 'edit' ? 'Reading view (Ctrl+E)' : 'Editing view (Ctrl+E)'}
-                title={mode === 'edit' ? 'Reading view (Ctrl+E)' : 'Editing view (Ctrl+E)'}
-              >
-                <Icon name={mode === 'edit' ? 'book' : 'pencil'} />
-              </button>
+                <button
+                  type="button"
+                  className={mode === 'read' ? 'active' : undefined}
+                  aria-pressed={mode === 'read'}
+                  onClick={() => setMode('read')}
+                  title="Reading view (Ctrl+E)"
+                >
+                  <Icon name="book" size={14} />
+                  <span className="vault-mode-label">Read</span>
+                </button>
+              </div>
             </>
           )}
-          {isGuest && (
+          {isGuest ? (
             <a className="btn-small btn-primary" href={signInUrl()}>Sign in</a>
+          ) : viaShare ? (
+            <button className="btn-small vault-share" onClick={() => void copyText(location.href).then(() => toast('Link copied'))} title="Copy share link">
+              <Icon name="link" size={14} />
+              <span className="vault-share-label">Copy link</span>
+            </button>
+          ) : (
+            <button className="btn-small vault-share" onClick={() => setShareOpen(true)} title="Share this vault">
+              <Icon name="share" size={14} />
+              <span className="vault-share-label">Share</span>
+            </button>
           )}
+          <Menu
+            className="icon-btn"
+            buttonLabel="More actions"
+            title="More actions"
+            label={<Icon name="more" size={18} />}
+            listClassName="vault-menu"
+            items={[
+              isActiveNote && editable && { label: 'Rename note', icon: 'pencil', onSelect: () => void rename(active!) },
+              (isActiveNote || isActivePdf) && {
+                label: isActivePdf ? 'Download PDF' : 'Download note',
+                hint: isActivePdf ? '.pdf' : '.md',
+                icon: 'download',
+                href: rawDownloadUrl(projectId, active!),
+              },
+              isActiveNote && (session.canCreate ?? true) && {
+                label: exporting ? 'Exporting…' : 'Export to LaTeX',
+                hint: 'New project',
+                icon: 'fileTex',
+                disabled: exporting,
+                onSelect: () => void exportToLatex(),
+              },
+              (isActiveNote || isActivePdf) && editable && { label: 'Delete', icon: 'trash', danger: true, onSelect: () => void remove(active!) },
+              MENU_SEPARATOR,
+              !viaShare && { label: 'Version history', icon: 'history', onSelect: () => setSnapshotsOpen(true) },
+              editable && { label: 'GitHub sync', icon: 'github', onSelect: () => setGithubOpen(true) },
+              { label: 'Download vault', hint: '.zip', icon: 'download', href: zipUrl(projectId) },
+            ]}
+          />
           <button className="icon-btn" onClick={toggleRight} aria-label={rightOpen ? 'Hide links and outline' : 'Show links and outline'} aria-pressed={rightOpen} title={rightOpen ? 'Hide links and outline' : 'Show links and outline'}>
             <Icon name="panelRight" />
           </button>
@@ -988,6 +1007,13 @@ export function VaultPage({ projectId }: { projectId: string }) {
             </div>
           )}
         </div>
+        {isActiveNote && (
+          <div className="vault-status" aria-label="Note statistics">
+            <span className="tabular">{noteStats.words.toLocaleString()} {noteStats.words === 1 ? 'word' : 'words'}</span>
+            <span className="tabular">{noteStats.chars.toLocaleString()} characters</span>
+            <span className="tabular vault-status-extra">~{noteStats.minutes} min read</span>
+          </div>
+        )}
       </main>
 
       {rightOpen && (

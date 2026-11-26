@@ -16,7 +16,7 @@ import { Divider } from '../components/Divider';
 import { SearchDialog } from '../components/SearchDialog';
 import { useDialog } from '../components/Dialog';
 import { Icon } from '../components/Icon';
-import { MarkdownWidthControl } from '../components/MarkdownWidthControl';
+import { NoteDisplayControl } from '../components/NoteDisplay';
 import { Menu } from '../components/Menu';
 import { copyText, ShareByEmailDialog, ShareDialog } from '../components/Share';
 import { AppearanceToggle, Slug, Wordmark, type Severity } from '../components/Marks';
@@ -1199,7 +1199,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
                     )}
                     {activeIsMd && (
                       <>
-                        {mdMode !== 'source' && <MarkdownWidthControl variant="toolbar" />}
+                        {mdMode !== 'source' && <NoteDisplayControl variant="toolbar" />}
                         <div className="md-mode-group" role="group" aria-label="Markdown view">
                           {(['live', 'read', 'source'] as const).map((m) => (
                             <button

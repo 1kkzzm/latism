@@ -3,6 +3,8 @@ import { useSyncExternalStore } from 'react';
 export type AccentPreset = 'proof' | 'emerald' | 'burgundy' | 'amber' | 'plum' | 'slate' | 'custom';
 export type SurfaceTone = 'editorial' | 'pure' | 'sepia';
 export type MarkdownWidthPreset = 'standard' | 'wide' | 'full' | 'custom';
+export type NoteFont = 'latin-modern' | 'literata' | 'source-serif' | 'inter' | 'source-sans' | 'mono' | 'system' | 'custom';
+export type NoteAlign = 'left' | 'justify';
 
 export const MARKDOWN_WIDTH_MIN = 600;
 export const MARKDOWN_WIDTH_MAX = 1800;
@@ -29,7 +31,32 @@ export interface UserSettings {
   rankSuggestionsByUsage: boolean;
   markdownWidth: MarkdownWidthPreset;
   markdownWidthPx: number;
+  noteFont: NoteFont;
+  noteCustomFont: string;
+  noteFontSize: number;
+  noteLineHeight: number;
+  noteAlign: NoteAlign;
 }
+
+export const NOTE_FONT_SIZE_MIN = 14;
+export const NOTE_FONT_SIZE_MAX = 24;
+
+/** Faces for Markdown notes. Literata, Source Serif 4 and Inter are bundled (with Vietnamese); the rest are already loaded or local. */
+export const NOTE_FONTS: readonly { id: Exclude<NoteFont, 'custom'>; label: string; hint: string; stack: string }[] = [
+  { id: 'latin-modern', label: 'Latin Modern', hint: 'TeX serif', stack: "'Latin Modern Roman', 'Times New Roman', serif" },
+  { id: 'literata', label: 'Literata', hint: 'Book serif', stack: "'Literata Variable', Georgia, serif" },
+  { id: 'source-serif', label: 'Source Serif', hint: 'Modern serif', stack: "'Source Serif 4 Variable', Georgia, serif" },
+  { id: 'inter', label: 'Inter', hint: 'Neutral sans', stack: "'Inter Variable', system-ui, sans-serif" },
+  { id: 'source-sans', label: 'Source Sans', hint: 'Humanist sans', stack: "'Source Sans 3', system-ui, sans-serif" },
+  { id: 'mono', label: 'Mono', hint: 'JetBrains Mono', stack: "'JetBrains Mono', 'Cascadia Code', Consolas, monospace" },
+  { id: 'system', label: 'System', hint: 'Your OS font', stack: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" },
+];
+
+export const NOTE_LINE_HEIGHTS: readonly { value: number; label: string }[] = [
+  { value: 1.45, label: 'Compact' },
+  { value: 1.6, label: 'Balanced' },
+  { value: 1.8, label: 'Relaxed' },
+];
 
 export const ACCENT_PRESETS: readonly {
   id: Exclude<AccentPreset, 'custom'>;
@@ -63,6 +90,11 @@ export const DEFAULT_SETTINGS: UserSettings = {
   rankSuggestionsByUsage: true,
   markdownWidth: 'standard',
   markdownWidthPx: 760,
+  noteFont: 'latin-modern',
+  noteCustomFont: '',
+  noteFontSize: 17,
+  noteLineHeight: 1.6,
+  noteAlign: 'left',
 };
 
 const KEY = 'latism:settings';
@@ -71,6 +103,19 @@ const VALID_SURFACES = new Set<string>(['editorial', 'pure', 'sepia']);
 const VALID_LINE_HEIGHTS = [1.45, 1.65, 1.85] as const;
 const VALID_MD_WIDTHS = new Set<string>(['standard', 'wide', 'full', 'custom']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const VALID_NOTE_FONTS = new Set<string>([...NOTE_FONTS.map((f) => f.id), 'custom']);
+
+/** A local font family name: letters, digits, spaces, dots and dashes only, so it is safe inside a CSS string. */
+export function cleanFontName(raw: string): string {
+  return raw.replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+}
+
+export function noteFontStack(s: Pick<UserSettings, 'noteFont' | 'noteCustomFont'>): string {
+  if (s.noteFont === 'custom') {
+    return s.noteCustomFont ? `'${s.noteCustomFont}', ${NOTE_FONTS[0].stack}` : NOTE_FONTS[0].stack;
+  }
+  return (NOTE_FONTS.find((f) => f.id === s.noteFont) ?? NOTE_FONTS[0]).stack;
+}
 
 export function markdownMaxWidthCss(s: Pick<UserSettings, 'markdownWidth' | 'markdownWidthPx'>): string {
   if (s.markdownWidth === 'full') return '100%';
@@ -123,6 +168,19 @@ export function sanitizeSettings(raw: unknown): UserSettings {
     ? Math.min(MARKDOWN_WIDTH_MAX, Math.max(MARKDOWN_WIDTH_MIN, parsedMdPx))
     : DEFAULT_SETTINGS.markdownWidthPx;
 
+  const noteFont = typeof s.noteFont === 'string' && VALID_NOTE_FONTS.has(s.noteFont)
+    ? (s.noteFont as NoteFont)
+    : DEFAULT_SETTINGS.noteFont;
+  const noteCustomFont = typeof s.noteCustomFont === 'string' ? cleanFontName(s.noteCustomFont) : '';
+  const parsedNoteSize = typeof s.noteFontSize === 'number' ? Math.round(s.noteFontSize) : DEFAULT_SETTINGS.noteFontSize;
+  const noteFontSize = Number.isFinite(parsedNoteSize)
+    ? Math.min(NOTE_FONT_SIZE_MAX, Math.max(NOTE_FONT_SIZE_MIN, parsedNoteSize))
+    : DEFAULT_SETTINGS.noteFontSize;
+  const noteLineHeight = typeof s.noteLineHeight === 'number'
+    ? (NOTE_LINE_HEIGHTS.find((h) => Math.abs(h.value - (s.noteLineHeight as number)) < 0.01)?.value ?? DEFAULT_SETTINGS.noteLineHeight)
+    : DEFAULT_SETTINGS.noteLineHeight;
+  const noteAlign: NoteAlign = s.noteAlign === 'justify' ? 'justify' : 'left';
+
   return {
     accentPreset,
     customAccent,
@@ -135,6 +193,11 @@ export function sanitizeSettings(raw: unknown): UserSettings {
     rankSuggestionsByUsage,
     markdownWidth,
     markdownWidthPx,
+    noteFont,
+    noteCustomFont,
+    noteFontSize,
+    noteLineHeight,
+    noteAlign,
   };
 }
 
@@ -163,6 +226,23 @@ export function applySettingsToDom(s: UserSettings): void {
   root.style.setProperty('--editor-font-size', `${s.editorFontSize}px`);
   root.style.setProperty('--editor-line-height', String(s.editorLineHeight));
   root.style.setProperty('--md-max-width', markdownMaxWidthCss(s));
+  root.style.setProperty('--note-font', noteFontStack(s));
+  root.style.setProperty('--note-font-size', `${s.noteFontSize}px`);
+  root.style.setProperty('--note-line-height', String(s.noteLineHeight));
+  root.style.setProperty('--note-align', s.noteAlign);
+}
+
+/** Puts every note display setting back to its default, leaving theme and editor settings alone. */
+export function resetNoteDisplay(): UserSettings {
+  return updateSettings({
+    noteFont: DEFAULT_SETTINGS.noteFont,
+    noteCustomFont: DEFAULT_SETTINGS.noteCustomFont,
+    noteFontSize: DEFAULT_SETTINGS.noteFontSize,
+    noteLineHeight: DEFAULT_SETTINGS.noteLineHeight,
+    noteAlign: DEFAULT_SETTINGS.noteAlign,
+    markdownWidth: DEFAULT_SETTINGS.markdownWidth,
+    markdownWidthPx: DEFAULT_SETTINGS.markdownWidthPx,
+  });
 }
 
 let current: UserSettings = readSettings();
