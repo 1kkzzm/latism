@@ -145,7 +145,7 @@ export function registerTools(server: McpServer, api: LatismApi): void {
     'create_project',
     {
       description:
-        'Create a Markdown vault or a LaTeX project, owned by you. A vault starts with a Welcome.md note; a LaTeX ' +
+        'Create a Markdown vault or a LaTeX project, owned by you. A vault starts with one empty Untitled.md note; a LaTeX ' +
         'project starts from a template: "blank" (one main.tex), "report" (thesis with chapters and bibliography) ' +
         'or "slide" (Beamer presentation). Returns its id for the other tools.',
       inputSchema: {

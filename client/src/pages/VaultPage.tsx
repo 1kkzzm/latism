@@ -22,6 +22,7 @@ import { signInUrl, useSession } from '../session';
 import { useUser } from '../user';
 import { NoteEditor, type NoteEditorHandle, type SyncStatus } from '../vault/NoteEditor';
 import { QuickSwitcher } from '../vault/QuickSwitcher';
+import { VaultGuide } from '../vault/VaultGuide';
 import type { LinkClick } from '../vault/livePreview';
 import { hydrateMermaidBlocks } from '../vault/mermaid';
 import {
@@ -120,6 +121,8 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const [links, setLinks] = useState<Record<string, NoteLink[]>>({});
   const [switcher, setSwitcher] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [beckon, setBeckon] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [githubOpen, setGithubOpen] = useState(false);
@@ -215,6 +218,62 @@ export function VaultPage({ projectId }: { projectId: string }) {
     const fallback = notes.includes(project.mainFile) ? project.mainFile : (notes[0] ?? null);
     if (active !== fallback) setActiveStored(fallback);
   }, [project, fileSet]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ------------------------------------------------------------ first-run guide hint
+
+  // A vault made a moment ago draws the eye to the guide button once: circles gather into it and it
+  // lights up. It stops when the guide is opened, when the owner starts typing (after a few seconds,
+  // so it is seen), or on its own after a while; then it never shows again for this vault.
+  const guidedKey = `latism:vault:${projectId}:guided`;
+  useEffect(() => {
+    if (!project || !editable) return;
+    let seen = true;
+    try {
+      seen = localStorage.getItem(guidedKey) === '1';
+    } catch {
+      /* storage blocked: skip the hint */
+    }
+    const age = Date.now() - Date.parse(project.createdAt);
+    if (seen || !(age >= 0 && age < 15 * 60_000)) return;
+    setBeckon(true);
+    const started = Date.now();
+    let typedTimer = 0;
+    const stop = () => {
+      setBeckon(false);
+      try {
+        localStorage.setItem(guidedKey, '1');
+      } catch {
+        /* ignore */
+      }
+      cleanup();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+      const wait = 4000 - (Date.now() - started);
+      if (wait <= 0) stop();
+      else if (!typedTimer) typedTimer = window.setTimeout(stop, wait);
+    };
+    const timer = window.setTimeout(stop, 25_000);
+    const cleanup = () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(typedTimer);
+      window.removeEventListener('keydown', onKey, true);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return cleanup;
+  }, [project?.id, editable]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const openGuide = () => {
+    setGuideOpen(true);
+    if (beckon) {
+      setBeckon(false);
+      try {
+        localStorage.setItem(guidedKey, '1');
+      } catch {
+        /* ignore */
+      }
+    }
+  };
 
   // ------------------------------------------------------------ navigation
 
@@ -770,6 +829,22 @@ export function VaultPage({ projectId }: { projectId: string }) {
           title={connected ? 'Connected' : 'Disconnected, retrying…'}
         />
         <div className="ribbon-group">
+          <button
+            className={`ribbon-btn ribbon-help ${beckon ? 'beckon-on' : ''}`}
+            onClick={openGuide}
+            aria-label="Vault guide: shortcuts and tips"
+            data-tip={beckon ? 'New here? Open the guide' : 'Guide · shortcuts and tips'}
+          >
+            <Icon name="help" size={18} />
+            {beckon && (
+              <span className="beckon" aria-hidden="true">
+                {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+                  <span key={i} className="beckon-dot" style={{ '--a': `${i * 45 + 10}deg`, '--d': `${(i % 4) * 0.06}s` } as React.CSSProperties} />
+                ))}
+                <span className="beckon-ring" />
+              </span>
+            )}
+          </button>
           <AppearanceToggle className="ribbon-btn" tip />
           <button className="ribbon-btn" onClick={() => setSettingsOpen(true)} aria-label="Settings" data-tip="Settings">
             <Icon name="settings" size={18} />
@@ -1156,6 +1231,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
         />
       )}
 
+      {guideOpen && <VaultGuide onClose={() => setGuideOpen(false)} />}
       {githubOpen && <GitHubDialog project={project} onClose={() => setGithubOpen(false)} onChanged={() => void loadProject()} />}
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
       {shareOpen &&

@@ -1,6 +1,6 @@
 {
   "name": "Presentation (Beamer)",
-  "description": "Modern flat 16:9 slide deck with slate-navy palette, two-column layout, math, and tables.",
+  "description": "16:9 Beamer deck in a flat slate-navy theme: a title slide and one blank slide.",
   "mainFile": "main.tex",
   "engine": "pdflatex"
 }

@@ -67,6 +67,56 @@
 .ribbon-people .avatar + .avatar { margin-top: -7px; }
 .ribbon .conn-dot { margin: 2px 0 6px; }
 
+/* First-run hint on the guide button: small circles gather into it, then it lights up. */
+.beckon { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.beckon-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  border-radius: 50%;
+  background: var(--shell-focus);
+  box-shadow: 0 0 6px 1px color-mix(in srgb, var(--shell-focus) 70%, transparent);
+  opacity: 0;
+  animation: beckon-gather 3s cubic-bezier(0.45, 0, 0.2, 1) var(--d) infinite;
+}
+.beckon-ring {
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid var(--shell-focus);
+  border-radius: 50%;
+  opacity: 0;
+  animation: beckon-ring 3s var(--ease-out) infinite;
+}
+@keyframes beckon-gather {
+  0% { transform: rotate(var(--a)) translateX(58px) scale(1.1); opacity: 0; }
+  14% { opacity: 1; }
+  50% { transform: rotate(var(--a)) translateX(2px) scale(0.55); opacity: 0.95; }
+  58%, 100% { transform: rotate(var(--a)) translateX(0) scale(0.2); opacity: 0; }
+}
+@keyframes beckon-ring {
+  0%, 50% { transform: scale(1); opacity: 0; }
+  60% { transform: scale(1); opacity: 0.9; }
+  90%, 100% { transform: scale(1.7); opacity: 0; }
+}
+@keyframes beckon-glow {
+  0%, 50% { background: transparent; box-shadow: 0 0 0 0 transparent; color: var(--shell-text-2); }
+  62% {
+    background: color-mix(in srgb, var(--shell-accent) 38%, transparent);
+    box-shadow: 0 0 0 1px var(--shell-focus), 0 0 22px 4px color-mix(in srgb, var(--shell-accent) 60%, transparent);
+    color: #fff;
+  }
+  100% {
+    background: color-mix(in srgb, var(--shell-accent) 14%, transparent);
+    box-shadow: 0 0 10px 0 color-mix(in srgb, var(--shell-accent) 30%, transparent);
+    color: var(--shell-text);
+  }
+}
+.ribbon-help.beckon-on { animation: beckon-glow 3s ease-in-out infinite; }
+.ribbon .ribbon-help.beckon-on::after { opacity: 1; transform: translate(0, -50%); transition-delay: 0.6s; }
+
 /* ------------------------------------------------------------ side panels */
 .vault-side { display: flex; flex-direction: column; width: 250px; flex-shrink: 0; min-width: 0; background: var(--paper); border-right: 1px solid var(--line); }
 .vault-side.resized { border-right: none; }
@@ -479,5 +529,27 @@
   .switcher { animation: fade 0.12s ease-out; }
   .note-column, .cm-md-mermaid-hint { transition: none; }
   .ribbon [data-tip]::after { transition: none; transform: translate(0, -50%); }
+  .beckon-dot { display: none; }
+  .beckon-ring { animation: none; opacity: 0.85; transform: none; }
+  .ribbon-help.beckon-on { animation: none; background: color-mix(in srgb, var(--shell-accent) 30%, transparent); color: #fff; }
   .graph-view, .graph-card { animation: none; }
+}
+
+/* ------------------------------------------------------------ vault guide */
+.modal:has(.vguide) { width: min(980px, 100%); }
+.vguide { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 28px; }
+.vguide-section { min-width: 0; }
+.vguide-title { margin: 4px 0 4px; font-family: var(--caps); font-size: 16px; font-weight: 400; text-transform: lowercase; letter-spacing: 0.04em; color: var(--text-2); }
+/* One grid per section so every key lines up with its description. */
+.vguide-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); margin: 0 0 12px; font-size: 14px; line-height: 1.4; }
+.vguide-row { display: contents; }
+.vguide-row dt, .vguide-row dd { padding: 6px 0; border-top: 1px solid var(--line); }
+.vguide-row dt { padding-right: 14px; color: var(--text); font-weight: 600; white-space: nowrap; }
+.vguide-row dt code { font-size: 12px; }
+.vguide-row dd { margin: 0; color: var(--text-2); }
+@media (max-width: 900px) {
+  .vguide { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .vguide { grid-template-columns: 1fr; }
 }

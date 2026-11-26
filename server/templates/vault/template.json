@@ -1,7 +1,7 @@
 {
   "name": "Vault",
-  "description": "Folder of linked Markdown notes with live preview, KaTeX math and a quick guide.",
-  "mainFile": "Welcome.md",
+  "description": "An empty folder for Markdown notes that link to each other.",
+  "mainFile": "Untitled.md",
   "engine": "pdflatex",
   "kind": "vault"
 }

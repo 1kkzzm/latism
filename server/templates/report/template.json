@@ -1,6 +1,6 @@
 {
   "name": "Report / Thesis",
-  "description": "Multi-file academic report with framed title page, crest, chapters, figures, and BibTeX.",
+  "description": "Multi-file report with a framed title page, crest, a chapters folder and a bibliography file.",
   "mainFile": "main.tex",
   "engine": "pdflatex"
 }

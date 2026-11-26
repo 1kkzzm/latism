@@ -1,6 +1,6 @@
 {
   "name": "Article",
-  "description": "Clean single-file article with abstract, math, cross-references, and a booktabs table.",
+  "description": "Single-file article: title, abstract and a first section, ready to write.",
   "mainFile": "main.tex",
   "engine": "pdflatex"
 }

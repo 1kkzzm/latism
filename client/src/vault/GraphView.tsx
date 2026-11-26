@@ -61,6 +61,35 @@ const MAX_ZOOM = 4;
 const TOP = 56; // room for the options bar
 const BOTTOM = 40; // and the legend
 
+/** A 3x3 rotation matrix, row-major. */
+type Mat3 = [number, number, number, number, number, number, number, number, number];
+
+/** Rotation about the screen's vertical (y) axis, then horizontal (x) axis. */
+function screenRotation(ay: number, ax: number): Mat3 {
+  const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax);
+  // Rx(ax) * Ry(ay)
+  return [cy, 0, sy, sx * sy, cx, -sx * cy, -cx * sy, sx, cx * cy];
+}
+
+function mul(a: Mat3, b: Mat3): Mat3 {
+  const o = new Array(9).fill(0) as Mat3;
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) o[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c];
+  return o;
+}
+
+/** Re-orthonormalises a rotation so rounding never skews it after many small turns. */
+function orthonormal(m: Mat3): Mat3 {
+  let [a0, a1, a2] = [m[0], m[1], m[2]];
+  let n = Math.hypot(a0, a1, a2) || 1;
+  a0 /= n; a1 /= n; a2 /= n;
+  let [b0, b1, b2] = [m[3], m[4], m[5]];
+  const d = a0 * b0 + a1 * b1 + a2 * b2;
+  b0 -= d * a0; b1 -= d * a1; b2 -= d * a2;
+  n = Math.hypot(b0, b1, b2) || 1;
+  b0 /= n; b1 /= n; b2 /= n;
+  return [a0, a1, a2, b0, b1, b2, a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0];
+}
+
 const rgb = (c: Rgb, a = 1) => `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${a})`;
 const mix = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t].map(Math.round) as Rgb;
 const WHITE: Rgb = [255, 255, 255];
@@ -211,7 +240,7 @@ export function GraphView({
   const view = useRef({ nodes: [] as GraphNode[], links: [] as GraphLink[] });
   /** 2D: pan and zoom. 3D: orbit angles, zoom and pan. */
   const cam2 = useRef({ x: 0, y: 0, k: 1 });
-  const cam3 = useRef({ yaw: 0.6, pitch: -0.35, zoom: 1, x: 0, y: 0, focal: 600 });
+  const cam3 = useRef({ m: screenRotation(-0.6, -0.4), zoom: 1, x: 0, y: 0, focal: 600, radius: 200 });
   const size = useRef({ w: 0, h: 0, dpr: 1 });
   const hover = useRef<GraphNode | null>(null);
   const projected = useRef(new Map<GraphNode, Projected>());
@@ -238,19 +267,23 @@ export function GraphView({
 
   /** Rotates a point by the 3D camera; returns [x, y, z] with z growing away from the viewer. */
   const rotate = (x: number, y: number, z: number): [number, number, number] => {
-    const { yaw, pitch } = cam3.current;
-    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const x1 = x * cy + z * sy;
-    const z1 = -x * sy + z * cy;
-    return [x1, y * cp - z1 * sp, y * sp + z1 * cp];
+    const m = cam3.current.m;
+    return [m[0] * x + m[1] * y + m[2] * z, m[3] * x + m[4] * y + m[5] * z, m[6] * x + m[7] * y + m[8] * z];
   };
 
-  const project = (n: GraphNode, w: number, h: number) => {
+  /** Turns the view about the screen axes: drag right turns the front to the right, drag down turns it down. */
+  const turn = (dx: number, dy: number) => {
     const c = cam3.current;
-    const [rx, ry, rz] = rotate(n.x ?? 0, n.y ?? 0, n.z ?? 0);
+    c.m = orthonormal(mul(screenRotation(-dx, dy), c.m));
+  };
+
+  const projectPoint = (x: number, y: number, z: number, w: number, h: number) => {
+    const c = cam3.current;
+    const [rx, ry, rz] = rotate(x, y, z);
     const s = c.focal / Math.max(c.focal * 0.15, c.focal + rz);
     return { sx: w / 2 + c.x + rx * s * c.zoom, sy: (h + TOP - BOTTOM) / 2 + c.y + ry * s * c.zoom, s, rz };
   };
+  const project = (n: GraphNode, w: number, h: number) => projectPoint(n.x ?? 0, n.y ?? 0, n.z ?? 0, w, h);
 
   const draw = () => {
     frame.current = 0;
@@ -273,7 +306,7 @@ export function GraphView({
     // The 3D view turns slowly on its own until someone hovers, drags or asks it to stop.
     if (m === '3d' && spinOn && !hov && !gesture.current && now > spinPausedUntil.current && !reducedMotion()) {
       const dt = lastSpin.current ? Math.min(64, now - lastSpin.current) : 16;
-      cam3.current.yaw += dt * 0.00012;
+      turn(dt * 0.00012, 0);
       lastSpin.current = now;
       requestDraw();
     } else {
@@ -315,6 +348,28 @@ export function GraphView({
         zMax = Math.max(zMax, pr.rz);
       }
       const span = Math.max(1, zMax - zMin);
+
+      // A lattice of dots around the graph that turns with it, the 3D version of the 2D grid:
+      // near dots are larger and darker, far ones fade, so the space itself reads as depth.
+      const L = cam3.current.radius * 1.35;
+      const N = 9;
+      const step = (2 * L) / (N - 1);
+      for (let i = 0; i < N; i++) {
+        for (let j = 0; j < N; j++) {
+          for (let k = 0; k < N; k++) {
+            const pt = projectPoint(-L + i * step, -L + j * step, -L + k * step, w, h);
+            if (pt.sx < -4 || pt.sx > w + 4 || pt.sy < -4 || pt.sy > h + 4) continue;
+            const near = Math.max(0, Math.min(1, 0.5 - pt.rz / (2 * L)));
+            const a = (0.14 + near * 0.46) * grow;
+            const r = Math.min(1.8, Math.max(0.6, 0.9 * pt.s * Math.min(1.3, cam3.current.zoom)));
+            ctx.fillStyle = rgb(p.edge, a);
+            ctx.beginPath();
+            ctx.arc(pt.sx, pt.sy, r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
       for (const [n, pr] of raw) {
         proj.set(n, { sx: pr.sx, sy: pr.sy, sr: n.r * pr.s * Math.sqrt(cam3.current.zoom) * grow, fog: (pr.rz - zMin) / span, depth: pr.rz });
       }
@@ -472,7 +527,9 @@ export function GraphView({
     const { nodes } = view.current;
     const { w, h } = size.current;
     if (!nodes.length || !w || !h) return;
-    const ease = <T extends Record<string, number>>(target: T, to: Partial<T>) => {
+    /** Moves the numeric camera fields in `to` there, eased unless motion is reduced. */
+    const ease = (camera: object, to: Record<string, number>) => {
+      const target = camera as Record<string, number>;
       if (!animate || reducedMotion()) {
         Object.assign(target, to);
         requestDraw();
@@ -483,7 +540,7 @@ export function GraphView({
       const step = (now: number) => {
         const t = Math.min(1, (now - start) / 320);
         const e = 1 - Math.pow(1 - t, 3);
-        for (const key of Object.keys(to) as (keyof T)[]) (target[key] as number) = begin[key] + ((to[key] as number) - begin[key]) * e;
+        for (const key of Object.keys(to)) target[key] = begin[key] + (to[key] - begin[key]) * e;
         draw();
         if (t < 1) requestAnimationFrame(step);
       };
@@ -497,7 +554,8 @@ export function GraphView({
       cz /= nodes.length;
       let R = 40;
       for (const n of nodes) R = Math.max(R, Math.hypot((n.x ?? 0) - cx, (n.y ?? 0) - cy, (n.z ?? 0) - cz) + n.r);
-      cam3.current.focal = R * 3;
+      cam3.current.focal = R * 2.2;
+      cam3.current.radius = R;
       const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min(w - (w < 600 ? 24 : 80), h - TOP - BOTTOM - 40) / 2 / (R * 0.98)));
       ease(cam3.current, { zoom, x: 0, y: 0 });
       return;
@@ -702,13 +760,11 @@ export function GraphView({
     const s = c.focal / Math.max(c.focal * 0.15, c.focal + rz);
     const rx = (x - w / 2 - c.x) / (s * c.zoom);
     const ry = (y - (h + TOP - BOTTOM) / 2 - c.y) / (s * c.zoom);
-    // Undo the pitch, then the yaw.
-    const cp = Math.cos(c.pitch), sp = Math.sin(c.pitch), cy = Math.cos(c.yaw), sy = Math.sin(c.yaw);
-    const y0 = ry * cp + rz * sp;
-    const z1 = -ry * sp + rz * cp;
-    n.fx = rx * cy - z1 * sy;
-    n.fy = y0;
-    n.fz = rx * sy + z1 * cy;
+    // The inverse of a rotation is its transpose.
+    const m = c.m;
+    n.fx = m[0] * rx + m[3] * ry + m[6] * rz;
+    n.fy = m[1] * rx + m[4] * ry + m[7] * rz;
+    n.fz = m[2] * rx + m[5] * ry + m[8] * rz;
   };
 
   const showCard = (n: GraphNode | null) => {
@@ -774,9 +830,7 @@ export function GraphView({
         c.x += dx;
         c.y += dy;
       } else {
-        const c = cam3.current;
-        c.yaw += dx * 0.006;
-        c.pitch = Math.max(-1.45, Math.min(1.45, c.pitch + dy * 0.006));
+        turn(dx * 0.006, dy * 0.006);
       }
       spinPausedUntil.current = performance.now() + 2500;
       canvas.current!.style.cursor = 'grabbing';

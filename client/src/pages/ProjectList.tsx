@@ -1127,7 +1127,7 @@ function GuideDialog({ onClose }: { onClose: () => void }) {
             <li><kbd>Ctrl</kbd>+<kbd>O</kbd> — Quick switcher to jump to or create any note</li>
             <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> — Accent-insensitive search across all files</li>
             <li><code>[[</code> — Link notes (accent-insensitive) with live backlinks &amp; whole-project outline</li>
-            <li><b>Export to LaTeX</b> — Turn any vault note + images into a LaTeX project (icon in row or editor header)</li>
+            <li><b>Export to LaTeX</b> — Turn any vault note + images into a LaTeX project (row icon, or the ⋯ menu in a note)</li>
             <li><b>History</b> — Bookmark snapshots, compare line diffs, and safely restore files or whole projects</li>
             <li>Star/pin important projects, filter or sort, and switch between List &amp; Grid views</li>
           </ul>

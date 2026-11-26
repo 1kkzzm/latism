@@ -249,7 +249,7 @@ export async function createProjectFromFiles(
   if (kind === 'vault') {
     // A vault has no main file; remember a note to open first.
     const notes = files.map((f) => f.path).filter((p) => /\.md$/i.test(p));
-    const first = notes.sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b))[0] ?? 'Welcome.md';
+    const first = notes.sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b))[0] ?? 'Untitled.md';
     const meta = await initProject(name, first, 'pdflatex', owner, 'vault');
     await writeImported(meta.id, files);
     return meta;
