@@ -60,15 +60,19 @@ export interface AgentDone {
   ok: boolean;
 }
 
-/** Agents are forgotten this long after their last action. */
-const AGENT_FORGET_MS = 15 * 60_000;
+/** Idle agents are forgotten this long after finishing; stuck active calls fall back after 15m. */
+const AGENT_FORGET_MS = 2 * 60_000;
+const AGENT_STUCK_MS = 15 * 60_000;
 const agents = new Map<string, Map<string, AgentStatus>>();
 
 function currentAgents(projectId: string): AgentStatus[] {
   const list = agents.get(projectId);
   if (!list) return [];
   const now = Date.now();
-  for (const [id, a] of list) if (now - a.at > AGENT_FORGET_MS) list.delete(id);
+  for (const [id, a] of list) {
+    const ttl = a.working ? AGENT_STUCK_MS : AGENT_FORGET_MS;
+    if (now - a.at > ttl) list.delete(id);
+  }
   if (!list.size) agents.delete(projectId);
   return [...list.values()];
 }

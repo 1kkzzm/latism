@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { AgentDone, AgentStatus } from '../useProjectEvents';
 
 /** An agent with nothing running is no longer shown this long after its last action (the server forgets it too). */
-const SHOWN_MS = 15 * 60_000;
+const SHOWN_MS = 2 * 60_000;
 
 const base = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
@@ -61,13 +61,25 @@ export function AgentChips({ agents }: { agents: AgentStatus[] }) {
   const [now, setNow] = useState(() => Date.now());
   const shown = agents.filter((a) => a.working || now - a.at < SHOWN_MS).sort((a, b) => b.at - a.at);
   const working = shown.some((a) => a.working);
-  // The elapsed time counts up every second while something runs.
+  const nextExpiry = shown.reduce<number | null>(
+    (min, a) => (a.working ? min : min === null ? a.at + SHOWN_MS : Math.min(min, a.at + SHOWN_MS)),
+    null,
+  );
+
   useEffect(() => {
     setNow(Date.now());
-    if (!working) return;
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [working, agents]);
+  }, [agents]);
+
+  // Tick every second while active, or schedule an exact wakeup to hide idle chips after 2 minutes.
+  useEffect(() => {
+    if (working) {
+      const t = window.setInterval(() => setNow(Date.now()), 1000);
+      return () => window.clearInterval(t);
+    }
+    if (nextExpiry === null) return;
+    const t = window.setTimeout(() => setNow(Date.now()), Math.max(0, nextExpiry - Date.now()) + 50);
+    return () => window.clearTimeout(t);
+  }, [working, nextExpiry]);
 
   if (!shown.length) return null;
   return (
