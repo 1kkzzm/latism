@@ -11,6 +11,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   getDocument,
   GlobalWorkerOptions,
@@ -358,6 +359,548 @@ function basePdfIdentity(url: string | null): string | null {
   return rest ? `${base}?${rest}` : base;
 }
 
+function formatTimer(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+interface PresentationProps {
+  doc: PDFDocumentProxy;
+  sizes: { w: number; h: number }[];
+  initialSlide: number;
+  onClose: (exitSlide: number) => void;
+}
+
+function PresentationOverlay({ doc, sizes, initialSlide, onClose }: PresentationProps) {
+  const total = sizes.length;
+  const clampSlide = useCallback((n: number) => Math.min(total, Math.max(1, Math.round(n))), [total]);
+  const [slide, setSlide] = useState(() => clampSlide(initialSlide));
+  const [slideInput, setSlideInput] = useState(() => String(clampSlide(initialSlide)));
+  const [stageSize, setStageSize] = useState({ w: window.innerWidth, h: window.innerHeight });
+  const [blackout, setBlackout] = useState(false);
+  const [laser, setLaser] = useState(false);
+  const [laserPos, setLaserPos] = useState<{ x: number; y: number } | null>(null);
+  const [hudVisible, setHudVisible] = useState(true);
+  const [hudPinned, setHudPinned] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const slideInputRef = useRef<HTMLInputElement>(null);
+  const pageCacheRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  const hideTimerRef = useRef<number | null>(null);
+  const wheelLockRef = useRef(0);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const lastTouchNavRef = useRef(0);
+  const manualFullscreenRef = useRef(false);
+  const slideRef = useRef(slide);
+  slideRef.current = slide;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    setSlideInput(String(slide));
+  }, [slide]);
+
+  const wakeHud = useCallback(() => {
+    setHudVisible(true);
+    if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = window.setTimeout(() => {
+      setHudVisible(false);
+    }, 2400);
+  }, []);
+
+  useEffect(() => {
+    wakeHud();
+    return () => {
+      if (hideTimerRef.current !== null) window.clearTimeout(hideTimerRef.current);
+    };
+  }, [wakeHud]);
+
+  useEffect(() => {
+    rootRef.current?.focus({ preventScroll: true });
+    const id = window.setInterval(() => setElapsed((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      setStageSize({ w: Math.max(1, r.width), h: Math.max(1, r.height) });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    let entered = false;
+    let disposed = false;
+    const tryFullscreen = async () => {
+      try {
+        if (el.requestFullscreen) {
+          await el.requestFullscreen();
+          if (disposed) {
+            if (document.fullscreenElement === el) {
+              document.exitFullscreen().catch(() => {});
+            }
+            return;
+          }
+          entered = true;
+          setIsFullscreen(true);
+        }
+      } catch {
+        if (!disposed) setIsFullscreen(false);
+      }
+    };
+    void tryFullscreen();
+
+    const onFsChange = () => {
+      const active = document.fullscreenElement === el;
+      setIsFullscreen(active);
+      if (!active) {
+        if (manualFullscreenRef.current) {
+          manualFullscreenRef.current = false;
+          return;
+        }
+        if (entered) {
+          onCloseRef.current(slideRef.current);
+        }
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      disposed = true;
+      document.removeEventListener('fullscreenchange', onFsChange);
+      if (document.fullscreenElement === el) {
+        manualFullscreenRef.current = true;
+        document.exitFullscreen().catch(() => {});
+      }
+    };
+  }, []);
+
+  const exitPresentation = useCallback(() => {
+    const el = rootRef.current;
+    if (el && document.fullscreenElement === el) {
+      manualFullscreenRef.current = true;
+      document.exitFullscreen().catch(() => {});
+    }
+    onCloseRef.current(slideRef.current);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    if (document.fullscreenElement === el) {
+      manualFullscreenRef.current = true;
+      document.exitFullscreen().catch(() => {});
+    } else if (el.requestFullscreen) {
+      el.requestFullscreen().catch(() => {});
+    }
+  }, []);
+
+  const goSlide = useCallback(
+    (next: number) => {
+      setBlackout(false);
+      setSlide((prev) => {
+        const clamped = clampSlide(next);
+        return clamped === prev ? prev : clamped;
+      });
+      wakeHud();
+    },
+    [clampSlide, wakeHud],
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA';
+      if (inInput) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          const val = (target as HTMLInputElement).value.trim();
+          target.blur();
+          rootRef.current?.focus({ preventScroll: true });
+          if (val === '' || val === String(slideRef.current)) {
+            exitPresentation();
+          } else {
+            setSlideInput(String(slideRef.current));
+          }
+        }
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      switch (e.key) {
+        case 'ArrowRight':
+        case 'ArrowDown':
+        case 'PageDown':
+        case ' ':
+        case 'Enter':
+        case 'n':
+        case 'N':
+          e.preventDefault();
+          e.stopPropagation();
+          goSlide(slideRef.current + 1);
+          break;
+        case 'ArrowLeft':
+        case 'ArrowUp':
+        case 'PageUp':
+        case 'Backspace':
+        case 'p':
+        case 'P':
+          e.preventDefault();
+          e.stopPropagation();
+          goSlide(slideRef.current - 1);
+          break;
+        case 'Home':
+          e.preventDefault();
+          e.stopPropagation();
+          goSlide(1);
+          break;
+        case 'End':
+          e.preventDefault();
+          e.stopPropagation();
+          goSlide(total);
+          break;
+        case 'b':
+        case 'B':
+        case '.':
+          e.preventDefault();
+          e.stopPropagation();
+          setBlackout((v) => !v);
+          wakeHud();
+          break;
+        case 'l':
+        case 'L':
+          e.preventDefault();
+          e.stopPropagation();
+          setLaser((v) => {
+            if (v) setLaserPos(null);
+            return !v;
+          });
+          wakeHud();
+          break;
+        case 'f':
+        case 'F':
+          e.preventDefault();
+          e.stopPropagation();
+          toggleFullscreen();
+          wakeHud();
+          break;
+        case 'Escape':
+          e.preventDefault();
+          e.stopPropagation();
+          exitPresentation();
+          break;
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [exitPresentation, goSlide, toggleFullscreen, total, wakeHud]);
+
+  useEffect(() => {
+    pageCacheRef.current.clear();
+  }, [doc]);
+
+  const pageSize = sizes[slide - 1] ?? { w: 612, h: 792 };
+  const pad = stageSize.w < 640 ? 12 : 36;
+  const fitScale = Math.max(0.1, Math.min((stageSize.w - pad) / pageSize.w, (stageSize.h - pad) / pageSize.h));
+  const cssW = Math.max(1, Math.round(pageSize.w * fitScale));
+  const cssH = Math.max(1, Math.round(pageSize.h * fitScale));
+
+  useEffect(() => {
+    let cancelled = false;
+    const tasks: RenderTask[] = [];
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+
+    const renderToOffscreen = async (pageNum: number): Promise<HTMLCanvasElement | null> => {
+      if (pageNum < 1 || pageNum > total) return null;
+      const sz = sizes[pageNum - 1] ?? pageSize;
+      const pPad = stageSize.w < 640 ? 12 : 36;
+      const pFit = Math.max(0.1, Math.min((stageSize.w - pPad) / sz.w, (stageSize.h - pPad) / sz.h));
+      const viewportSize = pageViewportSize(sz, pFit * dpr);
+      const key = `${pageNum}@${viewportSize.w}x${viewportSize.h}`;
+      const existing = pageCacheRef.current.get(key);
+      if (existing) {
+        pageCacheRef.current.delete(key);
+        pageCacheRef.current.set(key, existing);
+        return existing;
+      }
+
+      const page = await doc.getPage(pageNum);
+      if (cancelled) return null;
+      const viewport = page.getViewport({ scale: pFit * dpr });
+      const offscreen = document.createElement('canvas');
+      offscreen.width = Math.max(1, Math.floor(viewport.width));
+      offscreen.height = Math.max(1, Math.floor(viewport.height));
+      const task = page.render({ canvas: offscreen, viewport });
+      tasks.push(task);
+      try {
+        await task.promise;
+      } catch (err) {
+        if ((err as { name?: string })?.name === 'RenderingCancelledException') return null;
+        throw err;
+      }
+      if (cancelled) return null;
+      if (pageCacheRef.current.size >= 7) {
+        const oldestKey = pageCacheRef.current.keys().next().value;
+        if (oldestKey !== undefined) pageCacheRef.current.delete(oldestKey);
+      }
+      pageCacheRef.current.set(key, offscreen);
+      return offscreen;
+    };
+
+    const paintVisible = (src: HTMLCanvasElement) => {
+      const target = canvasRef.current;
+      if (!target || cancelled) return;
+      if (target.width !== src.width) target.width = src.width;
+      if (target.height !== src.height) target.height = src.height;
+      const tCtx = target.getContext('2d');
+      if (!tCtx) return;
+      tCtx.fillStyle = '#ffffff';
+      tCtx.fillRect(0, 0, target.width, target.height);
+      tCtx.drawImage(src, 0, 0);
+    };
+
+    const run = async () => {
+      try {
+        const rendered = await renderToOffscreen(slide);
+        if (!rendered || cancelled) return;
+        paintVisible(rendered);
+        if (slide + 1 <= total && !cancelled) await renderToOffscreen(slide + 1);
+        if (slide - 1 >= 1 && !cancelled) await renderToOffscreen(slide - 1);
+      } catch {
+        /* ignore transient cancel / render failures */
+      }
+    };
+    void run();
+
+    return () => {
+      cancelled = true;
+      for (const t of tasks) t.cancel();
+    };
+  }, [doc, pageSize, sizes, slide, stageSize.h, stageSize.w, total]);
+
+  const jumpSlideInput = () => {
+    const parsed = parseInt(slideInput, 10);
+    if (!Number.isFinite(parsed)) {
+      setSlideInput(String(slide));
+    } else {
+      goSlide(parsed);
+    }
+    slideInputRef.current?.blur();
+    rootRef.current?.focus({ preventScroll: true });
+  };
+
+  return createPortal(
+    <div
+      ref={rootRef}
+      tabIndex={-1}
+      className={`present-overlay${laser ? ' laser-mode' : ''}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Slide presentation"
+      onPointerMove={(e) => {
+        wakeHud();
+        if (laser) setLaserPos({ x: e.clientX, y: e.clientY });
+      }}
+      onPointerLeave={() => {
+        if (laser) setLaserPos(null);
+      }}
+      onWheel={(e) => {
+        const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        if (Math.abs(delta) < 20) return;
+        const now = performance.now();
+        if (now - wheelLockRef.current < 220) return;
+        wheelLockRef.current = now;
+        goSlide(slide + (delta > 0 ? 1 : -1));
+      }}
+    >
+      <div
+        ref={stageRef}
+        className="present-stage"
+        onClick={(e) => {
+          if (laser) return;
+          if (performance.now() - lastTouchNavRef.current < 450) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+          goSlide(slide + (relX < 0.25 ? -1 : 1));
+        }}
+        onTouchStart={(e) => {
+          if (e.touches.length === 1) {
+            touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+          }
+        }}
+        onTouchEnd={(e) => {
+          const start = touchStartRef.current;
+          touchStartRef.current = null;
+          if (!start || e.changedTouches.length !== 1) return;
+          const dx = e.changedTouches[0].clientX - start.x;
+          const dy = e.changedTouches[0].clientY - start.y;
+          if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+            lastTouchNavRef.current = performance.now();
+            goSlide(slide + (dx < 0 ? 1 : -1));
+          }
+        }}
+      >
+        <div className="present-slide-frame" style={{ width: cssW, height: cssH }}>
+          <canvas ref={canvasRef} className="present-canvas" style={{ width: cssW, height: cssH }} />
+        </div>
+      </div>
+
+      {blackout && (
+        <div
+          className="present-blackout"
+          onClick={(e) => {
+            e.stopPropagation();
+            setBlackout(false);
+            wakeHud();
+          }}
+        >
+          <span>Blackout · Press B or click to resume</span>
+        </div>
+      )}
+
+      {laser && laserPos && (
+        <div className="present-laser" aria-hidden="true" style={{ left: laserPos.x, top: laserPos.y }} />
+      )}
+
+      <div
+        className={`present-hud${hudVisible || hudPinned ? ' visible' : ''}`}
+        onClick={(e) => e.stopPropagation()}
+        onMouseEnter={() => setHudPinned(true)}
+        onMouseLeave={() => {
+          setHudPinned(false);
+          wakeHud();
+        }}
+      >
+        <button
+          type="button"
+          className="present-btn"
+          aria-label="Previous slide"
+          title="Previous slide (←)"
+          disabled={slide <= 1}
+          onClick={() => goSlide(slide - 1)}
+        >
+          <Icon name="chevronLeft" size={15} />
+        </button>
+        <form
+          className="present-page-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            jumpSlideInput();
+          }}
+        >
+          <input
+            ref={slideInputRef}
+            className="present-page-input tabular"
+            type="text"
+            inputMode="numeric"
+            aria-label="Slide number"
+            value={slideInput}
+            onChange={(e) => setSlideInput(e.target.value.replace(/[^\d]/g, ''))}
+            onFocus={(e) => {
+              setHudPinned(true);
+              e.currentTarget.select();
+            }}
+            onBlur={() => {
+              setHudPinned(false);
+              setSlideInput(String(slide));
+              wakeHud();
+            }}
+          />
+          <span className="present-page-total tabular">/ {total}</span>
+        </form>
+        <button
+          type="button"
+          className="present-btn"
+          aria-label="Next slide"
+          title="Next slide (→)"
+          disabled={slide >= total}
+          onClick={() => goSlide(slide + 1)}
+        >
+          <Icon name="chevronRight" size={15} />
+        </button>
+
+        <span className="present-sep" aria-hidden="true" />
+
+        <button
+          type="button"
+          className="present-timer tabular"
+          title="Elapsed time (click to reset)"
+          onClick={() => setElapsed(0)}
+        >
+          {formatTimer(elapsed)}
+        </button>
+
+        <span className="present-sep" aria-hidden="true" />
+
+        <button
+          type="button"
+          className={`present-btn${laser ? ' active' : ''}`}
+          aria-label="Laser pointer"
+          aria-pressed={laser}
+          title="Laser pointer (L)"
+          onClick={() => {
+            setLaser((v) => {
+              if (v) setLaserPos(null);
+              return !v;
+            });
+          }}
+        >
+          <span className="present-laser-dot" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className={`present-btn${blackout ? ' active' : ''}`}
+          aria-label="Black screen"
+          aria-pressed={blackout}
+          title="Black screen (B)"
+          onClick={() => setBlackout((v) => !v)}
+        >
+          B
+        </button>
+        <button
+          type="button"
+          className="present-btn"
+          aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+          title={isFullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}
+          onClick={toggleFullscreen}
+        >
+          <Icon name={isFullscreen ? 'minimize' : 'maximize'} size={14} />
+        </button>
+        <button
+          type="button"
+          className="present-btn"
+          aria-label="Exit presentation"
+          title="Exit presentation (Esc)"
+          onClick={exitPresentation}
+        >
+          <Icon name="close" size={14} />
+        </button>
+      </div>
+
+      <div className="present-progress" aria-hidden="true">
+        <div className="present-progress-fill" style={{ width: `${(slide / Math.max(1, total)) * 100}%` }} />
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+function pageViewportSize(sz: { w: number; h: number }, scale: number) {
+  return { w: Math.max(1, Math.floor(sz.w * scale)), h: Math.max(1, Math.floor(sz.h * scale)) };
+}
+
 export const PdfViewer = memo(function PdfViewer({
   url,
   highlight = null,
@@ -382,6 +925,7 @@ export const PdfViewer = memo(function PdfViewer({
   const [findQuery, setFindQuery] = useState('');
   const [findHits, setFindHits] = useState<FindHit[]>([]);
   const [findActive, setFindActive] = useState(0);
+  const [presenting, setPresenting] = useState(false);
   const pageTextCache = useRef<WeakMap<PDFDocumentProxy, Map<number, string>>>(new WeakMap());
   const scrollRatio = useRef(0);
   const lastScrollRatioRef = useRef(0);
@@ -591,9 +1135,14 @@ export const PdfViewer = memo(function PdfViewer({
     const el = scroller.current;
     if (!el || sizes.length === 0) return;
     lastScrollRatioRef.current = el.scrollTop / Math.max(1, el.scrollHeight);
-    const mid = el.scrollTop + el.clientHeight / 3;
+    const maxScroll = el.scrollHeight - el.clientHeight;
     let page = 1;
-    while (page < sizes.length && pageTop(page + 1) <= mid) page++;
+    if (maxScroll > 8 && el.scrollTop >= maxScroll - 4) {
+      page = sizes.length;
+    } else {
+      const mid = el.scrollTop + el.clientHeight / 3;
+      while (page < sizes.length && pageTop(page + 1) <= mid) page++;
+    }
     if (page !== currentPage) setCurrentPage(page);
   };
 
@@ -722,6 +1271,19 @@ export const PdfViewer = memo(function PdfViewer({
     setFindHits([]);
   };
 
+  const goToPage = (rawPage: number, smooth = true) => {
+    if (!ready || !sizes.length) return;
+    const target = Math.min(sizes.length, Math.max(1, Math.round(rawPage)));
+    setCurrentPage(target);
+    setPageInput(String(target));
+    if (scroller.current) {
+      scroller.current.scrollTo({
+        top: pageTop(target) - PAGE_GAP,
+        behavior: smooth && !reducedMotion() ? 'smooth' : 'auto',
+      });
+    }
+  };
+
   const jumpToPageInput = () => {
     if (!ready || !scroller.current) return;
     const parsed = parseInt(pageInput, 10);
@@ -729,13 +1291,7 @@ export const PdfViewer = memo(function PdfViewer({
       setPageInput(String(safePage));
       return;
     }
-    const target = Math.min(sizes.length, Math.max(1, parsed));
-    setCurrentPage(target);
-    setPageInput(String(target));
-    scroller.current.scrollTo({
-      top: pageTop(target) - PAGE_GAP,
-      behavior: reducedMotion() ? 'auto' : 'smooth',
-    });
+    goToPage(parsed);
   };
 
   const handleOpenLink = useCallback(
@@ -792,82 +1348,159 @@ export const PdfViewer = memo(function PdfViewer({
   return (
     <div className="pdf-viewer" ref={viewerRef}>
       <div className="pane-toolbar pdf-toolbar">
-        {toolbarStart}
-        <span className="spacer" />
-        <div className="zoom-group" role="group" aria-label="Zoom">
-          <button className="icon-btn" aria-label="Zoom out" title="Zoom out (Ctrl + wheel)" onClick={() => step(-1)} disabled={!ready}>
-            <Icon name="minus" size={14} />
-          </button>
-          <span className="pdf-zoom tabular" aria-live="polite">{ready ? `${Math.round(scale * 100)}%` : '–'}</span>
-          <button className="icon-btn" aria-label="Zoom in" title="Zoom in (Ctrl + wheel)" onClick={() => step(1)} disabled={!ready}>
-            <Icon name="plus" size={14} />
-          </button>
-          <button
-            className={`btn-small ${zoom === 'fit' ? 'active' : ''}`}
-            aria-pressed={zoom === 'fit'}
-            onClick={() => setZoom('fit')}
-            disabled={!ready}
-            title="Fit page width"
-          >
-            Fit width
-          </button>
-          <button
-            className={`btn-small ${zoom === 'page' ? 'active' : ''}`}
-            aria-pressed={zoom === 'page'}
-            onClick={() => setZoom('page')}
-            disabled={!ready}
-            title="Fit entire page"
-          >
-            Page
-          </button>
-        </div>
-        <button
-          type="button"
-          className={`icon-btn ${findOpen ? 'active' : ''}`}
-          aria-label="Find in PDF (Ctrl+F)"
-          aria-pressed={findOpen}
-          title="Find in PDF (Ctrl+F when focused in PDF)"
-          disabled={!ready}
-          onClick={() => {
-            if (findOpen) {
-              closeFind();
-            } else {
-              setFindOpen(true);
-              requestAnimationFrame(() => findInputRef.current?.focus());
-            }
-          }}
-        >
-          <Icon name="search" size={14} />
-        </button>
-        {ready && (
-          <form
-            className="pdf-pages pdf-page-jump"
-            onSubmit={(e) => {
-              e.preventDefault();
-              jumpToPageInput();
-            }}
-          >
-            <input
-              className="pdf-page-input tabular"
-              type="text"
-              inputMode="numeric"
-              aria-label="Page number"
-              title="Jump to page"
-              value={pageInput}
-              onChange={(e) => setPageInput(e.target.value.replace(/[^\d]/g, ''))}
-              onFocus={(e) => e.currentTarget.select()}
-              onBlur={() => setPageInput(String(safePage))}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setPageInput(String(safePage));
-                  e.currentTarget.blur();
+        <div className="pdf-toolbar-start">{toolbarStart}</div>
+        <div className="pdf-toolbar-controls">
+          <div className="pdf-capsule pdf-page-group" role="group" aria-label="Page navigation">
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Previous page"
+              title="Previous page"
+              onClick={() => goToPage(safePage - 1)}
+              disabled={!ready || safePage <= 1}
+            >
+              <Icon name="chevronLeft" size={14} />
+            </button>
+            <form
+              className="pdf-page-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                jumpToPageInput();
+              }}
+            >
+              <input
+                className="pdf-page-input tabular"
+                type="text"
+                inputMode="numeric"
+                aria-label="Page number"
+                title="Jump to page"
+                disabled={!ready}
+                value={ready ? pageInput : '–'}
+                onChange={(e) => setPageInput(e.target.value.replace(/[^\d]/g, ''))}
+                onFocus={(e) => e.currentTarget.select()}
+                onBlur={() => setPageInput(String(safePage))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setPageInput(String(safePage));
+                    e.currentTarget.blur();
+                  }
+                }}
+              />
+              <span className="pdf-page-total tabular">/ {ready ? sizes.length : '–'}</span>
+            </form>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Next page"
+              title="Next page"
+              onClick={() => goToPage(safePage + 1)}
+              disabled={!ready || safePage >= sizes.length}
+            >
+              <Icon name="chevronRight" size={14} />
+            </button>
+          </div>
+
+          <div className="pdf-capsule zoom-group" role="group" aria-label="Zoom">
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Zoom out"
+              title="Zoom out (Ctrl + wheel)"
+              onClick={() => step(-1)}
+              disabled={!ready}
+            >
+              <Icon name="minus" size={14} />
+            </button>
+            <button
+              type="button"
+              className="pdf-zoom tabular"
+              aria-live="polite"
+              title="Reset zoom to fit width"
+              onClick={() => setZoom('fit')}
+              disabled={!ready}
+            >
+              {ready ? `${Math.round(scale * 100)}%` : '–'}
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Zoom in"
+              title="Zoom in (Ctrl + wheel)"
+              onClick={() => step(1)}
+              disabled={!ready}
+            >
+              <Icon name="plus" size={14} />
+            </button>
+            <span className="pdf-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className={`icon-btn ${zoom === 'fit' ? 'active' : ''}`}
+              aria-label="Fit width"
+              aria-pressed={zoom === 'fit'}
+              onClick={() => setZoom('fit')}
+              disabled={!ready}
+              title="Fit page width"
+            >
+              <Icon name="fitWidth" size={14} />
+            </button>
+            <button
+              type="button"
+              className={`icon-btn ${zoom === 'page' ? 'active' : ''}`}
+              aria-label="Fit page"
+              aria-pressed={zoom === 'page'}
+              onClick={() => setZoom('page')}
+              disabled={!ready}
+              title="Fit entire page"
+            >
+              <Icon name="fitPage" size={14} />
+            </button>
+          </div>
+
+          <div className="pdf-capsule pdf-action-group" role="group" aria-label="PDF tools">
+            <button
+              type="button"
+              className={`icon-btn ${findOpen ? 'active' : ''}`}
+              aria-label="Find in PDF (Ctrl+F)"
+              aria-pressed={findOpen}
+              title="Find in PDF (Ctrl+F when focused in PDF)"
+              disabled={!ready}
+              onClick={() => {
+                if (findOpen) {
+                  closeFind();
+                } else {
+                  setFindOpen(true);
+                  requestAnimationFrame(() => findInputRef.current?.focus());
                 }
               }}
-            />
-            <span className="muted small tabular">/ {sizes.length}</span>
-          </form>
-        )}
+            >
+              <Icon name="search" size={14} />
+            </button>
+            <span className="pdf-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className="pdf-present-btn"
+              aria-label="Present slides"
+              title="Present slides (fullscreen)"
+              disabled={!ready || sizes.length === 0}
+              onClick={() => setPresenting(true)}
+            >
+              <Icon name="present" size={14} />
+              <span className="present-btn-label">Present</span>
+            </button>
+          </div>
+        </div>
       </div>
+      {presenting && ready && doc && (
+        <PresentationOverlay
+          doc={doc}
+          sizes={sizes}
+          initialSlide={safePage}
+          onClose={(exitSlide) => {
+            setPresenting(false);
+            goToPage(exitSlide, false);
+          }}
+        />
+      )}
       {findOpen && (
         <div className="pdf-findbar" role="search" aria-label="Find in PDF">
           <Icon name="search" size={14} className="muted" />

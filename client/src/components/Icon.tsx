@@ -139,6 +139,24 @@ const PATHS = {
       <path d="M3.5 4v4.5H8M12 7.5v5l3.2 2" />
     </>
   ),
+  chevronLeft: <path d="M15 6l-6 6 6 6" />,
+  fitWidth: (
+    <path d="M4 5v14M20 5v14M7 12h10M9.5 9.5L7 12l2.5 2.5M14.5 9.5L17 12l-2.5 2.5" />
+  ),
+  fitPage: (
+    <>
+      <rect x="5" y="3.5" width="14" height="17" rx="2" />
+      <path d="M12 7v10M9.5 9.5L12 7l2.5 2.5M9.5 14.5L12 17l2.5-2.5" />
+    </>
+  ),
+  present: (
+    <>
+      <rect x="3" y="4" width="18" height="12" rx="1.8" />
+      <path d="M12 16v4M8.5 20h7M10.5 8l4 2-4 2V8z" />
+    </>
+  ),
+  maximize: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
+  minimize: <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />,
   settings: (
     <>
       <circle cx="12" cy="12" r="3" />
