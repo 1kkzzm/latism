@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../router';
 import {
-  api, AuthExpiredError, canEdit, isImageFile, isPdfFile, isTextFile, pdfDownloadUrl, pdfUrl, rawDownloadUrl, rawUrl, zipUrl,
+  api, AuthExpiredError, canEdit, isImageFile, isMarkdownFile, isPdfFile, isTextFile, pdfDownloadUrl, pdfUrl, rawDownloadUrl, rawUrl, zipUrl,
   type CitationDetail, type CompileEntry, type CompileResult, type Engine, type FileEntry,
   type LabelDetail, type OutlineItem, type ProjectMeta, type SyncTexPosition,
 } from '../api';
@@ -25,9 +25,11 @@ import { GitHubDialog } from '../components/GitHub';
 import { SettingsModal } from '../components/SettingsModal';
 import { SnapshotsDialog } from '../components/Snapshots';
 import { uploadPastedImages } from '../editor/clipboard';
-import { countLatexWords } from '../wordCount';
+import { countLatexWords, countMarkdownWords } from '../wordCount';
 import { nameFromEmail, signInUrl, useSession } from '../session';
 import { displayName, setUserName, useUser } from '../user';
+
+const MarkdownPane = lazy(() => import('../components/MarkdownPane').then((m) => ({ default: m.MarkdownPane })));
 
 const ENGINE_LABEL: Record<Engine, string> = { pdflatex: 'pdfLaTeX', xelatex: 'XeLaTeX', lualatex: 'LuaLaTeX' };
 const AUTO_COMPILE_DELAY = 2000;
@@ -133,6 +135,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const [outlineOpen, setOutlineOpen] = useStored('latex-studio:outline-open', true);
   const [sidebarOpen, setSidebarOpen] = useStored('latism:sidebar-open', true);
   const [pdfOpen, setPdfOpen] = useStored('latism:pdf-open', true);
+  const [mdMode, setMdMode] = useStored<'live' | 'read' | 'source'>('latism:md-mode', 'live');
   const [recentFiles, setRecentFiles] = useStored<string[]>(`latism:project:${projectId}:recent`, []);
   const sidebarOpenRef = useRef(sidebarOpen);
   sidebarOpenRef.current = sidebarOpen;
@@ -452,7 +455,8 @@ export function EditorPage({ projectId }: { projectId: string }) {
 
   const handleText = useCallback((nextText: string) => {
     latestTextRef.current = nextText;
-    setWordStats(countLatexWords(nextText));
+    const isMd = isMarkdownFile(activeRef.current ?? '');
+    setWordStats(isMd ? countMarkdownWords(nextText) : countLatexWords(nextText));
     if (outlineOpenRef.current) setText(nextText);
   }, []);
 
@@ -460,6 +464,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
     cursorRef.current = { line, column };
     setCursorLine((prev) => (prev === line ? prev : line));
   }, []);
+  const handleMarkdownCursor = useCallback((line: number) => handleCursor(line, 0), [handleCursor]);
 
   const recordRecent = useCallback(
     (path: string) => {
@@ -670,12 +675,13 @@ export function EditorPage({ projectId }: { projectId: string }) {
   );
 
   const activeIsText = activeFile !== null && isTextFile(activeFile);
+  const activeIsMd = activeFile !== null && isMarkdownFile(activeFile);
   const activeIsPdf = activeFile !== null && isPdfFile(activeFile);
   const activeFileSize = useMemo(
     () => (activeFile ? files.find((f) => f.path === activeFile && f.type === 'file')?.size : undefined),
     [files, activeFile],
   );
-  const canAssist = !!session.ai && editable && activeIsText && syncStatus === 'synced';
+  const canAssist = !!session.ai && editable && activeIsText && (!activeIsMd || mdMode === 'source') && syncStatus === 'synced';
   const openAssistant = useCallback(() => {
     const target = editorHandle.current?.target();
     if (target) {
@@ -1190,10 +1196,27 @@ export function EditorPage({ projectId }: { projectId: string }) {
                         + DOI / arXiv
                       </button>
                     )}
-                    <button className="btn-small" onClick={forwardSync} disabled={!hasPdf} title="Find the cursor position in the PDF">
-                      <Icon name="locate" size={14} />
-                      Go to PDF
-                    </button>
+                    {activeIsMd && (
+                      <div className="md-mode-group" role="group" aria-label="Markdown view">
+                        {(['live', 'read', 'source'] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            className={mdMode === m ? 'active' : undefined}
+                            aria-pressed={mdMode === m}
+                            onClick={() => setMdMode(m)}
+                          >
+                            {m === 'live' ? 'Live' : m === 'read' ? 'Preview' : 'Source'}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {!activeIsMd && (
+                      <button className="btn-small" onClick={forwardSync} disabled={!hasPdf} title="Find the cursor position in the PDF">
+                        <Icon name="locate" size={14} />
+                        Go to PDF
+                      </button>
+                    )}
                     {canAssist && (
                       <button className="btn-small" onClick={openAssistant} title="Rewrite the selected lines, or the whole file, with AI (Ctrl+K)">
                         <Icon name="sparkle" size={14} />
@@ -1203,7 +1226,25 @@ export function EditorPage({ projectId }: { projectId: string }) {
                   </>
                 )}
               </div>
-              {activeFile && activeIsText ? (
+              {activeFile && activeIsMd && mdMode !== 'source' ? (
+                <Suspense fallback={<div className="editor-loading">Loading Markdown…</div>}>
+                  <MarkdownPane
+                    key={`${activeFile}-${editorNonce}-${editable}`}
+                    projectId={projectId}
+                    path={activeFile}
+                    user={user}
+                    readOnly={!editable}
+                    mode={mdMode}
+                    files={files}
+                    jump={jump}
+                    onText={handleText}
+                    onCursorLine={handleMarkdownCursor}
+                    onStatus={setSyncStatus}
+                    onOpenFile={openFile}
+                    onPasteImages={editable ? pasteImages : undefined}
+                  />
+                </Suspense>
+              ) : activeFile && activeIsText ? (
                 <Editor
                   key={`${editorNonce}-${editable}`}
                   readOnly={!editable}

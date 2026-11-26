@@ -182,6 +182,29 @@ const PATHS = {
       <path d="M8 11V7.5a4 4 0 0 1 8 0V11" />
     </>
   ),
+  fileTex: (
+    <>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+      <path d="M14 3v5h5M9 13h6M12 13v5" />
+    </>
+  ),
+  fileMd: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="M6.5 15V9l2.5 3 2.5-3v6M16.5 9v6M14.5 13l2 2 2-2" />
+    </>
+  ),
+  fileBib: (
+    <path d="M5 4.5A2.5 2.5 0 0 1 7.5 2H19v18H7.5A2.5 2.5 0 0 0 5 22zM5 19.5A2.5 2.5 0 0 1 7.5 17H19M9 7h6M9 11h4" />
+  ),
+  fileImg: (
+    <>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+      <circle cx="9" cy="9.5" r="1.4" fill="currentColor" stroke="none" />
+      <path d="M20.5 15.5l-4.5-4.5-6.5 6.5M12.5 14.5l-2.5-2.5-5 5" />
+    </>
+  ),
+  fileCode: <path d="M8.5 8L4 12l4.5 4M15.5 8L20 12l-4.5 4M13.5 6l-3 12" />,
   refresh: (
     <>
       <path d="M20 11a8 8 0 0 0-14.5-4.5L3 9M3 4.5V9h4.5M4 13a8 8 0 0 0 14.5 4.5L21 15M21 19.5V15h-4.5" />

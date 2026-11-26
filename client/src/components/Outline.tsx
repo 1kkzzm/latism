@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import type { OutlineItem } from '../api';
+import { isMarkdownFile, type OutlineItem } from '../api';
+import { headingsOf } from '../vault/links';
 
 const LEVELS: Record<string, number> = {
   part: 0, chapter: 1, section: 2, subsection: 3, subsubsection: 4, paragraph: 5, frametitle: 3,
@@ -38,7 +39,12 @@ export function Outline({
   onJump: (file: string | null, line: number) => void;
 }) {
   const [scope, setScope] = useState<'file' | 'all'>('all');
-  const localItems = useMemo(() => parseOutline(text), [text]);
+  const localItems = useMemo<Item[]>(() => {
+    if (activeFile && isMarkdownFile(activeFile)) {
+      return headingsOf(text).map((h) => ({ level: h.level - 1, title: h.text.trim() || '(empty)', line: h.line }));
+    }
+    return parseOutline(text);
+  }, [text, activeFile]);
 
   const multiFileProject = useMemo(() => {
     if (!projectOutline || projectOutline.length === 0) return false;

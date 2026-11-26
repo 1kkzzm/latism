@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { isPdfFile, type FileEntry } from '../api';
+import { type FileEntry } from '../api';
 import { fuzzyScore } from '../vault/links';
+import { fileIconMeta } from './FileTree';
 import { Icon } from './Icon';
 
 interface Props {
@@ -80,25 +81,30 @@ export function FileSwitcher({ files, recent, onOpen, onClose }: Props) {
           />
         </label>
         <ul className="switcher-list" id="file-switcher-list" role="listbox" ref={list}>
-          {items.map((path, i) => (
-            <li
-              key={path}
-              id={`file-switcher-${i}`}
-              data-index={i}
-              role="option"
-              aria-selected={i === index}
-              className={`switcher-item ${i === index ? 'active' : ''}`}
-              onMouseMove={() => setIndex(i)}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                choose(path);
-              }}
-            >
-              <Icon name={isPdfFile(path) ? 'pdf' : 'file'} size={14} />
-              <span className="switcher-name">{basename(path)}</span>
-              {dirname(path) && <span className="switcher-dir">{dirname(path)}</span>}
-            </li>
-          ))}
+          {items.map((path, i) => {
+            const meta = fileIconMeta(path);
+            return (
+              <li
+                key={path}
+                id={`file-switcher-${i}`}
+                data-index={i}
+                role="option"
+                aria-selected={i === index}
+                className={`switcher-item ${i === index ? 'active' : ''}`}
+                onMouseMove={() => setIndex(i)}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  choose(path);
+                }}
+              >
+                <span className={`tree-icon icon-${meta.kind}`} aria-hidden="true">
+                  <Icon name={meta.icon} size={15} />
+                </span>
+                <span className="switcher-name">{basename(path)}</span>
+                {dirname(path) && <span className="switcher-dir">{dirname(path)}</span>}
+              </li>
+            );
+          })}
           {items.length === 0 && <li className="switcher-empty">No file matches.</li>}
         </ul>
       </div>

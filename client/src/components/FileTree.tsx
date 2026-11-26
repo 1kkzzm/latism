@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { FileEntry } from '../api';
 import type { PresenceUser } from '../useProjectEvents';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
 import { Slug, type Severity } from './Marks';
 
 interface Node {
@@ -44,13 +44,18 @@ function buildTree(files: FileEntry[]): Node[] {
   return root.children;
 }
 
-function fileIcon(name: string): string {
-  if (/\.tex$/i.test(name)) return 'TeX';
-  if (/\.bib$/i.test(name)) return 'Bib';
-  if (/\.(png|jpe?g|gif|svg|webp|bmp|eps)$/i.test(name)) return 'Img';
-  if (/\.pdf$/i.test(name)) return 'PDF';
-  if (/\.(sty|cls)$/i.test(name)) return 'Sty';
-  return 'Txt';
+export type FileKind = 'tex' | 'bib' | 'md' | 'img' | 'pdf' | 'sty' | 'other';
+
+export function fileIconMeta(name: string): { icon: IconName; kind: FileKind } {
+  if (/\.tex$/i.test(name)) return { icon: 'fileTex', kind: 'tex' };
+  if (/\.bib$/i.test(name)) return { icon: 'fileBib', kind: 'bib' };
+  if (/\.(md|markdown)$/i.test(name)) return { icon: 'fileMd', kind: 'md' };
+  if (/\.(png|jpe?g|gif|svg|webp|bmp|eps)$/i.test(name)) return { icon: 'fileImg', kind: 'img' };
+  if (/\.pdf$/i.test(name)) return { icon: 'pdf', kind: 'pdf' };
+  if (/\.(sty|cls|bst|bbx|cbx|py|js|ts|json|ya?ml|sh|c|cpp|h|java|r|m)$/i.test(name)) {
+    return { icon: 'fileCode', kind: 'sty' };
+  }
+  return { icon: 'file', kind: 'other' };
 }
 
 interface Props {
@@ -275,9 +280,14 @@ export const FileTree = memo(function FileTree(props: Props) {
             <span className="tree-caret" aria-hidden="true">
               <Icon name={isOpen ? 'chevronDown' : 'chevronRight'} size={14} />
             </span>
-          ) : props.notes && /\.md$/i.test(node.name) ? null : (
-            <span className={`tree-icon icon-${fileIcon(node.name).toLowerCase()}`} aria-hidden="true">{fileIcon(node.name)}</span>
-          )}
+          ) : props.notes && /\.md$/i.test(node.name) ? null : (() => {
+            const meta = fileIconMeta(node.name);
+            return (
+              <span className={`tree-icon icon-${meta.kind}`} aria-hidden="true">
+                <Icon name={meta.icon} size={15} />
+              </span>
+            );
+          })()}
           <span className="tree-name">{props.notes ? node.name.replace(/\.md$/i, '') : node.name}</span>
           {props.issues?.[node.path] && (
             <span className="tree-issue" title={props.issues[node.path] === 'error' ? 'Has errors' : 'Has warnings'}>

@@ -423,7 +423,8 @@ export function wsUrl(path: string): string {
   return `${proto}//${location.host}${path}`;
 }
 
-const TEXT_EXT = /\.(tex|bib|sty|cls|bst|bbx|cbx|def|cfg|clo|dtx|ins|txt|md|csv|tsv|json|ya?ml|xml|tikz|pgf|asy|gp|py|m|r|c|cpp|h|java|js|ts|sh|ist)$/i;
+const TEXT_EXT = /\.(tex|bib|sty|cls|bst|bbx|cbx|def|cfg|clo|dtx|ins|txt|md|markdown|csv|tsv|json|ya?ml|xml|tikz|pgf|asy|gp|py|m|r|c|cpp|h|java|js|ts|sh|ist)$/i;
 export const isTextFile = (path: string) => TEXT_EXT.test(path);
+export const isMarkdownFile = (path: string) => /\.(md|markdown)$/i.test(path);
 export const isImageFile = (path: string) => /\.(png|jpe?g|gif|svg|webp|bmp)$/i.test(path);
 export const isPdfFile = (path: string) => /\.pdf$/i.test(path);

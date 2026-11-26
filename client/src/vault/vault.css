@@ -70,7 +70,7 @@
 .crumb-sep { margin: 0 6px; color: var(--text-3); }
 .view-header .sync-status { max-width: 40%; }
 .view-only-note { display: inline-flex; align-items: center; gap: 5px; margin: 0 6px; font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
-.icon-btn[aria-pressed='true'] { background: var(--selected); border-color: var(--line-strong); color: var(--text); }
+.vault .icon-btn[aria-pressed='true'] { background: var(--selected); border-color: var(--line-strong); color: var(--text); }
 .note-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; }
 .note-column { max-width: 720px; margin: 0 auto; padding: 44px 36px 30vh; }
 .inline-title { margin: 0 0 18px; font-family: var(--serif); font-size: 32px; font-weight: 400; line-height: 1.2; letter-spacing: -0.005em; color: var(--text); overflow-wrap: anywhere; caret-color: var(--accent); }
