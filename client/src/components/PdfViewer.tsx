@@ -19,8 +19,8 @@ import {
   type PDFDocumentProxy,
   type PDFPageProxy,
   type RenderTask,
-} from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+} from 'pdfjs-dist/legacy/build/pdf.mjs';
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import type { SyncTexPosition } from '../api';
 import { Icon } from './Icon';
 
