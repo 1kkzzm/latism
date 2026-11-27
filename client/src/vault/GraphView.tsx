@@ -13,12 +13,13 @@ import {
 } from 'd3-force-3d';
 import type { NoteLink } from '../api';
 import { Icon } from '../components/Icon';
+import { GraphScene, webglAvailable, type SceneNode } from './graphScene';
 import { isNote, noteName } from './links';
 
 type Scope = 'all' | 'local';
 type Mode = '2d' | '3d';
 
-interface GraphNode extends SimNode {
+interface GraphNode extends SimNode, SceneNode {
   id: string;
   label: string;
   /** A note that exists, or a [[link]] to a note nobody has written yet. */
@@ -61,39 +62,8 @@ const MAX_ZOOM = 4;
 const TOP = 56; // room for the options bar
 const BOTTOM = 40; // and the legend
 
-/** A 3x3 rotation matrix, row-major. */
-type Mat3 = [number, number, number, number, number, number, number, number, number];
-
-/** Rotation about the screen's vertical (y) axis, then horizontal (x) axis. */
-function screenRotation(ay: number, ax: number): Mat3 {
-  const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax);
-  // Rx(ax) * Ry(ay)
-  return [cy, 0, sy, sx * sy, cx, -sx * cy, -cx * sy, sx, cx * cy];
-}
-
-function mul(a: Mat3, b: Mat3): Mat3 {
-  const o = new Array(9).fill(0) as Mat3;
-  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) o[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c];
-  return o;
-}
-
-/** Re-orthonormalises a rotation so rounding never skews it after many small turns. */
-function orthonormal(m: Mat3): Mat3 {
-  let [a0, a1, a2] = [m[0], m[1], m[2]];
-  let n = Math.hypot(a0, a1, a2) || 1;
-  a0 /= n; a1 /= n; a2 /= n;
-  let [b0, b1, b2] = [m[3], m[4], m[5]];
-  const d = a0 * b0 + a1 * b1 + a2 * b2;
-  b0 -= d * a0; b1 -= d * a1; b2 -= d * a2;
-  n = Math.hypot(b0, b1, b2) || 1;
-  b0 /= n; b1 /= n; b2 /= n;
-  return [a0, a1, a2, b0, b1, b2, a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0];
-}
-
 const rgb = (c: Rgb, a = 1) => `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${a})`;
 const mix = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t].map(Math.round) as Rgb;
-const WHITE: Rgb = [255, 255, 255];
-const BLACK: Rgb = [0, 0, 0];
 
 /** Resolves any CSS colour (hex, rgb(), color-mix()) to rgb through the browser. */
 function readPalette(el: HTMLElement): Palette {
@@ -238,9 +208,11 @@ export function GraphView({
   const sim = useRef<Simulation<GraphNode> | null>(null);
   const nodesById = useRef(new Map<string, GraphNode>());
   const view = useRef({ nodes: [] as GraphNode[], links: [] as GraphLink[] });
-  /** 2D: pan and zoom. 3D: orbit angles, zoom and pan. */
+  /** 2D: pan and zoom on the canvas. 3D: a three.js scene on its own canvas underneath. */
   const cam2 = useRef({ x: 0, y: 0, k: 1 });
-  const cam3 = useRef({ m: screenRotation(-0.6, -0.4), zoom: 1, x: 0, y: 0, focal: 600, radius: 200 });
+  const glCanvas = useRef<HTMLCanvasElement>(null);
+  const gl = useRef<GraphScene | null>(null);
+  const themed = useRef<Palette | null>(null);
   const size = useRef({ w: 0, h: 0, dpr: 1 });
   const hover = useRef<GraphNode | null>(null);
   const projected = useRef(new Map<GraphNode, Projected>());
@@ -265,25 +237,8 @@ export function GraphView({
     if (!frame.current) frame.current = requestAnimationFrame(draw);
   };
 
-  /** Rotates a point by the 3D camera; returns [x, y, z] with z growing away from the viewer. */
-  const rotate = (x: number, y: number, z: number): [number, number, number] => {
-    const m = cam3.current.m;
-    return [m[0] * x + m[1] * y + m[2] * z, m[3] * x + m[4] * y + m[5] * z, m[6] * x + m[7] * y + m[8] * z];
-  };
-
-  /** Turns the view about the screen axes: drag right turns the front to the right, drag down turns it down. */
-  const turn = (dx: number, dy: number) => {
-    const c = cam3.current;
-    c.m = orthonormal(mul(screenRotation(-dx, dy), c.m));
-  };
-
-  const projectPoint = (x: number, y: number, z: number, w: number, h: number) => {
-    const c = cam3.current;
-    const [rx, ry, rz] = rotate(x, y, z);
-    const s = c.focal / Math.max(c.focal * 0.15, c.focal + rz);
-    return { sx: w / 2 + c.x + rx * s * c.zoom, sy: (h + TOP - BOTTOM) / 2 + c.y + ry * s * c.zoom, s, rz };
-  };
-  const project = (n: GraphNode, w: number, h: number) => projectPoint(n.x ?? 0, n.y ?? 0, n.z ?? 0, w, h);
+  /** Turns the 3D view about the screen axes, like rolling a ball. */
+  const turn = (dx: number, dy: number) => gl.current?.turn(dx, dy);
 
   const draw = () => {
     frame.current = 0;
@@ -338,41 +293,38 @@ export function GraphView({
     // Where every node lands on screen.
     const proj = projected.current;
     proj.clear();
-    if (m === '3d') {
-      let zMin = Infinity, zMax = -Infinity;
-      const raw: [GraphNode, ReturnType<typeof project>][] = [];
-      for (const n of nodes) {
-        const pr = project(n, w, h);
-        raw.push([n, pr]);
-        zMin = Math.min(zMin, pr.rz);
-        zMax = Math.max(zMax, pr.rz);
+    const scene3 = m === '3d' ? gl.current : null;
+    if (scene3) {
+      if (themed.current !== p) {
+        themed.current = p;
+        const lum = (0.2126 * p.ground[0] + 0.7152 * p.ground[1] + 0.0722 * p.ground[2]) / 255;
+        scene3.setTheme({ ground: p.ground, edge: p.edge, accent: p.accent, dark: lum < 0.5 });
       }
-      const span = Math.max(1, zMax - zMin);
-
-      // A lattice of dots around the graph that turns with it, the 3D version of the 2D grid:
-      // near dots are larger and darker, far ones fade, so the space itself reads as depth.
-      const L = cam3.current.radius * 1.35;
-      const N = 9;
-      const step = (2 * L) / (N - 1);
-      for (let i = 0; i < N; i++) {
-        for (let j = 0; j < N; j++) {
-          for (let k = 0; k < N; k++) {
-            const pt = projectPoint(-L + i * step, -L + j * step, -L + k * step, w, h);
-            if (pt.sx < -4 || pt.sx > w + 4 || pt.sy < -4 || pt.sy > h + 4) continue;
-            const near = Math.max(0, Math.min(1, 0.5 - pt.rz / (2 * L)));
-            const a = (0.14 + near * 0.46) * grow;
-            const r = Math.min(1.8, Math.max(0.6, 0.9 * pt.s * Math.min(1.3, cam3.current.zoom)));
-            ctx.fillStyle = rgb(p.edge, a);
-            ctx.beginPath();
-            ctx.arc(pt.sx, pt.sy, r, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-      }
-
-      for (const [n, pr] of raw) {
-        proj.set(n, { sx: pr.sx, sy: pr.sy, sr: n.r * pr.s * Math.sqrt(cam3.current.zoom) * grow, fog: (pr.rz - zMin) / span, depth: pr.rz });
-      }
+      const dark = (0.2126 * p.ground[0] + 0.7152 * p.ground[1] + 0.0722 * p.ground[2]) / 255 < 0.5;
+      const lineBase = mix(p.edge, p.node, dark ? 0.3 : 0.12);
+      const shown = scene3.frame(
+        nodes,
+        edges.map((l) => {
+          const s = l.source as GraphNode;
+          const tg = l.target as GraphNode;
+          const lit = hov && (s === hov || tg === hov);
+          const ghostLine = s.ghost || tg.ghost;
+          return {
+            source: s,
+            target: tg,
+            color: lit ? p.accent : focus ? mix(lineBase, p.ground, 0.78) : ghostLine ? mix(lineBase, p.ground, 0.45) : lineBase,
+          };
+        }),
+        (n) => {
+          const isCurrent = n.id === current;
+          const lit = n === hov || isCurrent || (matches?.has(n) ?? false);
+          const dim = Boolean(focus && !focus.has(n) && !isCurrent);
+          const base = lit ? p.accent : n.ghost ? p.ghost : n.degree >= 5 ? p.hub : n.degree <= 1 ? p.leaf : p.node;
+          return { color: dim ? mix(base, p.ground, 0.8) : base, halo: lit };
+        },
+        grow,
+      );
+      for (const [n, pr] of shown) proj.set(n, pr);
     } else {
       const { x, y, k } = cam2.current;
       for (const n of nodes) {
@@ -389,10 +341,9 @@ export function GraphView({
     }
 
     const fogAlpha = (f: number) => 1 - f * 0.72;
-    const depthOf = (l: GraphLink) => proj.get(l.source as GraphNode)!.depth + proj.get(l.target as GraphNode)!.depth;
 
-    // Links, far ones first.
-    const order = m === '3d' ? [...edges].sort((a, b) => depthOf(b) - depthOf(a)) : edges;
+    // Links and nodes on the canvas, in 2D only.
+    const order = scene3 ? [] : edges;
     ctx.lineCap = 'round';
     for (const l of order) {
       const s = l.source as GraphNode;
@@ -403,7 +354,7 @@ export function GraphView({
       const f = (a.fog + b.fog) / 2;
       const alpha = (focus && !lit ? 0.1 : lit ? 0.95 : 0.75 * fogAlpha(f)) * grow;
       ctx.strokeStyle = lit ? rgb(p.accent, alpha) : rgb(p.edge, alpha);
-      ctx.lineWidth = lit ? 1.8 : m === '3d' ? 0.6 + (1 - f) * 0.9 : 1;
+      ctx.lineWidth = lit ? 1.8 : 1;
       if (s.ghost || tg.ghost) ctx.setLineDash([3, 4]);
       ctx.beginPath();
       ctx.moveTo(a.sx, a.sy);
@@ -413,7 +364,7 @@ export function GraphView({
     }
 
     // Nodes, far ones first so near ones cover them.
-    const drawOrder = m === '3d' ? [...nodes].sort((a, b) => proj.get(b)!.depth - proj.get(a)!.depth) : nodes;
+    const drawOrder = scene3 ? [] : nodes;
     for (const n of drawOrder) {
       const pr = proj.get(n)!;
       const isCurrent = n.id === current;
@@ -445,16 +396,7 @@ export function GraphView({
       } else {
         // Ink weight follows connectedness: hubs darkest, leaves lightest.
         const base = lit ? p.accent : n.degree >= 5 ? p.hub : n.degree <= 1 ? p.leaf : p.node;
-        if (m === '3d' && r > 2) {
-          // Shade it as a sphere lit from the upper left.
-          const g = ctx.createRadialGradient(pr.sx - r * 0.38, pr.sy - r * 0.42, r * 0.08, pr.sx, pr.sy, r);
-          g.addColorStop(0, rgb(mix(base, WHITE, 0.6), alpha));
-          g.addColorStop(0.5, rgb(base, alpha));
-          g.addColorStop(1, rgb(mix(base, BLACK, 0.3), alpha));
-          ctx.fillStyle = g;
-        } else {
-          ctx.fillStyle = rgb(base, alpha);
-        }
+        ctx.fillStyle = rgb(base, alpha);
         ctx.fill();
       }
       if (isCurrent) {
@@ -471,7 +413,7 @@ export function GraphView({
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     ctx.lineJoin = 'round';
-    const zoomLevel = m === '3d' ? cam3.current.zoom : cam2.current.k;
+    const zoomLevel = scene3 ? scene3.zoom : cam2.current.k;
     const from = nodes.length <= 40 ? 0.55 : m === '3d' ? 1.05 : 0.95;
     const fade = Math.max(0, Math.min(1, (zoomLevel - from) / 0.3));
     const candidates: { n: GraphNode; pr: Projected; a: number; strong: boolean; rank: number }[] = [];
@@ -528,10 +470,11 @@ export function GraphView({
     const { w, h } = size.current;
     if (!nodes.length || !w || !h) return;
     /** Moves the numeric camera fields in `to` there, eased unless motion is reduced. */
-    const ease = (camera: object, to: Record<string, number>) => {
+    const ease = (camera: object, to: Record<string, number>, apply?: (v: Record<string, number>) => void) => {
       const target = camera as Record<string, number>;
       if (!animate || reducedMotion()) {
         Object.assign(target, to);
+        apply?.(target);
         requestDraw();
         return;
       }
@@ -541,12 +484,14 @@ export function GraphView({
         const t = Math.min(1, (now - start) / 320);
         const e = 1 - Math.pow(1 - t, 3);
         for (const key of Object.keys(to)) target[key] = begin[key] + (to[key] - begin[key]) * e;
+        apply?.(target);
         draw();
         if (t < 1) requestAnimationFrame(step);
       };
       requestAnimationFrame(step);
     };
-    if (state.current.mode === '3d') {
+    const g3 = state.current.mode === '3d' ? gl.current : null;
+    if (g3) {
       let cx = 0, cy = 0, cz = 0;
       for (const n of nodes) (cx += n.x ?? 0), (cy += n.y ?? 0), (cz += n.z ?? 0);
       cx /= nodes.length;
@@ -554,10 +499,9 @@ export function GraphView({
       cz /= nodes.length;
       let R = 40;
       for (const n of nodes) R = Math.max(R, Math.hypot((n.x ?? 0) - cx, (n.y ?? 0) - cy, (n.z ?? 0) - cz) + n.r);
-      cam3.current.focal = R * 2.2;
-      cam3.current.radius = R;
-      const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min(w - (w < 600 ? 24 : 80), h - TOP - BOTTOM - 40) / 2 / (R * 0.98)));
-      ease(cam3.current, { zoom, x: 0, y: 0 });
+      // Leave room for the options bar and the legend.
+      g3.fit(R * (h / Math.max(1, h - TOP - BOTTOM)));
+      ease(g3.view, { zoom: 1, px: 0, py: 0 }, (v) => (g3.view = v as { zoom: number; px: number; py: number }));
       return;
     }
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -573,8 +517,9 @@ export function GraphView({
 
   const zoomBy = (factor: number, px?: number, py?: number) => {
     const { w, h } = size.current;
-    if (state.current.mode === '3d') {
-      cam3.current.zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cam3.current.zoom * factor));
+    const g3 = state.current.mode === '3d' ? gl.current : null;
+    if (g3) {
+      g3.zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, g3.zoom * factor));
     } else {
       const c = cam2.current;
       const k = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, c.k * factor));
@@ -658,6 +603,34 @@ export function GraphView({
     requestDraw();
   }, [visible, full]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useLayoutEffect(() => {
+    if (mode !== '3d' || gl.current) return;
+    const c = glCanvas.current;
+    if (!c || !webglAvailable()) {
+      setMode('2d');
+      return;
+    }
+    try {
+      const g3 = new GraphScene(c);
+      const { w, h, dpr } = size.current;
+      if (w && h) g3.resize(w, h, dpr);
+      gl.current = g3;
+      themed.current = null;
+      if (fitted.current) fit();
+      requestDraw();
+    } catch {
+      setMode('2d');
+    }
+  }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(
+    () => () => {
+      gl.current?.dispose();
+      gl.current = null;
+    },
+    [],
+  );
+
   // Switching 2D and 3D re-runs the layout in that many dimensions, then re-frames it.
   const firstMode = useRef(true);
   useEffect(() => {
@@ -703,6 +676,7 @@ export function GraphView({
       c.height = Math.round(r.height * dpr);
       c.style.width = `${r.width}px`;
       c.style.height = `${r.height}px`;
+      gl.current?.resize(r.width, r.height, dpr);
       if (first) fit();
       draw();
     });
@@ -755,16 +729,12 @@ export function GraphView({
       n.fy = (y - h / 2 - cy) / k;
       return;
     }
-    const c = cam3.current;
-    const [, , rz] = rotate(n.x ?? 0, n.y ?? 0, n.z ?? 0);
-    const s = c.focal / Math.max(c.focal * 0.15, c.focal + rz);
-    const rx = (x - w / 2 - c.x) / (s * c.zoom);
-    const ry = (y - (h + TOP - BOTTOM) / 2 - c.y) / (s * c.zoom);
-    // The inverse of a rotation is its transpose.
-    const m = c.m;
-    n.fx = m[0] * rx + m[3] * ry + m[6] * rz;
-    n.fy = m[1] * rx + m[4] * ry + m[7] * rz;
-    n.fz = m[2] * rx + m[5] * ry + m[8] * rz;
+    const g3 = gl.current;
+    if (!g3) return;
+    const at = g3.toLayout(x, y, n);
+    n.fx = at.x;
+    n.fy = at.y;
+    n.fz = at.z;
   };
 
   const showCard = (n: GraphNode | null) => {
@@ -826,9 +796,11 @@ export function GraphView({
       g.lastX = pt.x;
       g.lastY = pt.y;
       if (g.pan) {
-        const c = state.current.mode === '3d' ? cam3.current : cam2.current;
-        c.x += dx;
-        c.y += dy;
+        if (state.current.mode === '3d') gl.current?.panBy(dx, dy);
+        else {
+          cam2.current.x += dx;
+          cam2.current.y += dy;
+        }
       } else {
         turn(dx * 0.006, dy * 0.006);
       }
@@ -878,8 +850,10 @@ export function GraphView({
   return (
     <div className={`graph-view graph-${mode}`}>
       <div className="graph-canvas" ref={wrap}>
+        <canvas ref={glCanvas} className="graph-gl" hidden={mode !== '3d'} aria-hidden="true" />
         <canvas
           ref={canvas}
+          className="graph-overlay"
           role="img"
           aria-label={`Graph of ${noteCount} notes and ${visible.edges.length} links. Use the note list or Ctrl+O to open notes by keyboard.`}
           onPointerDown={onPointerDown}

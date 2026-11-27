@@ -381,7 +381,11 @@
   background:
     radial-gradient(ellipse 70% 60% at 50% 52%, var(--surface) 0%, color-mix(in srgb, var(--surface) 55%, var(--paper)) 60%, color-mix(in srgb, var(--paper) 70%, var(--line)) 100%);
 }
-.graph-canvas canvas { display: block; touch-action: none; cursor: grab; }
+.graph-canvas canvas { display: block; }
+.graph-canvas .graph-overlay { position: relative; z-index: 1; touch-action: none; cursor: grab; }
+/* The WebGL scene sits under the overlay canvas that carries labels and takes the pointer. */
+.graph-canvas .graph-gl { position: absolute; inset: 0; width: 100%; height: 100%; }
+.graph-canvas .graph-gl[hidden] { display: none; }
 
 /* Floating glass controls over the stage. */
 .graph-bar,
