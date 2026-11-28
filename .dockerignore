@@ -1,0 +1,9 @@
+**/node_modules
+.git
+.env
+data
+client/dist
+graphify-out
+HANDOFF.md
+.claude
+.impeccable

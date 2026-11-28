@@ -50,6 +50,16 @@ Development (auto-reload):
 npm run dev        # server on :3001 + Vite UI at http://localhost:5173
 ```
 
+With Docker only (TeX Live included, for amd64 and arm64):
+
+```bash
+docker run -d --name latism -p 3001:3001 -v latism-data:/data thienkeem/latism
+```
+
+Then open http://localhost:3001. Sign-in is off and TeX runs inside the container, so keep it on your own
+computer or a trusted LAN. Add `-e GEMINI_API_KEY=...` to turn the assistant on. Build it yourself with
+`docker build -t latism .`.
+
 Optional environment variables: `PORT` (default 3001), `HOST` (default `0.0.0.0`), `DATA_DIR`
 (default `./data`), `COMPILE_TIMEOUT_MS` (default 180000).
 
