@@ -9,15 +9,24 @@ import {
 } from '@codemirror/view';
 import { defaultKeymap, indentWithTab } from '@codemirror/commands';
 import {
-  bracketMatching, foldGutter, foldKeymap, indentOnInput, syntaxHighlighting, HighlightStyle, indentUnit,
+  bracketMatching, foldGutter, foldKeymap, indentOnInput, syntaxHighlighting, indentUnit,
 } from '@codemirror/language';
-import { tags } from '@lezer/highlight';
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
+import { languages } from '@codemirror/language-data';
 import { closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { lintGutter, lintKeymap, setDiagnostics, type Action, type Diagnostic } from '@codemirror/lint';
 import type { CompileEntry } from '../api';
 import { getProjectShareToken, wsUrl } from '../api';
 import { latexCompletion, latexLanguage, latexLanguageData, formattingKeymap, type ProjectSymbols } from '../editor/latex';
+import {
+  bibLanguage,
+  latexCodeLanguages,
+  latexHighlight,
+  latexMathDecorations,
+  markdownSourceDecorations,
+  noteHighlight,
+} from '../editor/syntax';
 import { latexHover } from '../editor/hover';
 import { lintBib, lintLatex, type LiveDiagnostic, type QuickFix } from '../editor/lint';
 import { extractPastedImages, extractPastedTableLatex } from '../editor/clipboard';
@@ -67,18 +76,6 @@ function inVerbatimBlock(docText: string, pos: number): boolean {
   }
   return false;
 }
-
-/** LaTeX colours come from CSS variables, so the same style follows the light and dark appearance. */
-const latexHighlight = HighlightStyle.define([
-  { tag: tags.tagName, color: 'var(--syn-command)' },
-  { tag: tags.keyword, color: 'var(--syn-math)' },
-  { tag: tags.atom, color: 'var(--syn-env)' },
-  { tag: [tags.special(tags.variableName), tags.variableName], color: 'var(--syn-arg)' },
-  { tag: [tags.number, tags.string], color: 'var(--syn-math)' },
-  { tag: tags.bracket, color: 'var(--syn-bracket)' },
-  { tag: tags.comment, color: 'var(--syn-comment)', fontStyle: 'italic' },
-  { tag: tags.invalid, color: 'var(--danger)' },
-]);
 
 const ERROR_TOKEN_PATTERNS = [
   /\\[a-zA-Z@]+(?:\[[^\]]*\])?\{[^{}\\]+\}$/,
@@ -364,6 +361,17 @@ export const Editor = memo(function Editor(props: Props) {
     wrapCompRef.current = wrapComp;
     indentCompRef.current = indentComp;
     const curSettings = settingsRef.current;
+    const isBib = /\.bib$/i.test(props.filePath);
+    const isMd = /\.(md|markdown)$/i.test(props.filePath);
+    const languageExtensions = isBib
+      ? [bibLanguage, syntaxHighlighting(latexHighlight)]
+      : isMd
+        ? [
+            markdown({ base: markdownLanguage, codeLanguages: [...latexCodeLanguages, ...languages] }),
+            syntaxHighlighting(noteHighlight),
+            markdownSourceDecorations(),
+          ]
+        : [latexLanguage, latexLanguageData, syntaxHighlighting(latexHighlight), latexMathDecorations()];
     const state = EditorState.create({
       doc: ytext.toString(),
       extensions: [
@@ -376,7 +384,6 @@ export const Editor = memo(function Editor(props: Props) {
         EditorState.allowMultipleSelections.of(true),
         indentOnInput(),
         indentComp.of(indentUnit.of(curSettings.editorTabSize === 4 ? '    ' : '  ')),
-        syntaxHighlighting(latexHighlight),
         bracketMatching(),
         closeBrackets(),
         rectangularSelection(),
@@ -386,8 +393,7 @@ export const Editor = memo(function Editor(props: Props) {
         lintGutter(),
         wrapComp.of(curSettings.editorWordWrap ? EditorView.lineWrapping : []),
         EditorState.readOnly.of(!!props.readOnly),
-        latexLanguage,
-        latexLanguageData,
+        ...languageExtensions,
         latexCompletion(() => cb.current.symbols()),
         latexHover({
           projectId: props.projectId,

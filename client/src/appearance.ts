@@ -20,7 +20,9 @@ let current: Appearance = read();
 
 /** index.html applies the initial value before the first paint; this keeps it in sync afterwards. */
 function apply(a: Appearance) {
-  document.documentElement.dataset.theme = a;
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.theme = a;
+  }
 }
 
 apply(current);
@@ -34,6 +36,14 @@ export function setAppearance(a: Appearance) {
   }
   apply(a);
   listeners.forEach((l) => l());
+}
+
+export const getAppearance = (): Appearance => current;
+
+export function onAppearanceChange(cb: (a: Appearance) => void): () => void {
+  const listener = () => cb(current);
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
 export const nextAppearance = (a: Appearance): Appearance => (a === 'dark' ? 'light' : 'dark');

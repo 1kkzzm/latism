@@ -1,12 +1,19 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { setAppearance, useAppearance } from '../appearance';
+import {
+  SYNTAX_COLOR_FIELDS,
+  SYNTAX_PRESETS,
+  resolveSyntaxColors,
+  type SyntaxColorKey,
+} from '../editor/syntaxThemes';
 import { resetCompletionUsage } from '../editor/usage';
 import { useSession } from '../session';
 import {
   ACCENT_PRESETS,
   SURFACE_TONES,
   resetSettings,
+  resetSyntaxSettings,
   updateSettings,
   useSettings,
 } from '../settings';
@@ -15,7 +22,7 @@ import { Modal } from './Dialog';
 import { Icon } from './Icon';
 import { NoteDisplayFields } from './NoteDisplay';
 
-type SettingsTab = 'profile' | 'appearance' | 'editor' | 'notes';
+type SettingsTab = 'profile' | 'appearance' | 'syntax' | 'editor' | 'notes';
 
 export function SettingsModal({ onClose }: { onClose: () => void }) {
   const session = useSession();
@@ -33,6 +40,31 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const savedName = user.name || session.name || '';
   const cleanDraft = nameDraft.trim().replace(/\s+/g, ' ').slice(0, 40);
   const nameDirty = cleanDraft.length > 0 && cleanDraft !== savedName;
+
+  const isDark = appearance === 'dark';
+  const activeOverrides = isDark ? settings.syntaxColorsDark : settings.syntaxColorsLight;
+  const overrideCount = Object.keys(activeOverrides).length;
+  const resolvedColors = resolveSyntaxColors(settings, appearance);
+
+  const setSyntaxColor = (key: SyntaxColorKey, hex: string) => {
+    if (isDark) {
+      updateSettings({ syntaxColorsDark: { ...settings.syntaxColorsDark, [key]: hex } });
+    } else {
+      updateSettings({ syntaxColorsLight: { ...settings.syntaxColorsLight, [key]: hex } });
+    }
+  };
+
+  const clearSyntaxColor = (key: SyntaxColorKey) => {
+    if (isDark) {
+      const next = { ...settings.syntaxColorsDark };
+      delete next[key];
+      updateSettings({ syntaxColorsDark: next });
+    } else {
+      const next = { ...settings.syntaxColorsLight };
+      delete next[key];
+      updateSettings({ syntaxColorsLight: next });
+    }
+  };
 
   const saveDisplayName = async (e: FormEvent) => {
     e.preventDefault();
@@ -60,6 +92,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           [
             ['profile', 'Profile'],
             ['appearance', 'Theme'],
+            ['syntax', 'Syntax'],
             ['editor', 'Editor & Suggestions'],
             ['notes', 'Notes'],
           ] as const
@@ -160,7 +193,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
 
           <div className="settings-block">
             <span className="settings-label">Accent color</span>
-            <p className="settings-desc">Re-tints primary buttons, links, active tabs, and LaTeX command highlights.</p>
+            <p className="settings-desc">Re-tints primary buttons, links, and active tabs.</p>
             <div className="swatch-row" role="radiogroup" aria-label="Accent color preset">
               {ACCENT_PRESETS.map((p) => {
                 const selected = settings.accentPreset === p.id;
@@ -219,14 +252,253 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
 
           <div className="settings-preview" aria-label="Theme preview">
             <code className="settings-preview-code">
-              <span className="settings-preview-cmd">\section</span>
-              <span>{'{'}</span>
-              <span>Introduction</span>
-              <span>{'}'}</span>
+              <span className="settings-preview-kw">\section</span>
+              <span className="settings-preview-bracket">{'{'}</span>
+              <span className="settings-preview-heading">Introduction</span>
+              <span className="settings-preview-bracket">{'}'}</span>
               {'  '}
-              <span className="settings-preview-comment">% ready to compile</span>
+              <span className="settings-preview-math-wrap">
+                <span className="settings-preview-delim">$</span>
+                <span className="settings-preview-cmd">\text</span>
+                <span className="settings-preview-bracket">{'{'}</span>
+                <span className="settings-preview-str">let </span>
+                <span className="settings-preview-bracket">{'}'}</span>
+                <span className="settings-preview-math">x</span>
+                {' '}
+                <span className="settings-preview-op">=</span>
+                {' '}
+                <span className="settings-preview-num">2</span>
+                <span className="settings-preview-delim">$</span>
+              </span>
+              {'  '}
+              <span className="settings-preview-comment">% ready</span>
             </code>
             <span className="settings-preview-pill">Compile</span>
+          </div>
+        </div>
+      )}
+
+      {tab === 'syntax' && (
+        <div className="settings-panel" role="tabpanel">
+          <div className="syn-preview-card syn-preview" aria-label="Syntax preview">
+            <div className="syn-preview-head">
+              <span>Live preview ({isDark ? 'Dark' : 'Light'})</span>
+              <div className="seg-group" role="group" aria-label="Preview theme mode">
+                <button
+                  type="button"
+                  className={`seg-btn ${!isDark ? 'active' : ''}`}
+                  aria-pressed={!isDark}
+                  onClick={() => setAppearance('light')}
+                >
+                  <Icon name="sun" size={12} />
+                  Light
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${isDark ? 'active' : ''}`}
+                  aria-pressed={isDark}
+                  onClick={() => setAppearance('dark')}
+                >
+                  <Icon name="moon" size={12} />
+                  Dark
+                </button>
+              </div>
+            </div>
+            <div className="syn-preview-lines">
+              <div className="syn-preview-line">
+                <span className="cm-syn-keyword">\section</span>
+                <span className="cm-syn-curly">{'{'}</span>
+                <span className="cm-syn-heading">Introduction</span>
+                <span className="cm-syn-curly">{'}'}</span>
+                {'  '}
+                <span className="cm-syn-cmd">\textbf</span>
+                <span className="cm-syn-curly">{'{'}</span>
+                <span className="cm-syn-bold">bold</span>
+                <span className="cm-syn-curly">{'}'}</span>
+                {'  '}
+                <span className="cm-syn-cmd">\ref</span>
+                <span className="cm-syn-curly">{'{'}</span>
+                <span className="cm-syn-ref">eq:1</span>
+                <span className="cm-syn-curly">{'}'}</span>
+                {'  '}
+                <span className="cm-syn-comment">% note</span>
+              </div>
+              <div className="syn-preview-line">
+                <span className="cm-tex-math-region">
+                  <span className="cm-syn-math-delim">$$</span>
+                  <span className="cm-syn-cmd">\text</span>
+                  <span className="cm-syn-curly">{'{'}</span>
+                  <span className="cm-syn-string">abc</span>
+                  <span className="cm-syn-curly">{'}'}</span>
+                  {' '}
+                  <span className="cm-syn-paren">(</span>
+                  <span className="cm-syn-math">x</span>
+                  <span className="cm-syn-operator"> + </span>
+                  <span className="cm-syn-number">1</span>
+                  <span className="cm-syn-paren">)</span>
+                  {' '}
+                  <span className="cm-syn-square">[</span>
+                  <span className="cm-syn-math">y</span>
+                  <span className="cm-syn-operator"> - </span>
+                  <span className="cm-syn-number">2</span>
+                  <span className="cm-syn-square">]</span>
+                  {' '}
+                  <span className="cm-syn-curly">{'\\{'}</span>
+                  <span className="cm-syn-math-cmd">\frac</span>
+                  <span className="cm-syn-curly-2">{'{'}</span>
+                  <span className="cm-syn-math">a</span>
+                  <span className="cm-syn-curly-2">{'}{'}</span>
+                  <span className="cm-syn-math">b</span>
+                  <span className="cm-syn-curly-2">{'}'}</span>
+                  <span className="cm-syn-curly">{'\\}'}</span>
+                  {' '}
+                  <span className="cm-syn-math-delim">$$</span>
+                </span>
+              </div>
+              <div className="syn-preview-line">
+                <span className="cm-md-mark">#</span>
+                {' '}
+                <span className="cm-syn-heading">Heading</span>
+                {'  '}
+                <span className="cm-md-mark">**</span>
+                <span className="cm-syn-bold">bold</span>
+                <span className="cm-md-mark">**</span>
+                {'  '}
+                <span className="cm-md-mark">*</span>
+                <span className="cm-syn-italic">italic</span>
+                <span className="cm-md-mark">*</span>
+                {'  '}
+                <span className="cm-md-mark">`</span>
+                <span className="cm-syn-verbatim">code</span>
+                <span className="cm-md-mark">`</span>
+                {'  '}
+                <span className="cm-md-bracket">[[</span>
+                <span className="cm-wikilink-target">Note</span>
+                <span className="cm-wikilink-heading">#Sec</span>
+                <span className="cm-md-op">|</span>
+                <span className="cm-wikilink-alias">Alias</span>
+                <span className="cm-md-bracket">]]</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="settings-block">
+            <span className="settings-label">Palette preset</span>
+            <p className="settings-desc">Applies curated colors for both LaTeX and Vault Markdown.</p>
+            <div className="syn-presets" role="radiogroup" aria-label="Syntax palette preset">
+              {SYNTAX_PRESETS.map((p) => {
+                const pal = p[appearance];
+                const selected = settings.syntaxPreset === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    className={`syn-preset ${selected ? 'active' : ''}`}
+                    onClick={() => updateSettings({ syntaxPreset: p.id })}
+                  >
+                    <span className="syn-preset-dots" aria-hidden="true">
+                      <span className="syn-preset-dot" style={{ background: pal.command }} />
+                      <span className="syn-preset-dot" style={{ background: pal.string }} />
+                      <span className="syn-preset-dot" style={{ background: pal.mathCmd }} />
+                      <span className="syn-preset-dot" style={{ background: pal.curly }} />
+                    </span>
+                    <span className="syn-preset-label">{p.label}</span>
+                    <span className="syn-preset-hint">{p.hint}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="syn-toggles">
+            <label className="checkbox settings-check">
+              <input
+                type="checkbox"
+                checked={settings.syntaxDistinctBrackets}
+                onChange={(e) => updateSettings({ syntaxDistinctBrackets: e.target.checked })}
+              />
+              <span>Distinct bracket colors ( ), [ ], {'{ }'}</span>
+            </label>
+            <label className="checkbox settings-check">
+              <input
+                type="checkbox"
+                checked={settings.syntaxMathTint}
+                onChange={(e) => updateSettings({ syntaxMathTint: e.target.checked })}
+              />
+              <span>Subtle math background</span>
+            </label>
+            <label className="checkbox settings-check">
+              <input
+                type="checkbox"
+                checked={settings.syntaxTextArgTint}
+                onChange={(e) => updateSettings({ syntaxTextArgTint: e.target.checked })}
+              />
+              <span>Highlight \text{'{...}'} background</span>
+            </label>
+            <label className="checkbox settings-check">
+              <input
+                type="checkbox"
+                checked={settings.syntaxBoldTokens}
+                onChange={(e) => updateSettings({ syntaxBoldTokens: e.target.checked })}
+              />
+              <span>Bold commands &amp; brackets</span>
+            </label>
+          </div>
+
+          <div className="settings-block">
+            <div className="syn-colors-head">
+              <div>
+                <span className="settings-label">Custom colors ({isDark ? 'Dark' : 'Light'})</span>
+                <p className="settings-desc">Click any swatch to override its token color for {isDark ? 'Dark' : 'Light'} mode.</p>
+              </div>
+              <button
+                type="button"
+                className="btn-small"
+                disabled={overrideCount === 0}
+                onClick={() => resetSyntaxSettings(appearance)}
+              >
+                Reset colors
+              </button>
+            </div>
+            <div className="syn-color-grid">
+              {SYNTAX_COLOR_FIELDS.map((field) => {
+                const hex = resolvedColors[field.key];
+                const isOverridden = activeOverrides[field.key] !== undefined;
+                return (
+                  <div key={field.key} className={`syn-color-item ${isOverridden ? 'custom' : ''}`}>
+                    <label
+                      className="syn-color-swatch"
+                      style={{ background: hex }}
+                      title={`Pick color for ${field.label}`}
+                    >
+                      <input
+                        type="color"
+                        aria-label={`${field.label} (${field.sample}) color`}
+                        value={hex}
+                        onChange={(e) => setSyntaxColor(field.key, e.target.value)}
+                      />
+                    </label>
+                    <div className="syn-color-meta">
+                      <span className="syn-color-label">{field.label}</span>
+                      <code className="syn-color-sample" style={{ color: hex }}>{field.sample}</code>
+                    </div>
+                    {isOverridden && (
+                      <button
+                        type="button"
+                        className="syn-color-reset"
+                        aria-label={`Reset ${field.label} color`}
+                        title="Reset to preset color"
+                        onClick={() => clearSyntaxColor(field.key)}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}

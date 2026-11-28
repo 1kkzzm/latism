@@ -1,4 +1,11 @@
 import { useSyncExternalStore } from 'react';
+import { getAppearance, onAppearanceChange } from './appearance';
+import {
+  SYNTAX_COLOR_KEYS,
+  resolveSyntaxCssVars,
+  type SyntaxColorOverrides,
+  type SyntaxPreset,
+} from './editor/syntaxThemes';
 
 export type AccentPreset = 'proof' | 'emerald' | 'burgundy' | 'amber' | 'plum' | 'slate' | 'custom';
 export type SurfaceTone = 'editorial' | 'pure' | 'sepia';
@@ -36,6 +43,13 @@ export interface UserSettings {
   noteFontSize: number;
   noteLineHeight: number;
   noteAlign: NoteAlign;
+  syntaxPreset: SyntaxPreset;
+  syntaxDistinctBrackets: boolean;
+  syntaxMathTint: boolean;
+  syntaxTextArgTint: boolean;
+  syntaxBoldTokens: boolean;
+  syntaxColorsLight: SyntaxColorOverrides;
+  syntaxColorsDark: SyntaxColorOverrides;
 }
 
 export const NOTE_FONT_SIZE_MIN = 14;
@@ -95,15 +109,36 @@ export const DEFAULT_SETTINGS: UserSettings = {
   noteFontSize: 17,
   noteLineHeight: 1.6,
   noteAlign: 'left',
+  syntaxPreset: 'editorial',
+  syntaxDistinctBrackets: true,
+  syntaxMathTint: true,
+  syntaxTextArgTint: false,
+  syntaxBoldTokens: false,
+  syntaxColorsLight: {},
+  syntaxColorsDark: {},
 };
 
 const KEY = 'latism:settings';
 const VALID_ACCENTS = new Set<string>(['proof', 'emerald', 'burgundy', 'amber', 'plum', 'slate', 'custom']);
 const VALID_SURFACES = new Set<string>(['editorial', 'pure', 'sepia']);
+const VALID_SYNTAX_PRESETS = new Set<string>(['editorial', 'overleaf', 'prism', 'minimal']);
 const VALID_LINE_HEIGHTS = [1.45, 1.65, 1.85] as const;
 const VALID_MD_WIDTHS = new Set<string>(['standard', 'wide', 'full', 'custom']);
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const VALID_NOTE_FONTS = new Set<string>([...NOTE_FONTS.map((f) => f.id), 'custom']);
+
+function sanitizeColorOverrides(raw: unknown): SyntaxColorOverrides {
+  if (!raw || typeof raw !== 'object') return {};
+  const obj = raw as Record<string, unknown>;
+  const out: SyntaxColorOverrides = {};
+  for (const key of SYNTAX_COLOR_KEYS) {
+    const val = obj[key];
+    if (typeof val === 'string' && HEX_COLOR_RE.test(val.trim())) {
+      out[key] = val.trim().toLowerCase();
+    }
+  }
+  return out;
+}
 
 /** A local font family name: letters, digits, spaces, dots and dashes only, so it is safe inside a CSS string. */
 export function cleanFontName(raw: string): string {
@@ -180,6 +215,23 @@ export function sanitizeSettings(raw: unknown): UserSettings {
     ? (NOTE_LINE_HEIGHTS.find((h) => Math.abs(h.value - (s.noteLineHeight as number)) < 0.01)?.value ?? DEFAULT_SETTINGS.noteLineHeight)
     : DEFAULT_SETTINGS.noteLineHeight;
   const noteAlign: NoteAlign = s.noteAlign === 'justify' ? 'justify' : 'left';
+  const syntaxPreset = typeof s.syntaxPreset === 'string' && VALID_SYNTAX_PRESETS.has(s.syntaxPreset)
+    ? (s.syntaxPreset as SyntaxPreset)
+    : DEFAULT_SETTINGS.syntaxPreset;
+  const syntaxDistinctBrackets = typeof s.syntaxDistinctBrackets === 'boolean'
+    ? s.syntaxDistinctBrackets
+    : DEFAULT_SETTINGS.syntaxDistinctBrackets;
+  const syntaxMathTint = typeof s.syntaxMathTint === 'boolean'
+    ? s.syntaxMathTint
+    : DEFAULT_SETTINGS.syntaxMathTint;
+  const syntaxTextArgTint = typeof s.syntaxTextArgTint === 'boolean'
+    ? s.syntaxTextArgTint
+    : DEFAULT_SETTINGS.syntaxTextArgTint;
+  const syntaxBoldTokens = typeof s.syntaxBoldTokens === 'boolean'
+    ? s.syntaxBoldTokens
+    : DEFAULT_SETTINGS.syntaxBoldTokens;
+  const syntaxColorsLight = sanitizeColorOverrides(s.syntaxColorsLight);
+  const syntaxColorsDark = sanitizeColorOverrides(s.syntaxColorsDark);
 
   return {
     accentPreset,
@@ -198,6 +250,13 @@ export function sanitizeSettings(raw: unknown): UserSettings {
     noteFontSize,
     noteLineHeight,
     noteAlign,
+    syntaxPreset,
+    syntaxDistinctBrackets,
+    syntaxMathTint,
+    syntaxTextArgTint,
+    syntaxBoldTokens,
+    syntaxColorsLight,
+    syntaxColorsDark,
   };
 }
 
@@ -230,6 +289,25 @@ export function applySettingsToDom(s: UserSettings): void {
   root.style.setProperty('--note-font-size', `${s.noteFontSize}px`);
   root.style.setProperty('--note-line-height', String(s.noteLineHeight));
   root.style.setProperty('--note-align', s.noteAlign);
+  const synVars = resolveSyntaxCssVars(s, getAppearance());
+  for (const [k, v] of Object.entries(synVars)) {
+    root.style.setProperty(k, v);
+  }
+}
+
+/** Restores custom syntax overrides for one mode, or resets all syntax preferences when mode is omitted. */
+export function resetSyntaxSettings(mode?: 'light' | 'dark'): UserSettings {
+  if (mode === 'light') return updateSettings({ syntaxColorsLight: {} });
+  if (mode === 'dark') return updateSettings({ syntaxColorsDark: {} });
+  return updateSettings({
+    syntaxPreset: DEFAULT_SETTINGS.syntaxPreset,
+    syntaxDistinctBrackets: DEFAULT_SETTINGS.syntaxDistinctBrackets,
+    syntaxMathTint: DEFAULT_SETTINGS.syntaxMathTint,
+    syntaxTextArgTint: DEFAULT_SETTINGS.syntaxTextArgTint,
+    syntaxBoldTokens: DEFAULT_SETTINGS.syntaxBoldTokens,
+    syntaxColorsLight: {},
+    syntaxColorsDark: {},
+  });
 }
 
 /** Puts every note display setting back to its default, leaving theme and editor settings alone. */
@@ -248,6 +326,7 @@ export function resetNoteDisplay(): UserSettings {
 let current: UserSettings = readSettings();
 const listeners = new Set<() => void>();
 applySettingsToDom(current);
+onAppearanceChange(() => applySettingsToDom(current));
 
 export const getSettings = (): UserSettings => current;
 

@@ -2,6 +2,7 @@ import { EditorState, StateEffect, StateField, type Extension, type Range } from
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
 import katex from 'katex';
+import { tokenizeLatexMath, tokenizeWikilink } from '../editor/syntax';
 import { isImage, isPdf, linkLabel, noteName, parsePdfPageHeading, parseWikilink } from './links';
 import {
   currentMermaidTheme,
@@ -333,6 +334,7 @@ interface PreviewState {
   blocks: MultiBlock[];
 }
 
+const INLINE_DISPLAY_MATH = /(?<!\\)\$\$((?:\\.|[^$\n]|\$(?!\$))+?)(?<!\\)\$\$/g;
 const INLINE_MATH = /(?<![\\$])\$(?!\s|\$)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g;
 const WIKILINK = /(!?)\[\[([^[\]\n]+)\]\]/g;
 
@@ -431,15 +433,23 @@ function buildRange(
     const line = doc.line(n);
     if (line.text.trimStart().startsWith('$$') && !overlaps(code, line.from, line.to)) {
       const startTrim = line.from + (line.text.length - line.text.trimStart().length);
-      let endLine = line;
       const rest = line.text.trim().slice(2);
-      if (!(rest.length >= 2 && rest.endsWith('$$'))) {
-        let m = n + 1;
-        for (; m <= doc.lines; m++) if (doc.line(m).text.trim().endsWith('$$')) break;
-        if (m <= doc.lines) endLine = doc.line(m);
-        else endLine = line;
+      const singleBlockEnd = rest.endsWith('$$') && !/(?<!\\)\$\$/.test(rest.slice(0, -2));
+      let endLine: typeof line | null = singleBlockEnd ? line : null;
+      if (!endLine && !/(?<!\\)\$\$/.test(rest)) {
+        for (let m = n + 1; m <= doc.lines; m++) {
+          const nextLine = doc.line(m);
+          const trimmed = nextLine.text.trim();
+          if (!trimmed || overlaps(code, nextLine.from, nextLine.to) || /^ {0,3}(?:#{1,6}(?:\s|$)|>|```|~~~)/.test(nextLine.text)) {
+            break;
+          }
+          if (trimmed.endsWith('$$')) {
+            endLine = nextLine;
+            break;
+          }
+        }
       }
-      if (endLine !== line || (rest.length >= 2 && rest.endsWith('$$'))) {
+      if (endLine) {
         const from = line.from;
         const to = endLine.to;
         if (blocksOut && endLine.number > line.number) {
@@ -454,9 +464,30 @@ function buildRange(
             for (let k = line.number; k <= endLine.number; k++) {
               out.push(Decoration.line({ class: 'cm-md-mathsrc' }).range(doc.line(k).from));
             }
+            const blockEnd = endLine.from + endLine.text.trimEnd().length;
+            const tokens = tokenizeLatexMath(doc.sliceString(startTrim, blockEnd));
+            for (const tok of tokens) {
+              const absFrom = startTrim + tok.from;
+              const absTo = startTrim + tok.to;
+              if (absFrom >= rangeFrom && absTo <= rangeTo && absTo > absFrom) {
+                out.push(Decoration.mark({ class: tok.cls }).range(absFrom, absTo));
+              }
+            }
           }
         }
         n = endLine.number;
+        continue;
+      }
+      if (!/(?<!\\)\$\$/.test(rest) && active.has(n) && line.from >= rangeFrom && line.to <= rangeTo) {
+        taken.push({ from: startTrim, to: line.to });
+        out.push(Decoration.line({ class: 'cm-md-mathsrc' }).range(line.from));
+        for (const tok of tokenizeLatexMath(doc.sliceString(startTrim, line.to))) {
+          const absFrom = startTrim + tok.from;
+          const absTo = startTrim + tok.to;
+          if (absFrom >= rangeFrom && absTo <= rangeTo && absTo > absFrom) {
+            out.push(Decoration.mark({ class: tok.cls }).range(absFrom, absTo));
+          }
+        }
         continue;
       }
     }
@@ -473,6 +504,11 @@ function buildRange(
         const embed = m[1] === '!';
         if (active.has(n)) {
           out.push(Decoration.mark({ class: 'cm-wikilink-src', attributes: { 'data-wikilink': link.target } }).range(from, to));
+          for (const tok of tokenizeWikilink(from, to, embed, m[2])) {
+            if (tok.from >= rangeFrom && tok.to <= rangeTo && tok.to > tok.from) {
+              out.push(Decoration.mark({ class: tok.cls }).range(tok.from, tok.to));
+            }
+          }
           continue;
         }
         if (embed && resolved && isImage(resolved)) {
@@ -512,14 +548,65 @@ function buildRange(
       }
     }
 
+    if (line.text.includes('$$')) {
+      for (const m of line.text.matchAll(INLINE_DISPLAY_MATH)) {
+        const from = line.from + m.index!;
+        const to = from + m[0].length;
+        if (overlaps(code, from, to) || overlaps(taken, from, to)) continue;
+        taken.push({ from, to });
+        if (active.has(n)) {
+          out.push(Decoration.mark({ class: 'cm-md-mathsrc' }).range(from, to));
+          for (const tok of tokenizeLatexMath(m[0])) {
+            const absFrom = from + tok.from;
+            const absTo = from + tok.to;
+            if (absFrom >= rangeFrom && absTo <= rangeTo && absTo > absFrom) {
+              out.push(Decoration.mark({ class: tok.cls }).range(absFrom, absTo));
+            }
+          }
+        } else if (m[1].trim()) {
+          out.push(Decoration.replace({ widget: new MathWidget(m[1], false) }).range(from, to));
+        }
+      }
+    }
+
     if (line.text.includes('$')) {
       for (const m of line.text.matchAll(INLINE_MATH)) {
         const from = line.from + m.index!;
         const to = from + m[0].length;
         if (overlaps(code, from, to) || overlaps(taken, from, to)) continue;
         taken.push({ from, to });
-        if (active.has(n)) out.push(Decoration.mark({ class: 'cm-md-mathsrc' }).range(from, to));
-        else out.push(Decoration.replace({ widget: new MathWidget(m[1], false) }).range(from, to));
+        if (active.has(n)) {
+          out.push(Decoration.mark({ class: 'cm-md-mathsrc' }).range(from, to));
+          for (const tok of tokenizeLatexMath(m[0])) {
+            const absFrom = from + tok.from;
+            const absTo = from + tok.to;
+            if (absFrom >= rangeFrom && absTo <= rangeTo && absTo > absFrom) {
+              out.push(Decoration.mark({ class: tok.cls }).range(absFrom, absTo));
+            }
+          }
+        } else {
+          out.push(Decoration.replace({ widget: new MathWidget(m[1], false) }).range(from, to));
+        }
+      }
+
+      if (active.has(n) && line.from >= rangeFrom && line.to <= rangeTo) {
+        for (const m of line.text.matchAll(/(?<!\\)(\$\$|\$)/g)) {
+          const from = line.from + m.index!;
+          const delim = m[1];
+          const after = line.text.slice(m.index! + delim.length);
+          if (delim === '$' && !/^[\\a-zA-Z({[]/.test(after)) continue;
+          if (overlaps(code, from, line.to) || overlaps(taken, from, line.to)) continue;
+          taken.push({ from, to: line.to });
+          out.push(Decoration.mark({ class: 'cm-md-mathsrc' }).range(from, line.to));
+          for (const tok of tokenizeLatexMath(line.text.slice(m.index!))) {
+            const absFrom = from + tok.from;
+            const absTo = from + tok.to;
+            if (absFrom >= rangeFrom && absTo <= rangeTo && absTo > absFrom) {
+              out.push(Decoration.mark({ class: tok.cls }).range(absFrom, absTo));
+            }
+          }
+          break;
+        }
       }
     }
   }
@@ -569,8 +656,12 @@ function buildRange(
         case 'InlineCode': {
           if (from < rangeFrom || to > rangeTo) return false;
           out.push(Decoration.mark({ class: 'cm-md-code' }).range(from, to));
-          if (!lineActive()) {
-            const c = node.node;
+          const c = node.node;
+          if (lineActive()) {
+            for (let ch = c.firstChild; ch; ch = ch.nextSibling) {
+              if (ch.name === 'CodeMark') out.push(Decoration.mark({ class: 'cm-md-mark' }).range(ch.from, ch.to));
+            }
+          } else {
             for (let ch = c.firstChild; ch; ch = ch.nextSibling) if (ch.name === 'CodeMark') out.push(hide.range(ch.from, ch.to));
           }
           return false;
@@ -581,9 +672,15 @@ function buildRange(
           const last = doc.lineAt(to).number;
           const startL = Math.max(first, firstLine);
           const endL = Math.min(last, lastLine);
-          if (name === 'FencedCode' && !isActive(from, to)) {
+          if (name === 'FencedCode') {
+            const activeBlock = isActive(from, to);
             for (let ch = node.node.firstChild; ch; ch = ch.nextSibling) {
-              if (ch.name === 'CodeMark' && ch.from >= rangeFrom && ch.to <= rangeTo) out.push(hide.range(ch.from, ch.to));
+              if (ch.from < rangeFrom || ch.to > rangeTo) continue;
+              if (ch.name === 'CodeMark') {
+                out.push(activeBlock ? Decoration.mark({ class: 'cm-md-mark' }).range(ch.from, ch.to) : hide.range(ch.from, ch.to));
+              } else if (ch.name === 'CodeInfo' && activeBlock) {
+                out.push(Decoration.mark({ class: 'cm-md-codeinfo' }).range(ch.from, ch.to));
+              }
             }
           }
           for (let n = startL; n <= endL; n++) {
@@ -595,9 +692,21 @@ function buildRange(
           return false;
         }
         case 'Blockquote': {
-          const first = Math.max(doc.lineAt(from).number, firstLine);
+          const firstLineNum = doc.lineAt(from).number;
+          const first = Math.max(firstLineNum, firstLine);
           const last = Math.min(doc.lineAt(to).number, lastLine);
           for (let n = first; n <= last; n++) out.push(Decoration.line({ class: 'cm-md-quote' }).range(doc.line(n).from));
+          if (firstLineNum >= firstLine && firstLineNum <= lastLine) {
+            const line = doc.line(firstLineNum);
+            const m = /^(\s*>\s*)(\[![A-Za-z]+\])/.exec(line.text);
+            if (m) {
+              const cFrom = line.from + m[1].length;
+              const cTo = cFrom + m[2].length;
+              if (cFrom >= rangeFrom && cTo <= rangeTo) {
+                out.push(Decoration.mark({ class: 'cm-md-callout-tag' }).range(cFrom, cTo));
+              }
+            }
+          }
           return;
         }
         case 'QuoteMark': {
@@ -627,7 +736,9 @@ function buildRange(
           if (!marker) return;
           const checked = /x/i.test(doc.sliceString(marker.from, marker.to));
           if (checked) out.push(Decoration.mark({ class: 'cm-md-done' }).range(marker.to, to));
-          if (!lineActive()) {
+          if (lineActive()) {
+            out.push(Decoration.mark({ class: 'cm-md-bracket' }).range(marker.from, marker.to));
+          } else {
             const listMark = node.node.parent?.getChild('ListMark');
             if (listMark) out.push(hide.range(listMark.from, marker.from));
             out.push(Decoration.replace({ widget: new CheckboxWidget(checked, marker.from) }).range(marker.from, marker.to));
@@ -657,12 +768,22 @@ function buildRange(
           const marks = node.node.getChildren('LinkMark');
           if (!url || marks.length < 2) return false;
           const href = doc.sliceString(url.from, url.to);
-          if (lineActive()) {
-            out.push(Decoration.mark({ class: 'cm-md-url' }).range(url.from, url.to));
-            return false;
-          }
           const textFrom = marks[0].to;
           const textTo = marks[1].from;
+          if (lineActive()) {
+            for (const mk of marks) {
+              if (mk.from >= rangeFrom && mk.to <= rangeTo) {
+                out.push(Decoration.mark({ class: 'cm-md-bracket' }).range(mk.from, mk.to));
+              }
+            }
+            if (textTo > textFrom && textFrom >= rangeFrom && textTo <= rangeTo) {
+              out.push(Decoration.mark({ class: 'cm-md-link-text' }).range(textFrom, textTo));
+            }
+            if (url.from >= rangeFrom && url.to <= rangeTo) {
+              out.push(Decoration.mark({ class: 'cm-md-url' }).range(url.from, url.to));
+            }
+            return false;
+          }
           if (textTo <= textFrom) return false;
           out.push(hide.range(from, textFrom));
           out.push(Decoration.mark({ class: 'cm-md-link', attributes: { 'data-href': href } }).range(textFrom, textTo));

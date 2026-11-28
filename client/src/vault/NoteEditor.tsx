@@ -5,14 +5,14 @@ import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView, drawSelection, dropCursor, highlightSpecialChars, keymap, rectangularSelection } from '@codemirror/view';
 import { defaultKeymap, indentWithTab } from '@codemirror/commands';
-import { HighlightStyle, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
+import { bracketMatching, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext } from '@codemirror/autocomplete';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
-import { tags } from '@lezer/highlight';
 import { getProjectShareToken, wsUrl } from '../api';
 import { useAppearance } from '../appearance';
+import { latexCodeLanguages, noteHighlight } from '../editor/syntax';
 import { noteTemplates, slashTemplates } from '../editor/templates';
 import { recordUsage, usageBoost } from '../editor/usage';
 import { extractPastedImages } from '../editor/clipboard';
@@ -73,20 +73,6 @@ function insertMarkdownLink(view: EditorView): boolean {
   });
   return true;
 }
-
-const noteHighlight = HighlightStyle.define([
-  { tag: tags.processingInstruction, color: 'var(--text-3)' },
-  { tag: tags.emphasis, fontStyle: 'italic' },
-  { tag: tags.strong, fontWeight: '700' },
-  { tag: tags.strikethrough, textDecoration: 'line-through' },
-  { tag: [tags.link, tags.url], color: 'var(--accent-text)' },
-  { tag: tags.keyword, color: 'var(--syn-command)' },
-  { tag: [tags.string, tags.number, tags.regexp], color: 'var(--syn-math)' },
-  { tag: tags.comment, color: 'var(--syn-comment)', fontStyle: 'italic' },
-  { tag: [tags.definition(tags.variableName), tags.function(tags.variableName)], color: 'var(--syn-command)' },
-  { tag: [tags.typeName, tags.className], color: 'var(--syn-math)' },
-  { tag: tags.bracket, color: 'var(--syn-bracket)' },
-]);
 
 interface Props {
   projectId: string;
@@ -195,13 +181,14 @@ export const NoteEditor = memo(function NoteEditor(props: Props) {
         EditorState.allowMultipleSelections.of(true),
         indentOnInput(),
         indentUnit.of('    '),
+        bracketMatching(),
         rectangularSelection(),
         highlightSelectionMatches(),
         closeBrackets(),
         EditorView.lineWrapping,
         EditorState.readOnly.of(props.readOnly),
         EditorView.contentAttributes.of({ 'aria-label': `Note ${noteName(props.path)}`, spellcheck: 'true' }),
-        markdown({ base: markdownLanguage, codeLanguages: languages }),
+        markdown({ base: markdownLanguage, codeLanguages: [...latexCodeLanguages, ...languages] }),
         syntaxHighlighting(noteHighlight),
         livePreview(
           {

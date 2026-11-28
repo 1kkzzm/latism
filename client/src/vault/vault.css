@@ -199,6 +199,7 @@
 .note-editor .cm-content { padding: 0; caret-color: var(--accent); }
 .note-editor .cm-line { padding: 0; }
 .note-editor .cm-cursor { border-left: 2px solid var(--accent); }
+.note-editor .cm-matchingBracket { background: var(--accent-soft); color: inherit; outline: 1px solid var(--accent); border-radius: 2px; }
 .note-editor .cm-selectionBackground, .note-editor .cm-focused .cm-selectionBackground, .note-editor .cm-content ::selection { background: var(--selection) !important; }
 .note-editor .cm-selectionMatch { background: var(--accent-soft); }
 .note-editor .cm-ySelectionInfo { font-family: var(--font); font-size: 12px; padding: 1px 4px; opacity: 1; border-radius: 2px 2px 2px 0; }
@@ -211,17 +212,16 @@
 .note-editor .cm-panels input, .note-editor .cm-panels button { font: inherit; font-size: 12px; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 3px; }
 .note-editor .cm-searchMatch { background: var(--warning-soft); outline: 1px solid var(--warning-text); }
 
-.cm-md-h { font-weight: 700; line-height: 1.3; }
+.cm-md-h { font-weight: 700; line-height: 1.3; color: var(--syn-heading); }
 .cm-md-h1 { font-size: 1.53em; padding-top: 0.7em; padding-bottom: 0.15em; }
 .cm-md-h2 { font-size: 1.24em; padding-top: 0.6em; padding-bottom: 0.1em; }
 .cm-md-h3 { font-size: 1.06em; padding-top: 0.5em; }
 .cm-md-h4, .cm-md-h5 { font-size: 1em; padding-top: 0.4em; }
 .cm-md-h6 { font-size: 1em; padding-top: 0.4em; color: var(--text-2); }
-.cm-md-mark, .cm-md-listmark, .cm-md-url { color: var(--text-3); }
-.cm-md-em { font-style: italic; }
-.cm-md-strong { font-weight: 700; }
+.cm-md-em { font-style: italic; color: var(--syn-italic); }
+.cm-md-strong { font-weight: 700; color: var(--syn-bold); }
 .cm-md-strike { text-decoration: line-through; color: var(--text-2); }
-.cm-md-code { font-family: var(--mono); font-size: 0.82em; padding: 1px 4px; border-radius: 3px; background: var(--surface-2); }
+.cm-md-code { font-family: var(--mono); font-size: 0.85em; padding: 1px 4px; border-radius: 3px; background: var(--syn-code-bg); color: var(--syn-string); }
 .note-editor .cm-line.cm-md-codeblock { padding: 0 14px; font-family: var(--mono); font-size: 0.82em; line-height: 1.6; background: var(--surface-2); }
 .note-editor .cm-line.cm-md-codeblock.first { padding-top: 6px; border-radius: var(--radius) var(--radius) 0 0; }
 .note-editor .cm-line.cm-md-codeblock.last { padding-bottom: 6px; border-radius: 0 0 var(--radius) var(--radius); }
@@ -236,7 +236,7 @@
 .cm-md-link, .cm-wikilink { color: var(--accent-text); text-decoration: underline 1px; text-decoration-color: color-mix(in srgb, var(--accent-text) 45%, transparent); text-underline-offset: 3px; cursor: pointer; }
 .cm-md-link:hover, .cm-wikilink:hover { text-decoration-color: currentColor; }
 .cm-wikilink.unresolved { color: var(--text-2); text-decoration-style: dotted; text-decoration-color: var(--text-3); }
-.cm-wikilink-src { color: var(--accent-text); }
+.cm-wikilink-src { font-family: var(--mono); font-size: 0.9em; background: var(--surface-2); border-radius: 3px; padding: 1px 3px; }
 .cm-md-img { display: block; max-width: 100%; margin: 8px 0; box-shadow: 0 0 0 1px var(--page-edge); }
 .cm-md-pdf { margin: 10px 0; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); overflow: hidden; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04); }
 .cm-md-pdf-bar { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--line); background: var(--paper); font-family: var(--font); font-size: 13px; }
@@ -254,7 +254,8 @@
 .cm-md-table th { border-bottom-color: var(--text); font-weight: 700; }
 .cm-md-table td:empty::after { content: '\00a0'; }
 .cm-md-math-block { display: block; padding: 6px 0; overflow-x: auto; text-align: center; }
-.cm-md-mathsrc { font-family: var(--mono); font-size: 0.82em; color: var(--syn-math); }
+.cm-md-mathsrc { font-family: var(--mono); font-size: 0.88em; background: var(--syn-math-bg); border-radius: 3px; padding: 1px 4px; font-style: normal; text-decoration: none; }
+.note-editor .cm-line.cm-md-mathsrc { background: var(--syn-math-bg); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--syn-math-delim) 55%, transparent); padding: 1px 10px; border-radius: 0; }
 
 .cm-md-mermaid,
 .note-reading .mermaid-block {
@@ -361,10 +362,17 @@
 .note-reading th, .note-reading td { padding: 6px 12px; border-bottom: 1px solid var(--line); text-align: left; }
 .note-reading th { border-bottom-color: var(--text); font-weight: 700; }
 .note-reading .math-block { margin: 0 0 0.9em; overflow-x: auto; text-align: center; }
-.note-reading .hljs-keyword, .note-reading .hljs-built_in, .note-reading .hljs-title, .note-reading .hljs-section { color: var(--syn-command); }
-.note-reading .hljs-string, .note-reading .hljs-number, .note-reading .hljs-literal, .note-reading .hljs-type, .note-reading .hljs-regexp { color: var(--syn-math); }
+.note-reading .hljs-keyword, .note-reading .hljs-selector-tag, .note-reading .hljs-doctag { color: var(--syn-keyword); font-weight: 600; }
+.note-reading .hljs-title, .note-reading .hljs-title.function_, .note-reading .hljs-built_in { color: var(--syn-command); font-weight: 600; }
+.note-reading .hljs-type, .note-reading .hljs-title.class_, .note-reading .hljs-tag, .note-reading .hljs-name { color: var(--syn-env); font-weight: 600; }
+.note-reading .hljs-string, .note-reading .hljs-addition { color: var(--syn-string); }
+.note-reading .hljs-number, .note-reading .hljs-literal, .note-reading .hljs-symbol { color: var(--syn-number); font-weight: 600; }
+.note-reading .hljs-attr, .note-reading .hljs-attribute, .note-reading .hljs-property, .note-reading .hljs-variable { color: var(--syn-arg); }
+.note-reading .hljs-operator { color: var(--syn-operator); font-weight: 600; }
+.note-reading .hljs-meta, .note-reading .hljs-section, .note-reading .hljs-link { color: var(--syn-ref); }
 .note-reading .hljs-comment, .note-reading .hljs-quote { color: var(--syn-comment); font-style: italic; }
-.note-reading .hljs-meta, .note-reading .hljs-punctuation { color: var(--syn-bracket); }
+.note-reading .hljs-punctuation { color: var(--syn-bracket); }
+.note-reading .hljs-deletion { color: var(--danger); }
 
 /* ------------------------------------------------------------ graph view */
 .note-scroll[hidden] { display: none !important; }

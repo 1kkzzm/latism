@@ -4,8 +4,6 @@
  * and formatting shortcuts.
  */
 import type { CitationDetail, LabelDetail, OutlineItem } from '../api';
-import { StreamLanguage } from '@codemirror/language';
-import { stex } from '@codemirror/legacy-modes/mode/stex';
 import {
   autocompletion, snippet, snippetCompletion, type Completion, type CompletionContext, type CompletionResult,
 } from '@codemirror/autocomplete';
@@ -13,8 +11,9 @@ import { latexTemplates, slashTemplates } from './templates';
 import { withUsageBoost } from './usage';
 import { EditorSelection, EditorState, type Extension } from '@codemirror/state';
 import { keymap, type EditorView } from '@codemirror/view';
+import { latexLanguage } from './syntax';
 
-export const latexLanguage = StreamLanguage.define(stex);
+export { latexLanguage };
 
 export const latexLanguageData = EditorState.languageData.of(() => [
   { commentTokens: { line: '%' }, closeBrackets: { brackets: ['(', '[', '{', '$'] } },
