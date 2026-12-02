@@ -1,0 +1,15 @@
+# Latism, served straight from this VPS (no Cloudflare proxy in between).
+{
+	servers {
+		# Only TCP 80/443 are open in the Oracle security list, so no HTTP/3 (UDP).
+		protocols h1 h2
+	}
+}
+
+latism.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:3001 {
+		# The app rate-limits sign-ins per client by this header; set it here so clients cannot.
+		header_up CF-Connecting-IP {remote_host}
+	}
+}

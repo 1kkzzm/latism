@@ -251,6 +251,8 @@ function handleConnection(conn: WebSocket, room: Room) {
   });
 
   let alive = true;
+  // A malformed frame (e.g. an unmasked one) emits 'error'; unhandled, it would stop the whole server.
+  conn.on('error', () => conn.terminate());
   conn.on('pong', () => (alive = true));
   const ping = setInterval(() => {
     if (!alive) return conn.terminate();

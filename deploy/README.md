@@ -51,6 +51,21 @@ runs in the Docker sandbox. Tested on Ubuntu 24.04 (ARM and x86).
 6. Only then start the tunnel: `sudo cloudflared service install`. Before Access is set up, anyone reaching the
    app could open every project.
 
+## Serving straight from the VPS (no Cloudflare proxy)
+
+Through Cloudflare's free plan some networks are routed far away (Vietnamese ISPs often reach a US data
+centre, then the tunnel to a VPS in Singapore), which makes every request and PDF slow. Caddy can serve Latism
+directly instead, with its own Let's Encrypt certificate:
+
+1. `sudo apt-get install -y caddy`, copy [`Caddyfile`](Caddyfile) to `/etc/caddy/Caddyfile` with your hostname,
+   then `sudo systemctl reload caddy`.
+2. Open TCP 80 and 443: in the server's firewall (`sudo iptables -I INPUT 5 -p tcp --dport 443 -j ACCEPT`, the
+   same for 80, then `sudo netfilter-persistent save`) and in the cloud provider's (on Oracle Cloud, an ingress
+   rule in the subnet's security list).
+3. Point the hostname's DNS at the server: an `A` record to its IP, **DNS only** (grey cloud). Caddy gets the
+   certificate within a minute. Google sign-in (`GOOGLE_CLIENT_ID`) keeps working; Cloudflare Access does not
+   apply any more.
+
 ## Updating
 
 `bash deploy/deploy.sh` uploads the working copy (uncommitted changes included), installs it as a new release
