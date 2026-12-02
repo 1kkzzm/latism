@@ -161,6 +161,10 @@ const RAW_ARG_COUNTS: Record<string, number> = {
   citealp: 1, citealt: 1, footcite: 1, fullcite: 1,
   includegraphics: 1, graphicspath: 1, input: 1, include: 1, includeonly: 1, subfile: 1,
   lstinputlisting: 1, includepdf: 1, inputminted: 2, detokenize: 1,
+  import: 2, subimport: 2, inputfrom: 2, subinputfrom: 2, includefrom: 2, subincludefrom: 2, excludeonly: 1,
+  includesvg: 1, includestandalone: 1, includemedia: 2, pgfimage: 1, pgfdeclareimage: 2, externaldocument: 1,
+  InputIfFileExists: 1, IfFileExists: 1, csvautotabular: 1, csvautobooktabular: 1, csvreader: 1,
+  DTLloaddb: 2, DTLloadrawdb: 2, pgfplotstableread: 1, newminted: 1, setminted: 1,
   usepackage: 1, RequirePackage: 1, documentclass: 1, LoadClass: 1, PassOptionsToPackage: 2,
   bibliography: 1, bibliographystyle: 1, addbibresource: 1,
   begin: 1, end: 1,
@@ -171,6 +175,9 @@ const RAW_ARG_COUNTS: Record<string, number> = {
   setmainfont: 1, setsansfont: 1, setmonofont: 1, newfontfamily: 2, setmathfont: 1,
   newcolumntype: 2,
 };
+
+/** Environments whose leading N `{...}` arguments after `\begin{env}` are file names. */
+const ENV_RAW_ARG_COUNTS: Record<string, number> = { overpic: 1, Overpic: 1 };
 
 const URL_RAW_CMDS = new Set(['url', 'nolinkurl', 'path', 'href']);
 
@@ -567,11 +574,15 @@ function hasTwoFracArgs(text: string, afterCmd: number): boolean {
 // ------------------------------------------------------------------ LaTeX Linter
 
 type MathMode = 'text' | 'inline-math' | 'display-math';
+type PendingArg = 'raw' | 'url-raw' | 'textbox' | 'mathbox' | 'def';
 
 interface BraceFrame {
   pos: number;
   envDepth: number;
   kind: 'normal' | 'raw' | 'url-raw' | 'textbox' | 'mathbox' | 'def';
+  /** The command's arguments still to come after this one, resumed when this brace closes. */
+  rest?: PendingArg[];
+  restAllowOpt?: boolean;
   prevMode?: MathMode;
   prevMathDelim?: string | null;
   prevMathOpenPos?: number;
@@ -615,6 +626,8 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
     prescan.packages.has('pgfplots') ||
     prescan.packages.has('tcolorbox');
   const hasAmsmath = prescan.packages.has('amsmath') || prescan.packages.has('mathtools');
+  // The underscore package makes "_" print as itself in text.
+  const textUnderscoreOk = prescan.packages.has('underscore');
 
   const pushDiag = (
     level: CompileEntry['level'],
@@ -662,7 +675,7 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
   let tikzDepth = 0;
 
   // Pending arguments from the most recent command (e.g. \href{raw}{normal}, \newcommand{\foo}[1]{def})
-  let pendingArgQueue: ('raw' | 'url-raw' | 'textbox' | 'mathbox' | 'def')[] = [];
+  let pendingArgQueue: PendingArg[] = [];
   let pendingAllowOpt = false;
   let pendingSkipNextCmdForDef = false;
   let pendingPlainDefParams = false;
@@ -781,6 +794,13 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
       const nextKind = pendingArgQueue.shift() ?? 'normal';
       if (pendingArgQueue.length === 0) pendingAllowOpt = false;
       const frame: BraceFrame = { pos: i, envDepth: envStack.length, kind: nextKind };
+      // Whatever is inside this argument must not use up the command's later arguments (\inputminted{lang}{file}).
+      if (pendingArgQueue.length > 0 && !pendingSkipNextCmdForDef) {
+        frame.rest = pendingArgQueue;
+        frame.restAllowOpt = pendingAllowOpt;
+        pendingArgQueue = [];
+        pendingAllowOpt = false;
+      }
       if (nextKind === 'raw') rawDepth++;
       else if (nextKind === 'url-raw') {
         rawDepth++;
@@ -820,6 +840,10 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
         continue;
       }
       const top = braceStack.pop()!;
+      if (top.rest) {
+        pendingArgQueue = top.rest;
+        pendingAllowOpt = top.restAllowOpt ?? false;
+      }
       if (top.kind === 'raw') rawDepth--;
       else if (top.kind === 'url-raw') {
         rawDepth--;
@@ -894,7 +918,7 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
     }
 
     // 6. Unescaped special characters outside math mode (`_`, `^`, `&`)
-    if ((ch === '_' || ch === '^') && mode === 'text' && !skipModeChecks()) {
+    if ((ch === '^' || (ch === '_' && !textUnderscoreOk)) && mode === 'text' && !skipModeChecks()) {
       pushDiag('error', i, i + 1, `Unescaped "${ch}" outside math mode (wrap in $...$ or write "\\${ch}")`, true, {
         label: `Escape as "\\${ch}"`,
         from: i,
@@ -1014,13 +1038,29 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
         continue;
       }
 
-      // Inline \lstinline[...]delim...delim or \lstinline[...]{...}
-      if (cmd === 'lstinline') {
+      // TeX's \input without braces: the file name runs to the next space (\input chap_1)
+      if (cmd === 'input') {
+        let p = cmdEnd;
+        while (p < len && (text[p] === ' ' || text[p] === '\t')) p++;
+        if (p > cmdEnd && p < len && !/[{\\\s%]/.test(text[p])) {
+          while (p < len && !/[\s%]/.test(text[p])) p++;
+          i = p;
+          continue;
+        }
+      }
+
+      // Inline \lstinline[...]delim...delim or \lstinline[...]{...}, and \mintinline[...]{lang}delim...delim
+      if (cmd === 'lstinline' || cmd === 'mintinline') {
         let p = cmdEnd;
         while (p < len && (text[p] === ' ' || text[p] === '\t')) p++;
         if (p < len && text[p] === '[') {
           const endOpt = text.indexOf(']', p + 1);
           if (endOpt !== -1) p = endOpt + 1;
+          while (p < len && (text[p] === ' ' || text[p] === '\t')) p++;
+        }
+        if (cmd === 'mintinline' && p < len && text[p] === '{') {
+          const endLang = text.indexOf('}', p + 1);
+          if (endLang !== -1) p = endLang + 1;
           while (p < len && (text[p] === ' ' || text[p] === '\t')) p++;
         }
         if (p < len && text[p] === '{') {
@@ -1225,6 +1265,10 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
                 mathOpenPos = cmdStart;
                 mathOpenEnvDepth = envStack.length;
                 currentScopeId = ++scopeSeq;
+              }
+              if (ENV_RAW_ARG_COUNTS[envName]) {
+                pendingArgQueue = Array.from({ length: ENV_RAW_ARG_COUNTS[envName] }, () => 'raw');
+                pendingAllowOpt = true;
               }
               i = nextPos;
               continue;
