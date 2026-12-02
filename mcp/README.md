@@ -14,6 +14,7 @@ Tools:
 | `list_files(project)` | Files and folders of a project |
 | `read_file(project, path)` | Content of a text file, including unsaved live edits |
 | `write_file(project, path, content)` | Replaces a text file's content (live edit), or creates the file |
+| `upload_file(project, path, url \| local_path \| content_base64)` | Uploads an image or other binary file from a public URL, a file on your computer (this local server only) or base64 |
 | `create_folder(project, path)` | Creates a folder |
 | `rename(project, from, to)` | Renames or moves a file or folder (in a vault, links follow the note) |
 | `delete_file(project, path)` | Deletes a file or folder |

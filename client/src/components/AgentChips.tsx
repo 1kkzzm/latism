@@ -28,6 +28,7 @@ const DONE: Record<string, string> = {
   reading: 'read',
   editing: 'edited',
   creating: 'created',
+  uploading: 'uploaded',
   'creating the folder': 'created the folder',
   moving: 'moved',
   deleting: 'deleted',

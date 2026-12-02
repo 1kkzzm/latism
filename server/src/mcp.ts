@@ -51,6 +51,12 @@ function activity(method: string, route: string, body: unknown): { projectId: st
   if (method === 'GET' && rest.startsWith('/raw/')) return { projectId, action: 'reading', path: decode(rest.slice(5)) };
   if (method === 'GET' && rest === '/files') return { projectId, action: 'looking through the files', path: null };
   if (method === 'PUT' && rest === '/text') return { projectId, action: 'editing', path: str(b.path) };
+  if (method === 'POST' && rest === '/upload' && body instanceof FormData) {
+    const file = body.get('files');
+    const name = file instanceof File ? file.name : '';
+    const dir = String(body.get('dir') ?? '');
+    return { projectId, action: 'uploading', path: (dir ? `${dir}/${name}` : name).slice(0, 300) || null };
+  }
   if (method === 'POST' && rest === '/files') return { projectId, action: b.type === 'folder' ? 'creating the folder' : 'creating', path: str(b.path) };
   if (method === 'POST' && rest === '/rename') return { projectId, action: 'moving', path: str(b.to) };
   if (method === 'DELETE' && rest === '/files') return { projectId, action: 'deleting', path: str(new URLSearchParams(query.slice(1)).get('path')) };
@@ -114,11 +120,12 @@ async function callApi(call: Call, method: string, route: string, body?: unknown
   await report(call, method, route, body);
   const agent = call.agent;
   const headers: Record<string, string> = internalHeaders(agent.user.email);
-  if (body !== undefined) headers['content-type'] = 'application/json';
+  const form = body instanceof FormData;
+  if (body !== undefined && !form) headers['content-type'] = 'application/json';
   const res = await fetch(API + route, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? undefined : form ? body : JSON.stringify(body),
     redirect: 'manual',
   });
   if (res.ok) return res;

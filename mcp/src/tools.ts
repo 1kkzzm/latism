@@ -1,22 +1,30 @@
 /**
- * The Latism tools for MCP: create projects and vaults; list, read, write, create, rename, delete and compile files of the projects
- * and vaults a user can open. Shared by the stdio server (index.ts, runs on the user's computer) and
+ * The Latism tools for MCP: create projects and vaults; list, read, write, upload, create, rename, delete and compile files of
+ * the projects and vaults a user can open. Shared by the stdio server (index.ts, runs on the user's computer) and
  * the remote server built into Latism (server/src/mcp.ts); each supplies how to call the API as that user.
  */
+import dns from 'node:dns';
+import http from 'node:http';
+import https from 'node:https';
+import { BlockList, isIP } from 'node:net';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
 /** The server's JSON body limit. */
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
+/** The server's upload limit. */
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 export interface LatismApi {
   /**
-   * Calls the Latism API as the user ("/projects/..."). Resolves only for 2xx answers; otherwise
-   * throws an ApiError with the server's message.
+   * Calls the Latism API as the user ("/projects/..."). The body is sent as JSON, or as multipart when it
+   * is a FormData. Resolves only for 2xx answers; otherwise throws an ApiError with the server's message.
    */
   call(method: string, route: string, body?: unknown): Promise<Response>;
   /** The site's address, for links, e.g. "https://latism.example.com". */
   site: string;
+  /** Reads a file on the agent's computer, for upload_file; only the stdio server has one. */
+  readLocalFile?(path: string): Promise<Uint8Array>;
   /** Called with the model name the agent gives (see `agent` below), before the tool runs. */
   agent?(model: string): void;
   /** Called when a tool call has finished (whether it worked or not). */
@@ -72,6 +80,85 @@ function size(bytes = 0): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// Addresses a download must not reach: when the remote MCP server downloads a URL it runs on the Latism server,
+// so a URL must not be a way into that machine (its own API, the cloud metadata service) or its network.
+const PRIVATE = new BlockList();
+for (const [net, bits] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
+  ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3],
+] as const) PRIVATE.addSubnet(net, bits, 'ipv4');
+// IPv4-mapped IPv6 addresses (::ffff:127.0.0.1) are checked against the IPv4 rules by BlockList itself.
+for (const [net, bits] of [
+  ['::', 127], ['64:ff9b::', 96], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8],
+] as const) PRIVATE.addSubnet(net, bits, 'ipv6');
+
+function checkAddress(address: string, family: number | string): void {
+  if (PRIVATE.check(address, family === 6 || family === 'IPv6' ? 'ipv6' : 'ipv4')) {
+    throw new ApiError(`Refusing to download from a private address (${address}). Use a public URL.`);
+  }
+}
+
+/** DNS lookup that refuses private addresses, checked when connecting so a name cannot change in between. */
+const publicLookup = ((hostname: string, options: dns.LookupOptions, callback: (...args: unknown[]) => void) => {
+  dns.lookup(hostname, { ...options, all: true }, (err, addresses) => {
+    if (err) return callback(err);
+    try {
+      for (const a of addresses) checkAddress(a.address, a.family);
+    } catch (e) {
+      return callback(e);
+    }
+    if (options.all) callback(null, addresses);
+    else callback(null, addresses[0].address, addresses[0].family);
+  });
+}) as never;
+
+const tooLarge = () => new ApiError(`That file is too large (at most ${MAX_UPLOAD_BYTES / 1024 / 1024} MB).`);
+
+/** Downloads a public http(s) URL, following a few redirects. */
+async function download(raw: string, redirects = 5): Promise<Buffer> {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new ApiError(`Not a valid URL: ${raw}`);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new ApiError('Only http and https URLs can be downloaded.');
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (isIP(host)) checkAddress(host, isIP(host)); // no lookup happens for an address
+  const get = url.protocol === 'https:' ? https.get : http.get;
+  return new Promise<Buffer>((resolve, reject) => {
+    const req = get(url, { lookup: publicLookup, headers: { 'user-agent': 'Latism', accept: '*/*' }, timeout: 30_000 }, (res) => {
+      const status = res.statusCode ?? 0;
+      if (status >= 300 && status < 400 && res.headers.location) {
+        res.resume();
+        if (!redirects) return reject(new ApiError('Too many redirects.'));
+        return resolve(download(new URL(res.headers.location, url).href, redirects - 1));
+      }
+      if (status !== 200) {
+        res.resume();
+        return reject(new ApiError(`${url.host} answered HTTP ${status}.`));
+      }
+      if (Number(res.headers['content-length'] ?? 0) > MAX_UPLOAD_BYTES) {
+        res.destroy();
+        return reject(tooLarge());
+      }
+      const chunks: Buffer[] = [];
+      let total = 0;
+      res.on('data', (chunk: Buffer) => {
+        total += chunk.length;
+        if (total > MAX_UPLOAD_BYTES) {
+          res.destroy();
+          reject(tooLarge());
+        } else chunks.push(chunk);
+      });
+      res.on('end', () => resolve(Buffer.concat(chunks)));
+      res.on('error', reject);
+    });
+    req.on('timeout', () => req.destroy(new ApiError('The download timed out.')));
+    req.on('error', (err) => reject(err instanceof ApiError ? err : new ApiError(`Could not download ${url.href}: ${err.message}`)));
+  });
 }
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
@@ -230,6 +317,49 @@ export function registerTools(server: McpServer, api: LatismApi): void {
           content,
         });
         return `Created ${rel}.`;
+      }),
+  );
+
+  const local = !!api.readLocalFile;
+  register(
+    'upload_file',
+    {
+      description:
+        'Upload an image or another binary file (PNG, JPG, SVG, PDF, ...) into a project or vault, from a public URL' +
+        (local ? ', a file on this computer' : '') +
+        ' or base64 content; give exactly one of them. A file already at that path is replaced. For text files use write_file.',
+      inputSchema: {
+        project,
+        path: z.string().describe('Where to put it, with its name, e.g. "images/figure1.png"'),
+        url: z.string().optional().describe('A public http(s) address to download the file from'),
+        ...(local ? { local_path: z.string().optional().describe('Path of the file on this computer') } : {}),
+        content_base64: z.string().optional().describe('The file content in base64 (for small files; a data: URL works too)'),
+      },
+    },
+    ({ project, path, url, local_path, content_base64 }) =>
+      run(async () => {
+        const sources = [url, local_path, content_base64].filter((s) => typeof s === 'string' && s.trim()).length;
+        if (sources !== 1) throw new ApiError(`Give exactly one of url${local ? ', local_path' : ''} or content_base64.`);
+        const rel = clean(path);
+        const name = rel.split('/').pop() ?? '';
+        if (!name) throw new ApiError('path must end with a file name, e.g. "images/figure1.png".');
+        const p = await findProject(project);
+        let data: Uint8Array;
+        if (url) data = await download(url.trim());
+        else if (local_path) {
+          data = await api.readLocalFile!(local_path.trim()).catch((err: Error) => {
+            throw new ApiError(`Cannot read ${local_path}: ${err.message}`);
+          });
+        } else data = Buffer.from(content_base64!.replace(/^data:[^,]*,/, ''), 'base64');
+        if (!data.length) throw new ApiError('That file is empty.');
+        if (data.length > MAX_UPLOAD_BYTES) throw tooLarge();
+        const form = new FormData();
+        form.append('dir', rel.slice(0, -name.length).replace(/\/$/, ''));
+        form.append('files', new Blob([new Uint8Array(data)]), name);
+        const { paths } = (await (await api.call('POST', `/projects/${p.id}/upload`, form)).json()) as { paths: string[] };
+        const saved = paths[0] ?? rel;
+        const use = kind(p) === 'vault' ? `![[${saved.split('/').pop()}]]` : `\\includegraphics{${saved}}`;
+        return `Uploaded ${saved} (${size(data.length)}).` + (/\.(png|jpe?g|gif|svg|webp|pdf)$/i.test(saved) ? ` Use it with ${use}.` : '');
       }),
   );
 

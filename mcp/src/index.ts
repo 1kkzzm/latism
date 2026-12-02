@@ -9,6 +9,9 @@
  * sign-in off needs no token.
  */
 import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -64,13 +67,14 @@ async function call(method: string, route: string, body?: unknown): Promise<Resp
     const auth = await accessToken(attempt > 0);
     const headers: Record<string, string> = {};
     if (auth) headers['cf-access-token'] = auth;
-    if (body !== undefined) headers['content-type'] = 'application/json';
+    const form = body instanceof FormData;
+    if (body !== undefined && !form) headers['content-type'] = 'application/json';
     let res: Response;
     try {
       res = await fetch(API + route, {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined ? undefined : form ? body : JSON.stringify(body),
         redirect: 'manual', // Cloudflare answers a missing or expired token with a redirect to its sign-in page
       });
     } catch (err) {
@@ -90,5 +94,5 @@ async function call(method: string, route: string, body?: unknown): Promise<Resp
 }
 
 const server = new McpServer({ name: 'latism', version: '0.1.0' });
-registerTools(server, { call, site: BASE });
+registerTools(server, { call, site: BASE, readLocalFile: (p) => readFile(path.resolve(p.replace(/^~(?=[\\/]|$)/, os.homedir()))) });
 await server.connect(new StdioServerTransport());
