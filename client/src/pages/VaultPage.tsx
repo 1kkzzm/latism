@@ -14,6 +14,7 @@ import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
 import { AgentChips } from '../components/AgentChips';
 import { GitHubDialog } from '../components/GitHub';
 import { SettingsModal } from '../components/SettingsModal';
+import { ConnectAiDialog } from '../components/ConnectAi';
 import { SnapshotsDialog } from '../components/Snapshots';
 import { Divider } from '../components/Divider';
 import { uploadPastedImages } from '../editor/clipboard';
@@ -128,6 +129,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const [githubOpen, setGithubOpen] = useState(false);
   const [snapshotsOpen, setSnapshotsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [connectAiOpen, setConnectAiOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [shareVersion, setShareVersion] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -845,6 +847,11 @@ export function VaultPage({ projectId }: { projectId: string }) {
               </span>
             )}
           </button>
+          {!isGuest && !viaShare && (
+            <button className="ribbon-btn" onClick={() => setConnectAiOpen(true)} aria-label="Connect AI (MCP)" data-tip="Connect AI · Claude, ChatGPT…">
+              <Icon name="plug" size={18} />
+            </button>
+          )}
           <AppearanceToggle className="ribbon-btn" tip />
           <button className="ribbon-btn" onClick={() => setSettingsOpen(true)} aria-label="Settings" data-tip="Settings">
             <Icon name="settings" size={18} />
@@ -1234,6 +1241,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
       {guideOpen && <VaultGuide onClose={() => setGuideOpen(false)} />}
       {githubOpen && <GitHubDialog project={project} onClose={() => setGithubOpen(false)} onChanged={() => void loadProject()} />}
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+      {connectAiOpen && <ConnectAiDialog onClose={() => setConnectAiOpen(false)} />}
       {shareOpen &&
         (session.auth !== 'none' ? (
           <ShareByEmailDialog

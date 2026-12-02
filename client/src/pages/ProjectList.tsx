@@ -359,6 +359,10 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
         </div>
         <div className="list-actions">
           <AppearanceToggle className="btn btn-icon" />
+          <button className="btn" onClick={() => setConnecting(true)} title="Let Claude, ChatGPT or another AI app work in your projects (MCP)">
+            <Icon name="plug" />
+            Connect AI
+          </button>
           {canCreate && (
             <>
               <button className="btn" onClick={() => setFromGithub(true)} title={`Import a GitHub repository as a ${sec.noun}`}>
@@ -378,7 +382,6 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
             onSettings={() => setSettingsOpen(true)}
             onTeams={() => setTeamsOpen(true)}
             onGuide={() => setGuideOpen(true)}
-            onConnectAi={() => setConnecting(true)}
           />
         </div>
       </header>
@@ -731,7 +734,6 @@ function AccountMenu({
   onSettings,
   onTeams,
   onGuide,
-  onConnectAi,
 }: {
   email: string | null;
   auth: AuthMode;
@@ -739,7 +741,6 @@ function AccountMenu({
   onSettings: () => void;
   onTeams: () => void;
   onGuide: () => void;
-  onConnectAi: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -836,20 +837,6 @@ function AccountMenu({
               Workspace guide
             </span>
             <span className="menu-hint">?</span>
-          </button>
-          <button
-            type="button"
-            className="menu-item"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              onConnectAi();
-            }}
-          >
-            <span className="menu-item-lead">
-              <Icon name="sparkle" size={15} />
-              Connect AI (MCP)
-            </span>
           </button>
           {email && (
             <>

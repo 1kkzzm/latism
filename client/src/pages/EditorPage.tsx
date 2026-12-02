@@ -24,6 +24,7 @@ import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
 import { AgentChips } from '../components/AgentChips';
 import { GitHubDialog } from '../components/GitHub';
 import { SettingsModal } from '../components/SettingsModal';
+import { ConnectAiDialog } from '../components/ConnectAi';
 import { SnapshotsDialog } from '../components/Snapshots';
 import { uploadPastedImages } from '../editor/clipboard';
 import { countLatexWords, countMarkdownWords } from '../wordCount';
@@ -152,6 +153,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [connectAiOpen, setConnectAiOpen] = useState(false);
   const [authExpired, setAuthExpired] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const body = useRef<HTMLDivElement>(null);
@@ -984,6 +986,12 @@ export function EditorPage({ projectId }: { projectId: string }) {
               <span className="btn-label">GitHub</span>
             </button>
           )}
+          {!isGuest && !viaShare && (
+            <button className="btn topbar-btn" onClick={() => setConnectAiOpen(true)} title="Let Claude, ChatGPT or another AI app work in your projects (MCP)">
+              <Icon name="plug" />
+              <span className="btn-label">Connect AI</span>
+            </button>
+          )}
           {viaShare ? (
             <button
               className="btn topbar-btn"
@@ -1366,6 +1374,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
       )}
       {searchOpen && <SearchDialog projectId={projectId} kind="latex" onOpen={openFile} onClose={() => setSearchOpen(false)} />}
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+      {connectAiOpen && <ConnectAiDialog onClose={() => setConnectAiOpen(false)} />}
       {githubOpen && <GitHubDialog project={project} onClose={() => setGithubOpen(false)} onChanged={() => void loadProject()} />}
       {shareOpen &&
         (session.auth !== 'none' ? (
