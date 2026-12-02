@@ -197,6 +197,15 @@ const json = (method: string, body: unknown): RequestInit => ({
 
 const p = (id: string) => `/api/projects/${id}`;
 
+type ProjectDetail = ProjectMeta & {
+  files: FileEntry[];
+  hasPdf: boolean;
+  compiledFile?: string | null;
+};
+
+/** A project fetch started while the page was still loading (App), handed to the first api.project call. */
+let projectPrefetch: { id: string; at: number; promise: Promise<ProjectDetail> } | null = null;
+
 /** GitHub sync: is it set up on the server, and the GitHub account this person connected. */
 export interface GithubStatus {
   configured: boolean;
@@ -307,7 +316,18 @@ export const api = {
     return request<ProjectMeta>('/api/projects/import', { method: 'POST', body: form });
   },
   importZip: (file: File, kind: ProjectKind = 'latex') => api.importProject([file], { kind }),
-  project: (id: string) => request<ProjectMeta & { files: FileEntry[]; hasPdf: boolean; compiledFile?: string | null }>(p(id)),
+  project: (id: string): Promise<ProjectDetail> => {
+    const pre = projectPrefetch;
+    projectPrefetch = null;
+    if (pre && pre.id === id && Date.now() - pre.at < 15_000) return pre.promise.catch(() => request<ProjectDetail>(p(id)));
+    return request<ProjectDetail>(p(id));
+  },
+  /** Starts loading a project before the workspace's code is there to ask for it. */
+  prefetchProject: (id: string) => {
+    const promise = request<ProjectDetail>(p(id));
+    promise.catch(() => {}); // the real call retries and reports
+    projectPrefetch = { id, at: Date.now(), promise };
+  },
   updateProject: (id: string, patch: Partial<Pick<ProjectMeta, 'name' | 'mainFile' | 'engine'>>) =>
     request<ProjectMeta>(p(id), json('PATCH', patch)),
   deleteProject: (id: string) => request<void>(p(id), { method: 'DELETE' }),

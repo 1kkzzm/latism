@@ -1,4 +1,5 @@
 import { Component, Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from 'react';
+import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { api, setProjectShareToken, type Session } from './api';
 import { DialogProvider } from './components/Dialog';
 import { WelcomeNameModal } from './components/WelcomeNameModal';
@@ -102,6 +103,17 @@ function AppShell() {
   const shareToken = routeProjectId ? (new URLSearchParams(search).get('share')?.trim() || null) : null;
   // Register synchronously before child workspaces run their initial fetch / WebSocket effects.
   setProjectShareToken(routeProjectId, shareToken);
+
+  // Opened on a project or vault: load the workspace's code and the project alongside the sign-in check,
+  // not one after the other.
+  useEffect(() => {
+    if (!routeProjectId) return;
+    void (route.startsWith('/vault/') ? loadVault() : loadEditor()).catch(() => {});
+    api.prefetchProject(routeProjectId);
+    // pdf.js's worker is the largest script and the PDF waits for it: fetch it into the cache now.
+    if (route.startsWith('/project/')) void fetch(pdfWorkerUrl).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (error) {
     return (

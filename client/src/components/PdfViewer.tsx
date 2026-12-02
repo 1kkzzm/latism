@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom';
 import {
   getDocument,
   GlobalWorkerOptions,
+  PDFWorker,
   normalizeUnicode,
   TextLayer,
   type PDFDocumentProxy,
@@ -26,6 +27,17 @@ import type { SyncTexPosition } from '../api';
 import { Icon } from './Icon';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
+
+/**
+ * One pdf.js worker for every document: started as soon as this code loads, so its large script downloads
+ * alongside the project instead of after it, and reused by every recompile instead of starting a new one.
+ */
+let sharedWorker: PDFWorker | null = null;
+const pdfWorker = () => {
+  if (!sharedWorker || sharedWorker.destroyed) sharedWorker = new PDFWorker();
+  return sharedWorker;
+};
+pdfWorker();
 
 const activeTextLayers = new Map<HTMLDivElement, HTMLDivElement>();
 let selectionAC: AbortController | null = null;
@@ -1416,7 +1428,7 @@ export const PdfViewer = memo(function PdfViewer({
     if (!sameDoc) lastScrollRatioRef.current = 0;
     let cancelled = false;
     let settled = false;
-    const task = getDocument({ url });
+    const task = getDocument({ url, worker: pdfWorker() });
     task.promise
       .then(async (pdf) => {
         const indices = Array.from({ length: pdf.numPages }, (_, i) => i + 1);
