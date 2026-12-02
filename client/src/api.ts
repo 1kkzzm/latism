@@ -68,7 +68,19 @@ export type AssistEvent =
 export interface Members {
   owner: string | null;
   members: { email: string; role: ShareRole }[];
-  shareLink?: { enabled: boolean; token?: string };
+  /** Teams the project is shared with; `size` counts the owner too. */
+  teams?: { id: string; name: string; role: ShareRole; size: number }[];
+  /** `role: 'editor'`: people who open the link signed in join as editors; everyone else views. */
+  shareLink?: { enabled: boolean; role?: ShareRole; token?: string };
+}
+
+export interface Team {
+  id: string;
+  name: string;
+  owner: string;
+  /** Everyone else in the team. */
+  members: string[];
+  createdAt: string;
 }
 
 export interface FileEntry {
@@ -307,8 +319,21 @@ export const api = {
   addMember: (id: string, email: string, role: ShareRole) => request<Members>(`${p(id)}/members`, json('POST', { email, role })),
   removeMember: (id: string, email: string) =>
     request<Members>(`${p(id)}/members?email=${encodeURIComponent(email)}`, { method: 'DELETE' }),
-  updateShareLink: (id: string, body: { enabled?: boolean; rotate?: boolean }) =>
+  updateShareLink: (id: string, body: { enabled?: boolean; rotate?: boolean; role?: ShareRole }) =>
     request<Members>(`${p(id)}/share-link`, json('PUT', body)),
+  /** Shares with a team, or changes the team's role. */
+  shareWithTeam: (id: string, team: string, role: ShareRole) => request<Members>(`${p(id)}/teams`, json('POST', { team, role })),
+  unshareTeam: (id: string, team: string) =>
+    request<Members>(`${p(id)}/teams?team=${encodeURIComponent(team)}`, { method: 'DELETE' }),
+
+  teams: () => request<Team[]>('/api/teams'),
+  createTeam: (name: string) => request<Team>('/api/teams', json('POST', { name })),
+  renameTeam: (team: string, name: string) => request<Team>(`/api/teams/${team}`, json('PATCH', { name })),
+  deleteTeam: (team: string) => request<void>(`/api/teams/${team}`, { method: 'DELETE' }),
+  addTeamMember: (team: string, email: string) => request<Team>(`/api/teams/${team}/members`, json('POST', { email })),
+  /** Removing yourself leaves the team and returns nothing. */
+  removeTeamMember: (team: string, email: string) =>
+    request<Team | undefined>(`/api/teams/${team}/members?email=${encodeURIComponent(email)}`, { method: 'DELETE' }),
 
   files: (id: string) => request<FileEntry[]>(`${p(id)}/files`),
   createFile: (id: string, path: string, type: 'file' | 'folder' = 'file') =>

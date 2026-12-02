@@ -8,6 +8,7 @@ import { Modal, useDialog } from '../components/Dialog';
 import { ConnectAiDialog } from '../components/ConnectAi';
 import { ImportGitHubDialog } from '../components/GitHub';
 import { SettingsModal } from '../components/SettingsModal';
+import { TeamsDialog } from '../components/Teams';
 import { SnapshotsDialog } from '../components/Snapshots';
 import { Icon } from '../components/Icon';
 import { AppearanceToggle, Wordmark } from '../components/Marks';
@@ -90,6 +91,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   const [createTemplateId, setCreateTemplateId] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [teamsOpen, setTeamsOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [historyProject, setHistoryProject] = useState<ProjectMeta | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
@@ -374,6 +376,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
             auth={session.auth}
             label={accountLabel}
             onSettings={() => setSettingsOpen(true)}
+            onTeams={() => setTeamsOpen(true)}
             onGuide={() => setGuideOpen(true)}
             onConnectAi={() => setConnecting(true)}
           />
@@ -676,6 +679,15 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
 
       {connecting && <ConnectAiDialog onClose={() => setConnecting(false)} />}
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+      {teamsOpen && session.email && (
+        <TeamsDialog
+          me={session.email}
+          onClose={() => {
+            setTeamsOpen(false);
+            load(); // leaving or deleting a team can take projects away
+          }}
+        />
+      )}
       {guideOpen && <GuideDialog onClose={() => setGuideOpen(false)} />}
       {historyProject && (
         <SnapshotsDialog
@@ -717,6 +729,7 @@ function AccountMenu({
   auth,
   label,
   onSettings,
+  onTeams,
   onGuide,
   onConnectAi,
 }: {
@@ -724,6 +737,7 @@ function AccountMenu({
   auth: AuthMode;
   label: string;
   onSettings: () => void;
+  onTeams: () => void;
   onGuide: () => void;
   onConnectAi: () => void;
 }) {
@@ -792,6 +806,22 @@ function AccountMenu({
               Settings &amp; theme
             </span>
           </button>
+          {email && (
+            <button
+              type="button"
+              className="menu-item"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onTeams();
+              }}
+            >
+              <span className="menu-item-lead">
+                <Icon name="share" size={15} />
+                Teams
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className="menu-item"

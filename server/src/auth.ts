@@ -16,6 +16,7 @@ import {
   GOOGLE_AUTH_URL, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_TOKEN_URL, GOOGLE_USERINFO_URL,
 } from './config.js';
 import { HttpError, type ProjectMeta } from './projects.js';
+import { getTeam, inTeam } from './teams.js';
 
 export type AuthMode = 'google' | 'access' | 'none';
 export const AUTH_MODE: AuthMode =
@@ -59,8 +60,18 @@ export type ShareRole = 'editor' | 'viewer';
 export function roleFor(meta: ProjectMeta, user: Identity): Role | null {
   if (user.email && meta.owner === user.email) return 'owner';
   if (user.admin) return 'admin';
-  if (user.email && meta.members?.includes(user.email)) return 'editor';
-  if (user.email && meta.viewers?.includes(user.email)) return 'viewer';
+  if (!user.email) return null;
+  const email = user.email;
+  if (meta.members?.includes(email)) return 'editor';
+  // Through a team: the best role of any team the person is in.
+  let viaTeam: ShareRole | null = null;
+  for (const share of meta.teams ?? []) {
+    const team = getTeam(share.id);
+    if (!team || !inTeam(team, email)) continue;
+    if (share.role === 'editor') return 'editor';
+    viaTeam = 'viewer';
+  }
+  if (viaTeam || meta.viewers?.includes(email)) return 'viewer';
   return null;
 }
 

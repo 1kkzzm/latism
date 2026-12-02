@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, canManage, type Members, type Role, type ShareRole } from '../api';
+import { api, canManage, type Members, type Role, type ShareRole, type Team } from '../api';
 import { useSession } from '../session';
 import { Modal, useDialog } from './Dialog';
 import { Icon } from './Icon';
@@ -47,10 +47,16 @@ export function ShareByEmailDialog({
   const [linkNotice, setLinkNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [myTeams, setMyTeams] = useState<Team[]>([]);
+  const [teamId, setTeamId] = useState('');
+  const [teamRole, setTeamRole] = useState<ShareRole>('editor');
   const session = useSession();
   const manage = canManage(role);
+  const sharedTeams = data?.teams ?? [];
+  const teamChoices = myTeams.filter((t) => !sharedTeams.some((s) => s.id === t.id));
   const link = `${location.origin}/${route}/${projectId}`;
   const linkEnabled = Boolean(data?.shareLink?.enabled);
+  const linkRole: ShareRole = data?.shareLink?.role ?? 'viewer';
   const publicLink =
     linkEnabled && data?.shareLink?.token ? `${location.origin}/${route}/${projectId}?share=${data.shareLink.token}` : null;
   const activeLink = publicLink ?? link;
@@ -58,6 +64,10 @@ export function ShareByEmailDialog({
   useEffect(() => {
     api.members(projectId).then(setData).catch((e: Error) => setError(e.message));
   }, [projectId, version]);
+
+  useEffect(() => {
+    if (manage && me) api.teams().then(setMyTeams).catch(() => {});
+  }, [manage, me]);
 
   useEffect(() => {
     setCopied(false);
@@ -87,6 +97,27 @@ export function ShareByEmailDialog({
     }
   };
 
+  /** Shares with a team, or changes the role of a team already shared. */
+  const shareTeam = async (team: string, role: ShareRole) => {
+    if (!team) return;
+    setError(null);
+    try {
+      setData(await api.shareWithTeam(projectId, team, role));
+      setTeamId('');
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const unshareTeam = async (team: string) => {
+    setError(null);
+    try {
+      setData(await api.unshareTeam(projectId, team));
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
   const remove = async (who: string) => {
     setError(null);
     try {
@@ -96,13 +127,13 @@ export function ShareByEmailDialog({
     }
   };
 
-  const toggleLinkAccess = async (enabled: boolean) => {
+  const toggleLinkAccess = async (enabled: boolean, role?: ShareRole) => {
     if (linkBusy) return;
     setLinkBusy(true);
     setError(null);
     setLinkNotice(null);
     try {
-      setData(await api.updateShareLink(projectId, { enabled }));
+      setData(await api.updateShareLink(projectId, { enabled, role }));
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -169,6 +200,37 @@ export function ShareByEmailDialog({
           </p>
         </form>
       )}
+      {manage && data?.owner && teamChoices.length > 0 && (
+        <form
+          className="share-add"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void shareTeam(teamId || teamChoices[0].id, teamRole);
+          }}
+        >
+          <label className="field-label" htmlFor="share-team">Add a team</label>
+          <div className="share-row">
+            <select id="share-team" className="select" value={teamId || teamChoices[0].id} onChange={(e) => setTeamId(e.target.value)}>
+              {teamChoices.map((t) => (
+                <option key={t.id} value={t.id}>{t.name}</option>
+              ))}
+            </select>
+            <select
+              className="select share-role"
+              value={teamRole}
+              onChange={(e) => setTeamRole(e.target.value as ShareRole)}
+              aria-label="Permission for the team"
+            >
+              <option value="editor">Can edit</option>
+              <option value="viewer">Can view</option>
+            </select>
+            <button className="btn btn-primary" type="submit">
+              <Icon name="share" />
+              Add
+            </button>
+          </div>
+        </form>
+      )}
       {manage && data && !data.owner && (
         <p className="dialog-message">This project has no owner yet. Claim it from the project list to share it.</p>
       )}
@@ -207,7 +269,36 @@ export function ShareByEmailDialog({
               )}
             </li>
           ))}
-          {data.members.length === 0 && <li className="member muted small">Not shared with anyone yet.</li>}
+          {sharedTeams.map((t) => (
+            <li key={t.id} className="member">
+              <Icon name="share" size={15} className="member-team-icon" />
+              <span className="member-email">
+                {t.name}
+                <span className="muted"> · {t.size} {t.size === 1 ? 'person' : 'people'}</span>
+              </span>
+              {manage ? (
+                <>
+                  <select
+                    className="select select-small member-role-select"
+                    value={t.role}
+                    onChange={(e) => void shareTeam(t.id, e.target.value as ShareRole)}
+                    aria-label={`Permission for ${t.name}`}
+                  >
+                    <option value="editor">Can edit</option>
+                    <option value="viewer">Can view</option>
+                  </select>
+                  <button className="icon-btn" onClick={() => void unshareTeam(t.id)} aria-label={`Remove ${t.name}`} title="Remove team">
+                    <Icon name="close" />
+                  </button>
+                </>
+              ) : (
+                <span className="member-role">{t.role === 'viewer' ? 'Can view' : 'Can edit'}</span>
+              )}
+            </li>
+          ))}
+          {data.members.length === 0 && sharedTeams.length === 0 && (
+            <li className="member muted small">Not shared with anyone yet.</li>
+          )}
         </ul>
       )}
       {!manage && <p className="muted small">Only the owner can add or remove people.</p>}
@@ -222,26 +313,45 @@ export function ShareByEmailDialog({
             {linkEnabled ? 'Anyone with the link' : 'Restricted'}
           </div>
           <p className="muted small share-access-desc">
-            {linkEnabled
-              ? 'Anyone on the internet with the share link can view read-only (even without signing in).'
-              : 'Only people added above can open this link.'}
+            {!linkEnabled
+              ? 'Only people added above can open this link.'
+              : linkRole === 'editor'
+                ? 'Anyone with the link can view. People who open it signed in can edit, and join the list above.'
+                : 'Anyone on the internet with the link can view read-only (even without signing in).'}
           </p>
         </div>
         {manage && (
-          <select
-            className="select select-small share-access-select"
-            value={linkEnabled ? 'anyone' : 'restricted'}
-            disabled={linkBusy || !data}
-            onChange={(e) => void toggleLinkAccess(e.target.value === 'anyone')}
-            aria-label="General access"
-          >
-            <option value="restricted">Restricted</option>
-            <option value="anyone">Anyone with the link</option>
-          </select>
+          <div className="share-access-controls">
+            <select
+              className="select select-small share-access-select"
+              value={linkEnabled ? 'anyone' : 'restricted'}
+              disabled={linkBusy || !data}
+              onChange={(e) => void toggleLinkAccess(e.target.value === 'anyone')}
+              aria-label="General access"
+            >
+              <option value="restricted">Restricted</option>
+              <option value="anyone">Anyone with the link</option>
+            </select>
+            {linkEnabled && (
+              <select
+                className="select select-small share-access-select"
+                value={linkRole}
+                disabled={linkBusy}
+                onChange={(e) => void toggleLinkAccess(true, e.target.value as ShareRole)}
+                aria-label="What people with the link can do"
+              >
+                <option value="viewer">Can view</option>
+                <option value="editor">Can edit</option>
+              </select>
+            )}
+          </div>
         )}
+        {!manage && linkEnabled && <span className="member-role">{linkRole === 'editor' ? 'Can edit' : 'Can view'}</span>}
       </div>
 
-      <div className="field-label">{publicLink ? 'Share link (view-only)' : route === 'vault' ? 'Vault link' : 'Project link'}</div>
+      <div className="field-label">
+        {publicLink ? (linkRole === 'editor' ? 'Share link' : 'Share link (view-only)') : route === 'vault' ? 'Vault link' : 'Project link'}
+      </div>
       <div className="share-row">
         <input
           className="text-input"

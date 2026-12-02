@@ -26,10 +26,19 @@ export interface ProjectMeta {
   members?: string[];
   /** Emails the project is shared with read-only. */
   viewers?: string[];
-  /** High-entropy secret token enabling read-only link sharing when present. */
+  /** Teams (teams.ts) the project is shared with, and what their people may do. */
+  teams?: TeamShare[];
+  /** High-entropy secret token enabling link sharing when present. */
   shareToken?: string;
+  /** 'editor': people who open the link signed in join as editors. Missing: the link only lets people view. */
+  shareRole?: 'editor';
   /** The GitHub repository the project syncs with (github.ts). */
   github?: GithubLink;
+}
+
+export interface TeamShare {
+  id: string;
+  role: 'editor' | 'viewer';
 }
 
 export interface GithubLink {
@@ -346,16 +355,33 @@ export async function updateSharing(id: string, change: (current: Sharing, meta:
   });
 }
 
+/** Changes the teams a project is shared with, under the project lock. */
+export async function updateTeamSharing(id: string, change: (current: TeamShare[], meta: ProjectMeta) => TeamShare[]): Promise<ProjectMeta> {
+  return mutateMeta(id, (meta) => {
+    const next = change(meta.teams ?? [], meta);
+    const seen = new Set<string>();
+    meta.teams = next.filter((t) => !seen.has(t.id) && seen.add(t.id));
+    if (meta.teams.length === 0) delete meta.teams;
+  });
+}
+
 /** Enables, disables, or rotates the read-only link-sharing secret token on a project. */
-export async function updateShareLink(id: string, action: 'enable' | 'disable' | 'rotate'): Promise<ProjectMeta> {
+export async function updateShareLink(
+  id: string,
+  action: 'enable' | 'disable' | 'rotate',
+  role?: 'editor' | 'viewer',
+): Promise<ProjectMeta> {
   return mutateMeta(id, (meta) => {
     if (action === 'disable') {
       delete meta.shareToken;
+      delete meta.shareRole;
       return;
     }
     if (action === 'rotate' || !meta.shareToken) {
       meta.shareToken = randomBytes(24).toString('base64url');
     }
+    if (role === 'editor') meta.shareRole = 'editor';
+    else if (role === 'viewer') delete meta.shareRole;
   });
 }
 

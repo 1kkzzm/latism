@@ -47,8 +47,11 @@ import {
   HttpError, collectLinks, collectSymbols, createEntry, kindOf, createProject, createProjectFromFiles, deleteEntry, deleteProject,
   duplicateProject, filesRoot, getProject, isProjectId, isTextFile, listFiles, listProjects, listTemplates,
   normalizeRel, renameEntry, resolveInProject, setOwner, touchProject, updateProject, updateShareLink, updateSharing,
-  verifyShareToken, writeFileData, type ProjectKind, type ProjectMeta,
+  updateTeamSharing, verifyShareToken, writeFileData, type ProjectKind, type ProjectMeta,
 } from './projects.js';
+import {
+  addTeamMember, createTeam, deleteTeam, getTeam, isTeamId, removeTeamMember, renameTeam, teamFor, teamsOf, type Team,
+} from './teams.js';
 
 const app = express();
 app.use(express.json({ limit: '5mb' }));
@@ -104,7 +107,7 @@ function extractShareTokenFromUrl(rawUrl: string | undefined): string | null {
 function sanitizeMeta(meta: ProjectMeta, viaShareLink = false) {
   const { shareToken, ...rest } = meta;
   if (viaShareLink) {
-    const { owner: _owner, members: _members, viewers: _viewers, github: _github, ...publicFields } = rest;
+    const { owner: _owner, members: _members, viewers: _viewers, teams: _teams, github: _github, shareRole: _shareRole, ...publicFields } = rest;
     return { ...publicFields, linkSharing: Boolean(shareToken), viaShareLink: true };
   }
   return { ...rest, linkSharing: Boolean(shareToken) };
@@ -174,6 +177,17 @@ api.use('/projects/:id', async (req, res, next) => {
   const unauth = Boolean(res.locals.unauthenticated);
   let role = unauth ? null : roleFor(meta, userOf(res));
   let viaShareLink = false;
+  // Like Canva: someone who opens an edit link signed in joins the project as an editor.
+  const joiner = unauth ? null : userOf(res).email;
+  if (
+    (!role || role === 'viewer') && joiner && meta.owner && meta.shareRole === 'editor' &&
+    verifyShareToken(meta, extractShareToken(req))
+  ) {
+    await withAccessChange([id(req)], [joiner], () =>
+      updateSharing(id(req), ({ editors, viewers }) => ({ editors: [...editors, joiner], viewers: viewers.filter((m) => m !== joiner) })),
+    );
+    role = 'editor';
+  }
   if (!role) {
     if (verifyShareToken(meta, extractShareToken(req))) {
       role = 'viewer';
@@ -482,8 +496,14 @@ const membersOf = (meta: ProjectMeta, includeShareToken: boolean) => ({
     ...(meta.members ?? []).map((email) => ({ email, role: 'editor' as ShareRole })),
     ...(meta.viewers ?? []).map((email) => ({ email, role: 'viewer' as ShareRole })),
   ].sort((a, b) => a.email.localeCompare(b.email)),
+  // Name and size only: people outside a team do not see who is in it.
+  teams: (meta.teams ?? []).flatMap((share) => {
+    const team = getTeam(share.id);
+    return team ? [{ id: team.id, name: team.name, role: share.role, size: team.members.length + 1 }] : [];
+  }),
   shareLink: {
     enabled: Boolean(meta.shareToken),
+    role: meta.shareRole === 'editor' ? ('editor' as ShareRole) : ('viewer' as ShareRole),
     ...(includeShareToken && meta.shareToken ? { token: meta.shareToken } : {}),
   },
 });
@@ -525,31 +545,157 @@ api.delete('/projects/:id/members', async (req, res) => {
     editors: editors.filter((m) => m !== email),
     viewers: viewers.filter((m) => m !== email),
   }));
-  // An admin removed from the list still has access; only disconnect people who lost it.
-  if (!roleFor(updated, { email, admin: ADMIN_EMAILS.has(email) })) {
+  // An admin removed from the list still has access, and so does someone in a team it is shared with;
+  // only disconnect people who lost it.
+  const still = roleFor(updated, { email, admin: ADMIN_EMAILS.has(email) });
+  if (!still) {
     disconnectEditor(id(req), email);
     disconnectEvents(id(req), email);
   }
   broadcast(id(req), { type: 'project' });
+  if (still && still !== 'admin' && email === userOf(res).email) {
+    throw new HttpError(400, 'You have access through a team. Leave the team (Teams, in the account menu) to leave this project.');
+  }
   res.json(membersOf(updated, canManage(roleOf(res))));
 });
 
 api.put('/projects/:id/share-link', async (req, res) => {
   if (AUTH_MODE === 'none') throw new HttpError(400, 'Link sharing is only needed when sign-in is enabled');
   if (!canManage(roleOf(res))) throw new HttpError(403, 'Only the owner can manage link sharing');
-  const { enabled, rotate } = req.body ?? {};
+  const { enabled, rotate, role } = req.body ?? {};
   let action: 'enable' | 'disable' | 'rotate';
   if (rotate === true) action = 'rotate';
   else if (enabled === true) action = 'enable';
   else if (enabled === false) action = 'disable';
   else throw new HttpError(400, 'Specify enabled or rotate');
-  const updated = await updateShareLink(id(req), action);
+  const linkRole = role === 'editor' || role === 'viewer' ? role : undefined;
+  const updated = await updateShareLink(id(req), action, linkRole);
+  // Visitors who opened an edit link without signing in only view, so a role change needs no reconnect.
   if (action === 'disable' || action === 'rotate') {
     disconnectShareEditors(id(req));
     disconnectShareEvents(id(req));
   }
   broadcast(id(req), { type: 'project' });
   res.json(membersOf(updated, true));
+});
+
+/**
+ * Runs a change to who may open which projects, then applies it to open connections: people who lost
+ * a project are disconnected, and people whose role changed reconnect with the new one.
+ */
+async function withAccessChange<T>(projectIds: string[], emails: string[], change: () => Promise<T>): Promise<T> {
+  const roles = async () => {
+    const out = new Map<string, Role | null>();
+    for (const pid of projectIds) {
+      const meta = await getProject(pid).catch(() => null);
+      for (const email of emails) {
+        out.set(`${pid} ${email}`, meta ? roleFor(meta, { email, admin: ADMIN_EMAILS.has(email) }) : null);
+      }
+    }
+    return out;
+  };
+  const before = await roles();
+  const result = await change();
+  const after = await roles();
+  for (const pid of projectIds) {
+    for (const email of emails) {
+      const was = before.get(`${pid} ${email}`);
+      const now = after.get(`${pid} ${email}`);
+      if (was === now) continue;
+      if (!now) {
+        disconnectEditor(pid, email);
+        disconnectEvents(pid, email);
+      } else if (was) {
+        disconnectEditor(pid, email, CLOSE_RECONNECT, 'role changed');
+      }
+    }
+    broadcast(pid, { type: 'project' });
+  }
+  return result;
+}
+
+const peopleOf = (team: Team) => [team.owner, ...team.members];
+const projectsSharedWith = async (teamId: string) =>
+  (await listProjects()).filter((p) => p.teams?.some((t) => t.id === teamId)).map((p) => p.id);
+
+// Shares the project with a team the sharer is in, or changes the team's role.
+api.post('/projects/:id/teams', async (req, res) => {
+  if (AUTH_MODE === 'none') throw new HttpError(400, 'Sharing with a team needs sign-in to be enabled');
+  if (!canManage(roleOf(res))) throw new HttpError(403, 'Only the owner can share this project');
+  const team = teamFor(String(req.body?.team ?? ''), userOf(res).email ?? '');
+  const role: ShareRole = req.body?.role === 'viewer' ? 'viewer' : 'editor';
+  const updated = await withAccessChange([id(req)], peopleOf(team), () =>
+    updateTeamSharing(id(req), (current, meta) => {
+      if (!meta.owner) throw new HttpError(400, 'This project has no owner yet. Claim it first.');
+      return [...current.filter((t) => t.id !== team.id), { id: team.id, role }];
+    }),
+  );
+  res.status(201).json(membersOf(updated, true));
+});
+
+api.delete('/projects/:id/teams', async (req, res) => {
+  if (!canManage(roleOf(res))) throw new HttpError(403, 'Only the owner can remove a team from this project');
+  const teamId = String(req.query.team ?? '');
+  const team = getTeam(teamId);
+  const updated = await withAccessChange([id(req)], team ? peopleOf(team) : [], () =>
+    updateTeamSharing(id(req), (current) => current.filter((t) => t.id !== teamId)),
+  );
+  res.json(membersOf(updated, true));
+});
+
+// ------------------------------------------------------------ teams (teams.ts)
+
+const myEmail = (res: Response) => {
+  const email = userOf(res).email;
+  if (!email) throw new HttpError(400, 'Teams need sign-in to be enabled');
+  return email;
+};
+const ownTeam = (req: Request, res: Response) => {
+  const teamId = String(req.params.team);
+  const team = teamFor(isTeamId(teamId) ? teamId : '', myEmail(res));
+  if (team.owner !== myEmail(res)) throw new HttpError(403, 'Only the team owner can do that');
+  return team;
+};
+
+api.get('/teams', (_req, res) => res.json(userOf(res).email ? teamsOf(userOf(res).email!) : []));
+
+api.post('/teams', async (req, res) => {
+  res.status(201).json(await createTeam(myEmail(res), req.body?.name));
+});
+
+api.patch('/teams/:team', async (req, res) => {
+  const team = await renameTeam(ownTeam(req, res), req.body?.name);
+  for (const pid of await projectsSharedWith(team.id)) broadcast(pid, { type: 'project' });
+  res.json(team);
+});
+
+api.delete('/teams/:team', async (req, res) => {
+  const team = ownTeam(req, res);
+  const pids = await projectsSharedWith(team.id);
+  await withAccessChange(pids, peopleOf(team), async () => {
+    await deleteTeam(team);
+    for (const pid of pids) await updateTeamSharing(pid, (current) => current.filter((t) => t.id !== team.id)).catch(() => {});
+  });
+  res.status(204).end();
+});
+
+api.post('/teams/:team/members', async (req, res) => {
+  const team = ownTeam(req, res);
+  const email = normalizeEmail(req.body?.email);
+  if (!email) throw new HttpError(400, 'Enter a valid email address');
+  res.status(201).json(await withAccessChange(await projectsSharedWith(team.id), [email], () => addTeamMember(team, email)));
+});
+
+// The owner removes anyone; anyone else can only remove themselves (leave the team).
+api.delete('/teams/:team/members', async (req, res) => {
+  const teamId = String(req.params.team);
+  const team = teamFor(isTeamId(teamId) ? teamId : '', myEmail(res));
+  const email = normalizeEmail(req.query.email);
+  if (!email) throw new HttpError(400, 'Enter a valid email address');
+  if (team.owner !== myEmail(res) && email !== myEmail(res)) throw new HttpError(403, 'Only the team owner can remove people');
+  const updated = await withAccessChange(await projectsSharedWith(team.id), [email], () => removeTeamMember(team, email));
+  if (email === myEmail(res)) return res.status(204).end();
+  res.json(updated);
 });
 
 // Admins take over projects that have no owner (created before sign-in was turned on).

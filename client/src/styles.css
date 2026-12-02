@@ -2841,3 +2841,12 @@ body.dragging .pdf-page .textLayer { pointer-events: none; visibility: hidden; }
   .landing-compile { display: none; }
   .sheet { animation: none; }
 }
+
+/* Teams dialog and team rows in the Share dialog */
+.team-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 34px; padding: 0 4px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: var(--radius); }
+.team-row:hover { background: var(--surface-2); }
+.team-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.team-back { margin-bottom: 4px; }
+.member-team-icon { color: var(--text-2); flex-shrink: 0; }
+.share-access-controls { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+.share-add #share-team { flex: 1; min-width: 0; }
