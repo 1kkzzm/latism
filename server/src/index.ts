@@ -1,5 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { existsSync } from 'node:fs';
@@ -23,7 +23,7 @@ import {
 } from './auth.js';
 import {
   CLOSE_RECONNECT, closeForDelete, closeRoomsForMove, createCollabServer, disconnectShareViewers as disconnectShareEditors,
-  disconnectUser as disconnectEditor, flushAll, flushProject, moveCollabState, replaceText,
+  disconnectUser as disconnectEditor, editText, flushAll, flushProject, moveCollabState, replaceText,
 } from './collab.js';
 import { broadcast, closeChannel, createEventServer, disconnectShareViewers as disconnectShareEvents, disconnectUser as disconnectEvents } from './events.js';
 import { relinkAfterMove } from './relink.js';
@@ -733,6 +733,68 @@ api.put('/projects/:id/text', async (req, res) => {
   res.json({ path: file.rel, changed });
 });
 
+/**
+ * Replaces one exact piece of a text file (or every copy of it), for agents that change a few lines
+ * without sending the whole file. Applied to the live document in one step, so edits others make at the
+ * same moment are kept.
+ */
+api.patch('/projects/:id/text', async (req, res) => {
+  const { path: rel, old_string: oldRaw, new_string: newRaw, replace_all: all } = req.body ?? {};
+  if (typeof oldRaw !== 'string' || !oldRaw) throw new HttpError(400, 'old_string must be the exact text to replace');
+  if (typeof newRaw !== 'string') throw new HttpError(400, 'new_string is missing');
+  if (oldRaw === newRaw) throw new HttpError(400, 'old_string and new_string are the same');
+  const file = resolveInProject(id(req), String(rel ?? ''));
+  if (!(await fs.stat(file.abs).catch(() => null))?.isFile()) throw new HttpError(404, `"${file.rel}" not found`);
+  if (!isTextFile(file.rel)) throw new HttpError(400, `"${file.rel}" is not a text file`);
+  let count = 0;
+  let line = 0;
+  editText(id(req), file.rel, (text) => {
+    // Agents write "\n"; files saved on Windows may use "\r\n".
+    const crlf = !text.includes(oldRaw) && text.includes('\r\n') && oldRaw.includes('\n');
+    const find = crlf ? oldRaw.replace(/\r?\n/g, '\r\n') : oldRaw;
+    const insert = crlf ? newRaw.replace(/\r?\n/g, '\r\n') : newRaw;
+    const at: number[] = [];
+    for (let i = text.indexOf(find); i !== -1; i = text.indexOf(find, i + find.length)) at.push(i);
+    if (!at.length) throw new HttpError(404, `old_string was not found in ${file.rel}. Read the file again: it may have changed.`);
+    if (at.length > 1 && all !== true) {
+      throw new HttpError(409, `old_string appears ${at.length} times in ${file.rel}. Include more of the surrounding text, or set replace_all.`);
+    }
+    const next = text.length + at.length * (insert.length - find.length);
+    if (next > MAX_TEXT_BYTES) throw new HttpError(413, 'That file would be too large (at most 5 MB)');
+    count = at.length;
+    line = text.slice(0, at[0]).split('\n').length;
+    return at.map((from) => ({ from, to: from + find.length, insert }));
+  });
+  await touchProject(id(req));
+  res.json({ path: file.rel, replaced: count, line });
+});
+
+// ------------------------------------------------------------ one-time upload links (upload_file in MCP)
+
+/**
+ * An agent whose file is on its own computer cannot hand the remote MCP server the bytes. It asks for one
+ * of these links and sends the file to it with curl. A link works once, for one file path, for 15 minutes.
+ */
+interface UploadLink {
+  projectId: string;
+  path: string;
+  user: Identity;
+  expires: number;
+}
+const uploadLinks = new Map<string, UploadLink>();
+const UPLOAD_LINK_MS = 15 * 60 * 1000;
+
+api.post('/projects/:id/upload-link', (req, res) => {
+  const { rel } = resolveInProject(id(req), String(req.body?.path ?? ''));
+  if (!rel || rel.endsWith('/')) throw new HttpError(400, 'path must end with a file name, e.g. "images/figure1.png"');
+  const now = Date.now();
+  for (const [t, l] of uploadLinks) if (l.expires < now) uploadLinks.delete(t);
+  if (uploadLinks.size >= 1000) throw new HttpError(429, 'Too many upload links are open. Try again in a few minutes.');
+  const token = randomBytes(24).toString('base64url');
+  uploadLinks.set(token, { projectId: id(req), path: rel, user: userOf(res), expires: now + UPLOAD_LINK_MS });
+  res.status(201).json({ url: `${siteOrigin(req)}/mcp/upload/${token}`, path: rel, expiresInMinutes: UPLOAD_LINK_MS / 60000 });
+});
+
 api.post('/projects/:id/upload', upload.array('files', 200), async (req, res) => {
   const dir = req.body?.dir ? normalizeRel(String(req.body.dir)) : '';
   const saved: string[] = [];
@@ -1036,6 +1098,23 @@ app.post('/oauth/register', async (req, res) => {
 app.post('/oauth/token', express.urlencoded({ extended: false, limit: '16kb' }), async (req, res) => {
   res.set({ 'Cache-Control': 'no-store', Pragma: 'no-cache' }).json(await exchangeToken(req.body ?? {}));
 });
+// The file body of a one-time upload link (see upload-link above). Outside /api: the token is the credential.
+app.use('/mcp/upload/:token', express.raw({ type: () => true, limit: MAX_UPLOAD_BYTES }), async (req, res) => {
+  if (req.method !== 'PUT' && req.method !== 'POST') return res.set('Allow', 'PUT, POST').status(405).json({ error: 'Use PUT' });
+  const token = String(req.params.token);
+  const link = uploadLinks.get(token);
+  if (!link || link.expires < Date.now()) throw new HttpError(404, 'This upload link has expired or was already used. Ask for a new one.');
+  const data = req.body;
+  if (!Buffer.isBuffer(data) || !data.length) throw new HttpError(400, 'Send the file as the request body: curl -T <file> <link>');
+  uploadLinks.delete(token);
+  const meta = await getProject(link.projectId);
+  if (!canEdit(roleFor(meta, link.user))) throw new HttpError(403, 'You can no longer edit this project');
+  closeForDelete(link.projectId, link.path); // an open editor for an overwritten file must reload
+  const saved = await writeFileData(link.projectId, link.path, data);
+  broadcast(link.projectId, { type: 'tree' });
+  res.status(201).json({ path: saved, bytes: data.length });
+});
+
 app.all('/mcp', handleMcp);
 
 app.use('/api', api);

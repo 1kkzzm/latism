@@ -50,7 +50,7 @@ function activity(method: string, route: string, body: unknown): { projectId: st
   };
   if (method === 'GET' && rest.startsWith('/raw/')) return { projectId, action: 'reading', path: decode(rest.slice(5)) };
   if (method === 'GET' && rest === '/files') return { projectId, action: 'looking through the files', path: null };
-  if (method === 'PUT' && rest === '/text') return { projectId, action: 'editing', path: str(b.path) };
+  if ((method === 'PUT' || method === 'PATCH') && rest === '/text') return { projectId, action: 'editing', path: str(b.path) };
   if (method === 'POST' && rest === '/upload' && body instanceof FormData) {
     const file = body.get('files');
     const name = file instanceof File ? file.name : '';

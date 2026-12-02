@@ -295,7 +295,8 @@ export function registerTools(server: McpServer, api: LatismApi): void {
     {
       description:
         'Write the whole content of a text file. An existing file is updated as a live edit (anyone with it open ' +
-        'sees the change); a missing file is created, with its folders. Read the file first and send it back complete.',
+        'sees the change); a missing file is created, with its folders. Read the file first and send it back complete. ' +
+        'To change part of an existing file, edit_file is quicker.',
       inputSchema: { project, path: filePath, content: z.string().describe('The complete new content of the file') },
     },
     ({ project, path, content }) =>
@@ -320,6 +321,34 @@ export function registerTools(server: McpServer, api: LatismApi): void {
       }),
   );
 
+  register(
+    'edit_file',
+    {
+      description:
+        'Change part of a text file: replace one exact piece of it (old_string) with new text (new_string), as a live ' +
+        'edit (anyone with it open sees the change, and their own edits are kept). old_string must match the file ' +
+        'exactly, spaces and line breaks included, and appear once: include a few surrounding lines to make it unique, ' +
+        'or set replace_all to change every copy. Read the file first. Use write_file to create a file or rewrite all of it.',
+      inputSchema: {
+        project,
+        path: filePath,
+        old_string: z.string().min(1).describe('The exact text to replace, as it is in the file now'),
+        new_string: z.string().describe('The text to put in its place (empty to delete it)'),
+        replace_all: z.boolean().optional().describe('Replace every copy of old_string instead of exactly one'),
+      },
+    },
+    ({ project, path, old_string, new_string, replace_all }) =>
+      run(async () => {
+        const p = await findProject(project);
+        const { path: rel, replaced, line } = await sendJson<{ path: string; replaced: number; line: number }>(
+          'PATCH',
+          `/projects/${p.id}/text`,
+          { path: clean(path), old_string, new_string, replace_all: replace_all === true },
+        );
+        return replaced > 1 ? `Edited ${rel}: replaced ${replaced} copies (first at line ${line}).` : `Edited ${rel} at line ${line}.`;
+      }),
+  );
+
   const local = !!api.readLocalFile;
   register(
     'upload_file',
@@ -327,7 +356,9 @@ export function registerTools(server: McpServer, api: LatismApi): void {
       description:
         'Upload an image or another binary file (PNG, JPG, SVG, PDF, ...) into a project or vault, from a public URL' +
         (local ? ', a file on this computer' : '') +
-        ' or base64 content; give exactly one of them. A file already at that path is replaced. For text files use write_file.',
+        ' or base64 content; give at most one of them. A file already at that path is replaced. For text files use write_file. ' +
+        'For a file on your computer (or in your sandbox) that you cannot give as a URL, give none of them: you get a ' +
+        'one-time upload link and a curl command to run in your shell, which sends the file straight to Latism.',
       inputSchema: {
         project,
         path: z.string().describe('Where to put it, with its name, e.g. "images/figure1.png"'),
@@ -339,11 +370,24 @@ export function registerTools(server: McpServer, api: LatismApi): void {
     ({ project, path, url, local_path, content_base64 }) =>
       run(async () => {
         const sources = [url, local_path, content_base64].filter((s) => typeof s === 'string' && s.trim()).length;
-        if (sources !== 1) throw new ApiError(`Give exactly one of url${local ? ', local_path' : ''} or content_base64.`);
+        if (sources > 1) throw new ApiError(`Give only one of url${local ? ', local_path' : ''} or content_base64.`);
         const rel = clean(path);
         const name = rel.split('/').pop() ?? '';
         if (!name) throw new ApiError('path must end with a file name, e.g. "images/figure1.png".');
         const p = await findProject(project);
+        if (sources === 0) {
+          const link = await sendJson<{ url: string; path: string; expiresInMinutes: number }>('POST', `/projects/${p.id}/upload-link`, {
+            path: rel,
+          });
+          const use = kind(p) === 'vault' ? `![[${link.path.split('/').pop()}]]` : `\\includegraphics{${link.path}}`;
+          return [
+            `Upload link for ${link.path} in "${p.name}" (works once, for ${link.expiresInMinutes} minutes).`,
+            'Run this in a shell on the machine that has the file, with its real path:',
+            `curl -fsS -T "<file>" "${link.url}"`,
+            '(In Windows PowerShell write curl.exe instead of curl.)',
+            `It prints the saved path when done. Then use it with ${use}.`,
+          ].join('\n');
+        }
         let data: Uint8Array;
         if (url) data = await download(url.trim());
         else if (local_path) {
