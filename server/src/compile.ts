@@ -96,10 +96,16 @@ async function latexmkArgs(
   outDir: string,
   jobName: string,
   targetFile: string,
+  /** Precompiled preamble (runner path without `.fmt`), see `builtPreambleFormat`. */
+  fmtBase: string | null = null,
 ): Promise<string[]> {
   const miktex = runner.kind === 'local' && (await detectMiKTeX());
   const extra = engine !== 'lualatex' && miktex ? '-max-print-line=10000 ' : '';
-  const cmd = `${engine} ${shellEscapeFlag(runner)} ${extra}%O %S`;
+  // TeX Live names the -recorder file after the format and puts it in the output directory, so a format
+  // given as a path makes an .fls path TeX cannot create: pass the bare name, found through TEXFORMATS
+  // (the build folder is on it). MiKTeX takes the path; latexmk's shell eats backslashes, so use forward slashes.
+  const fmt = !fmtBase ? '' : miktex ? `-fmt="${fmtBase.replace(/\\/g, '/')}" ` : `-fmt=${fmtBase.split(/[\\/]/).pop()} `;
+  const cmd = `${engine} ${shellEscapeFlag(runner)} ${fmt}${extra}%O %S`;
   return [
     '-norc', // never execute a .latexmkrc coming from the project (it is Perl code)
     ENGINE_FLAG[engine],
@@ -252,6 +258,85 @@ async function styleSignature(hostRoot: string, files: FileEntry[]): Promise<str
   return sha256(parts.join('\n')).slice(0, 12);
 }
 
+/** Output of a TeX run that could not load its `-fmt` file (e.g. the TeX installation was updated). */
+const FMT_LOAD_FAILED = /Fatal format file error|cannot open format/i;
+
+/**
+ * Whether a TeX run that was given `-fmt` could not load it. The message differs between TeX Live and
+ * MiKTeX, but either way TeX writes no new log, and the one left from the previous compile is stale.
+ * `ranTex` is false when latexmk found everything up to date: no new log then is not a failure.
+ */
+async function formatFailed(output: string, logPath: string, since: number, ranTex = true): Promise<boolean> {
+  if (FMT_LOAD_FAILED.test(output)) return true;
+  return ranTex && ((await fs.stat(logPath).catch(() => null))?.mtimeMs ?? 0) < since - 2000;
+}
+
+/** Forgets a format that TeX could not load, and never rebuilds it. `fmtBase` is the runner path without `.fmt`. */
+async function dropBrokenFormat(id: string, hostOut: string, fmtBase: string): Promise<void> {
+  const fmtName = fmtBase.split(/[\\/]/).pop()!; // the runner path may be POSIX (docker) or Windows (local)
+  unformattable.add(`${id}:${fmtName.slice('latism_fmt_'.length)}`);
+  await fs.rm(path.join(hostOut, `${fmtName}.fmt`), { force: true }).catch(() => {});
+}
+
+interface PreambleFormatPlan {
+  preamble: string;
+  /** Hash of the project's own `.cls`/`.sty`/... files, empty when it has none. */
+  styleSig: string;
+  cacheKey: string;
+  fmtName: string;
+}
+
+/** What the `.fmt` of the target document's current preamble is called, or null when it cannot have one. */
+async function planPreambleFormat(
+  id: string,
+  runner: TexRunner,
+  engine: Engine,
+  hostRoot: string,
+  targetFile: string,
+  files?: FileEntry[],
+): Promise<PreambleFormatPlan | null> {
+  if (engine !== 'pdflatex') return null;
+  const source = await fs.readFile(path.join(hostRoot, targetFile), 'utf8').catch(() => '');
+  const beginIdx = findBeginDocument(source);
+  if (beginIdx === -1 || !isRootDocument(source)) return null;
+  const preamble = source.slice(0, beginIdx);
+  // Skip preambles that pull in external files (which a format would freeze), change catcodes unpredictably
+  // via verbatim, or open output files (an index or glossary stream opened while dumping would not exist at run time).
+  const frozen = 'input|include|subfile|openin|InputIfFileExists|CatchFileDef|pgfplotstableread|DTLloaddb|csvreader';
+  const opensOutput = 'makeindex|makeglossar(?:y|ies)|makenomenclature|openout|newwrite';
+  if (new RegExp(String.raw`^[^%\n]*\\(?:${frozen}|verb|${opensOutput})\b`, 'm').test(preamble)) return null;
+
+  const projectFiles = files ?? (await listFiles(id).catch(() => []));
+  const styleSig = await styleSignature(hostRoot, projectFiles);
+  const hash = sha256(`v3:${runner.kind}:${engine}:${styleSig}:${preamble}`).slice(0, 12);
+  const cacheKey = `${id}:${hash}`;
+  if (unformattable.has(cacheKey)) return null;
+  return { preamble, styleSig, cacheKey, fmtName: `latism_fmt_${hash}` };
+}
+
+const runnerFmtPath = (runner: TexRunner, runnerOut: string, fmtName: string) =>
+  runner.kind === 'docker' ? `${runnerOut}/${fmtName}` : path.join(runnerOut, fmtName);
+
+/**
+ * The `.fmt` of the current preamble if one has already been built (never builds one), for latexmk.
+ * Not used when the project has its own `.cls`/`.sty` files: latexmk reruns only when a file TeX read
+ * has changed, and TeX no longer reads those once they are inside a format.
+ */
+async function builtPreambleFormat(
+  id: string,
+  runner: TexRunner,
+  engine: Engine,
+  hostRoot: string,
+  hostOut: string,
+  runnerOut: string,
+  targetFile: string,
+  files: FileEntry[],
+): Promise<string | null> {
+  const plan = await planPreambleFormat(id, runner, engine, hostRoot, targetFile, files);
+  if (!plan || plan.styleSig || !existsSync(path.join(hostOut, `${plan.fmtName}.fmt`))) return null;
+  return runnerFmtPath(runner, runnerOut, plan.fmtName);
+}
+
 async function buildPreambleFormat(
   id: string,
   runner: TexRunner,
@@ -263,23 +348,12 @@ async function buildPreambleFormat(
   baseEnv: Record<string, string>,
   files?: FileEntry[],
 ): Promise<string | null> {
-  if (engine !== 'pdflatex') return null;
-  const source = await fs.readFile(path.join(hostRoot, targetFile), 'utf8').catch(() => '');
-  const beginIdx = findBeginDocument(source);
-  if (beginIdx === -1 || !isRootDocument(source)) return null;
-  const preamble = source.slice(0, beginIdx);
-  // Skip preambles that pull in external files or change catcodes unpredictably via verbatim.
-  if (/^[^%\n]*\\(?:input|include|subfile|verb)\b/m.test(preamble)) return null;
+  const plan = await planPreambleFormat(id, runner, engine, hostRoot, targetFile, files);
+  if (!plan) return null;
+  const { preamble, cacheKey, fmtName } = plan;
 
-  const projectFiles = files ?? (await listFiles(id).catch(() => []));
-  const styleSig = await styleSignature(hostRoot, projectFiles);
-  const hash = sha256(`v3:${runner.kind}:${engine}:${styleSig}:${preamble}`).slice(0, 12);
-  const cacheKey = `${id}:${hash}`;
-  if (unformattable.has(cacheKey)) return null;
-
-  const fmtName = `latism_fmt_${hash}`;
   const hostFmtFile = path.join(hostOut, `${fmtName}.fmt`);
-  const runnerFmtBase = runner.kind === 'docker' ? `${runnerOut}/${fmtName}` : path.join(runnerOut, fmtName);
+  const runnerFmtBase = runnerFmtPath(runner, runnerOut, fmtName);
   if (existsSync(hostFmtFile)) return runnerFmtBase;
 
   const tmpName = `${fmtName}_tmp_${process.pid}_${Date.now()}`;
@@ -582,8 +656,8 @@ async function runCompile(id: string, quick: boolean, requestedFile: string | nu
     const fmtBase = await ensurePreambleFormat(id, runner, meta.engine, hostRoot, hostOut, out, targetFile, env, files);
     let res = await runDirectPass(id, runner, meta.engine, out, jobName, targetFile, fmtBase, env);
     // Transparently retry without `-fmt` if the format failed to load (e.g. engine version mismatch).
-    if (fmtBase && !res.timedOut && (!existsSync(logPath) || /Fatal format file error|cannot open format/i.test(res.output))) {
-      await fs.rm(path.join(hostOut, `${path.posix.basename(fmtBase)}.fmt`), { force: true }).catch(() => {});
+    if (fmtBase && !res.timedOut && (await formatFailed(res.output, logPath, started))) {
+      await dropBrokenFormat(id, hostOut, fmtBase);
       res = await runDirectPass(id, runner, meta.engine, out, jobName, targetFile, null, env);
     }
     ({ code, output, timedOut } = res);
@@ -600,10 +674,22 @@ async function runCompile(id: string, quick: boolean, requestedFile: string | nu
       /Rerun to get |There were undefined (?:references|citations)|Citation `.*' on page .* undefined/i.test(logPreview);
     settled = timedOut || !needsRerun;
   } else {
-    const args = await latexmkArgs(runner, meta.engine, out, jobName, targetFile);
-    if (quick) args.unshift('-e', '$max_repeat=1');
-    if (wasUnsettled || filesChanged) args.unshift('-g');
-    ({ code, output, timedOut } = await runner.run(id, 'latexmk', args, env, COMPILE_TIMEOUT_MS));
+    const runLatexmk = async (fmt: string | null, force = false) => {
+      const args = await latexmkArgs(runner, meta.engine, out, jobName, targetFile, fmt);
+      if (quick) args.unshift('-e', '$max_repeat=1');
+      if (force || wasUnsettled || filesChanged) args.unshift('-g');
+      return runner.run(id, 'latexmk', args, env, COMPILE_TIMEOUT_MS);
+    };
+    // Every pass skips loading the packages when a format of the preamble was built after an earlier compile.
+    const fmtBase =
+      meta.engine === 'pdflatex' ? await builtPreambleFormat(id, runner, meta.engine, hostRoot, hostOut, out, targetFile, files) : null;
+    let res = await runLatexmk(fmtBase);
+    const ranTex = /^Running '(?:pdf|xe|lua)?latex/m.test(res.output);
+    if (fmtBase && !res.timedOut && (await formatFailed(res.output, logPath, started, ranTex))) {
+      await dropBrokenFormat(id, hostOut, fmtBase);
+      res = await runLatexmk(null, true);
+    }
+    ({ code, output, timedOut } = res);
     settled = timedOut || !/needed too many passes|Maximum runs of \S+ reached/.test(output);
     // Warm the preamble format in the background after a successful pdfLaTeX build so the next Ctrl+S is sub-second.
     if (!timedOut && meta.engine === 'pdflatex' && existsSync(pdfPath) && compileSemaphore.stats().queued === 0) {
