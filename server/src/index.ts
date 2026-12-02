@@ -26,6 +26,7 @@ import {
   disconnectUser as disconnectEditor, editText, flushAll, flushProject, moveCollabState, replaceText,
 } from './collab.js';
 import { broadcast, closeChannel, createEventServer, disconnectShareViewers as disconnectShareEvents, disconnectUser as disconnectEvents } from './events.js';
+import { pdfManifest, pdfVersion, readChunk } from './pdfChunks.js';
 import { relinkAfterMove } from './relink.js';
 import { backlinksTo, searchProject } from './search.js';
 import { handleMcp } from './mcp.js';
@@ -962,6 +963,10 @@ api.get('/projects/:id/output.pdf', async (req, res) => {
   const found = await findOutputPdf(id(req), target);
   if (!found) throw new HttpError(404, 'No PDF yet, compile the project first');
   res.setHeader('Cache-Control', 'no-store');
+  // The viewer asks for pieces of one version of the PDF (pdf-manifest below); never mix in another one.
+  if (typeof req.query.pv === 'string' && req.query.pv !== (await pdfVersion(found.pdfPath))) {
+    throw new HttpError(412, 'The PDF has changed');
+  }
   if (req.query.download) {
     const meta = await getProject(id(req));
     const effective = found.mainFile ?? target;
@@ -970,6 +975,29 @@ api.get('/projects/:id/output.pdf', async (req, res) => {
     res.attachment(`${safeName}.pdf`);
   }
   res.sendFile(found.pdfPath);
+});
+
+// PDF caching (pdfChunks.ts): which large streams the current PDF has, and each of them by its hash.
+api.get('/projects/:id/pdf-manifest', async (req, res) => {
+  const target = typeof req.query.file === 'string' && req.query.file ? req.query.file : null;
+  const found = await findOutputPdf(id(req), target);
+  if (!found) throw new HttpError(404, 'No PDF yet, compile the project first');
+  const manifest = await pdfManifest(found.pdfPath);
+  if (!manifest) throw new HttpError(409, 'The PDF is being written, try again');
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(manifest);
+});
+
+api.get('/projects/:id/pdf-chunk/:hash', async (req, res) => {
+  const hash = String(req.params.hash);
+  if (!/^[0-9a-f]{32}$/.test(hash)) throw new HttpError(400, 'Bad chunk name');
+  const target = typeof req.query.file === 'string' && req.query.file ? req.query.file : null;
+  const found = await findOutputPdf(id(req), target);
+  const data = found && (await readChunk(found.pdfPath, hash));
+  if (!data) throw new HttpError(404, 'The PDF no longer has this chunk');
+  // Named by its content, so it never changes. Private: it comes from someone's project.
+  res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+  res.type('application/octet-stream').send(data);
 });
 
 api.post('/projects/:id/bib-lookup', async (req, res) => {

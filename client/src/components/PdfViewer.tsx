@@ -16,6 +16,7 @@ import {
   getDocument,
   GlobalWorkerOptions,
   PDFWorker,
+  type PDFDataRangeTransport,
   normalizeUnicode,
   TextLayer,
   type PDFDocumentProxy,
@@ -24,6 +25,7 @@ import {
 } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import type { SyncTexPosition } from '../api';
+import { chunkedPdf } from '../pdfSource';
 import { Icon } from './Icon';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
@@ -1428,28 +1430,49 @@ export const PdfViewer = memo(function PdfViewer({
     if (!sameDoc) lastScrollRatioRef.current = 0;
     let cancelled = false;
     let settled = false;
-    const task = getDocument({ url, worker: pdfWorker() });
-    task.promise
-      .then(async (pdf) => {
-        const indices = Array.from({ length: pdf.numPages }, (_, i) => i + 1);
-        const s = await Promise.all(
-          indices.map(async (pageNo) => {
-            const vp = (await pdf.getPage(pageNo)).getViewport({ scale: 1 });
-            return { w: vp.width, h: vp.height };
-          }),
-        );
-        if (cancelled) return pdf.loadingTask.destroy();
-        settled = true;
-        const el = scroller.current;
-        if (el) scrollRatio.current = sameDoc ? el.scrollTop / Math.max(1, el.scrollHeight) : 0;
-        setSizes(s);
-        setDoc(pdf);
-        setError(null);
-      })
-      .catch((err) => !cancelled && setError(String(err?.message ?? err)));
+    let task: ReturnType<typeof getDocument> | null = null;
+    let plain = false;
+    const open = (range: PDFDataRangeTransport | null) => {
+      const current = getDocument(range ? { range, worker: pdfWorker() } : { url, worker: pdfWorker() });
+      task = current;
+      current.promise
+        .then(async (pdf) => {
+          const indices = Array.from({ length: pdf.numPages }, (_, i) => i + 1);
+          const s = await Promise.all(
+            indices.map(async (pageNo) => {
+              const vp = (await pdf.getPage(pageNo)).getViewport({ scale: 1 });
+              return { w: vp.width, h: vp.height };
+            }),
+          );
+          if (cancelled || task !== current) return pdf.loadingTask.destroy();
+          settled = true;
+          const el = scroller.current;
+          if (el) scrollRatio.current = sameDoc ? el.scrollTop / Math.max(1, el.scrollHeight) : 0;
+          setSizes(s);
+          setDoc(pdf);
+          setError(null);
+        })
+        .catch((err) => {
+          if (cancelled || task !== current) return;
+          if (range) loadPlain();
+          else setError(String(err?.message ?? err));
+        });
+    };
+    // A compiled PDF comes in chunks the browser keeps (pdfSource.ts); if anything goes wrong, the whole file.
+    const loadPlain = () => {
+      if (cancelled || plain) return;
+      plain = true;
+      const old = task;
+      task = null;
+      void old?.destroy().catch(() => {});
+      open(null);
+    };
+    chunkedPdf(url, loadPlain)
+      .then((range) => !cancelled && !plain && open(range))
+      .catch(loadPlain);
     return () => {
       cancelled = true;
-      if (!settled) void task.destroy().catch(() => {});
+      if (!settled) void task?.destroy().catch(() => {});
     };
   }, [url]);
 
