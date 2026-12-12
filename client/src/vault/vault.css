@@ -567,3 +567,17 @@
 @media (max-width: 600px) {
   .vguide { grid-template-columns: 1fr; }
 }
+
+/* ------------------------------------------------------------ Export to PDF (print) */
+.print-note { display: none; }
+@page { margin: 18mm 16mm; }
+@media print {
+  html.printing-note, html.printing-note body { height: auto; overflow: visible; background: #fff; }
+  html.printing-note body > :not(.print-note) { display: none !important; }
+  html.printing-note .print-note { display: block; color: var(--text); background: #fff; }
+  .print-note .note-reading pre, .print-note .mermaid-block, .print-note .math-block, .print-note img, .print-note table { break-inside: avoid; }
+  .print-note .note-reading h1, .print-note .note-reading h2, .print-note .note-reading h3,
+  .print-note .note-reading h4, .print-note .note-reading h5, .print-note .note-reading h6 { break-after: avoid; }
+  .print-note .mermaid-block { border-color: #dcddd8; background: #fff; }
+  .print-note .note-reading pre { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

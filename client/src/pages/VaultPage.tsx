@@ -702,6 +702,59 @@ export function VaultPage({ projectId }: { projectId: string }) {
     }
   }, [projectId, exporting, fail, dialog]);
 
+  // Prints the note as the reading view sets it, on white, so the browser can save it as a PDF.
+  const [printing, setPrinting] = useState(false);
+  const exportPdf = useCallback(async () => {
+    const note = activeRef.current;
+    const fn = renderFnRef.current;
+    if (!note || !fn || printing || textFor !== note) return;
+    setPrinting(true);
+    const doc = document.documentElement;
+    const prevTheme = doc.dataset.theme;
+    const prevTitle = document.title;
+    const sheet = document.createElement('div');
+    sheet.className = 'print-note';
+    const heading = document.createElement('h1');
+    heading.className = 'inline-title';
+    heading.textContent = noteName(note);
+    const article = document.createElement('article');
+    article.className = 'note-reading';
+    article.innerHTML = fn(text, { path: note, resolve, files: fileSet, assetUrl: (p) => rawUrl(projectId, p) });
+    sheet.append(heading, article);
+    document.body.appendChild(sheet);
+    const restore = () => {
+      sheet.remove();
+      doc.classList.remove('printing-note');
+      if (prevTheme) doc.dataset.theme = prevTheme;
+      document.title = prevTitle;
+      setPrinting(false);
+    };
+    try {
+      doc.dataset.theme = 'light';
+      const images = [...sheet.querySelectorAll('img')];
+      images.forEach((img) => img.removeAttribute('loading'));
+      await Promise.all([
+        hydrateMermaidBlocks(article, 'light'),
+        document.fonts.ready,
+        ...images.map((img) =>
+          img.complete
+            ? null
+            : new Promise((done) => {
+                img.addEventListener('load', done, { once: true });
+                img.addEventListener('error', done, { once: true });
+              }),
+        ),
+      ]);
+      document.title = noteName(note);
+      doc.classList.add('printing-note');
+      window.addEventListener('afterprint', restore, { once: true });
+      window.print();
+    } catch (err) {
+      restore();
+      fail(err);
+    }
+  }, [printing, textFor, text, resolve, fileSet, projectId, fail]);
+
   const html = useMemo(() => {
     const fn = renderFnRef.current;
     if (!fn || mode !== 'read' || !active || !isNote(active) || textFor !== active) return '';
@@ -982,6 +1035,13 @@ export function VaultPage({ projectId }: { projectId: string }) {
                 hint: isActivePdf ? '.pdf' : '.md',
                 icon: 'download',
                 href: rawDownloadUrl(projectId, active!),
+              },
+              isActiveNote && {
+                label: printing ? 'Preparing PDF…' : 'Export to PDF',
+                hint: '.pdf',
+                icon: 'pdf',
+                disabled: printing,
+                onSelect: () => void exportPdf(),
               },
               isActiveNote && (session.canCreate ?? true) && {
                 label: exporting ? 'Exporting…' : 'Export to LaTeX',
