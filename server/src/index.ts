@@ -217,7 +217,7 @@ api.use('/projects/:id', async (req, res, next) => {
   // Viewers only read. They may still copy the project for themselves, export a note as their own project, and leave it.
   const viewerAllowed =
     req.method === 'GET' ||
-    (req.method === 'POST' && (req.path === '/duplicate' || req.path === '/export-latex')) ||
+    (req.method === 'POST' && (req.path === '/duplicate' || req.path === '/export-latex' || req.path === '/download-link')) ||
     (req.method === 'DELETE' && req.path === '/members');
   if (!canEdit(role) && !viewerAllowed) throw new HttpError(403, 'You can only view this project');
   next();
@@ -796,6 +796,68 @@ api.post('/projects/:id/upload-link', (req, res) => {
   res.status(201).json({ url: `${siteOrigin(req)}/mcp/upload/${token}`, path: rel, expiresInMinutes: UPLOAD_LINK_MS / 60000 });
 });
 
+// ------------------------------------------------------------ download links (download_file in MCP)
+
+/**
+ * The remote MCP server cannot put a file on the agent's own computer either. The agent asks for one of
+ * these links (a file, the compiled PDF or the whole project as a .zip) and fetches it with curl. A link
+ * works for 15 minutes, as the person who asked, while they can still open the project.
+ */
+interface DownloadLink {
+  projectId: string;
+  what: 'file' | 'pdf' | 'zip';
+  /** The file, or for a PDF the .tex file it was compiled from (null: the main file). */
+  path: string | null;
+  user: Identity;
+  expires: number;
+}
+const downloadLinks = new Map<string, DownloadLink>();
+const DOWNLOAD_LINK_MS = 15 * 60 * 1000;
+
+const safeFileName = (name: string, fallback: string) => name.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').trim() || fallback;
+
+async function zipProject(projectId: string): Promise<{ name: string; data: Buffer }> {
+  flushProject(projectId);
+  const meta = await getProject(projectId);
+  const zip = new AdmZip();
+  zip.addLocalFolder(filesRoot(projectId));
+  return { name: `${safeFileName(meta.name || '', 'project')}.zip`, data: zip.toBuffer() };
+}
+
+api.post('/projects/:id/download-link', async (req, res) => {
+  const meta = await getProject(id(req));
+  const what: DownloadLink['what'] = req.body?.what === 'pdf' || req.body?.what === 'zip' ? req.body.what : 'file';
+  let rel: string | null = null;
+  let name: string;
+  let bytes: number | null = null;
+  if (what === 'file') {
+    const file = resolveInProject(id(req), String(req.body?.path ?? ''));
+    const st = file.rel ? await fs.stat(file.abs).catch(() => null) : null;
+    if (!st?.isFile()) throw new HttpError(404, `"${file.rel}" is not a file in this project`);
+    if (isTextFile(file.rel)) flushProject(id(req));
+    rel = file.rel;
+    name = path.posix.basename(rel);
+    bytes = st.size;
+  } else if (what === 'pdf') {
+    if (kindOf(meta) !== 'latex') throw new HttpError(400, 'Only LaTeX projects have a compiled PDF');
+    const target = typeof req.body?.file === 'string' && req.body.file.trim() ? normalizeRel(req.body.file) : null;
+    const found = await findOutputPdf(id(req), target);
+    if (!found) throw new HttpError(404, 'No PDF yet, compile the project first');
+    rel = found.mainFile ?? target;
+    const base = rel && rel !== meta.mainFile ? path.posix.basename(rel, '.tex') : meta.name;
+    name = `${safeFileName(base || '', 'document')}.pdf`;
+    bytes = (await fs.stat(found.pdfPath)).size;
+  } else {
+    name = `${safeFileName(meta.name || '', 'project')}.zip`;
+  }
+  const now = Date.now();
+  for (const [t, l] of downloadLinks) if (l.expires < now) downloadLinks.delete(t);
+  if (downloadLinks.size >= 1000) throw new HttpError(429, 'Too many download links are open. Try again in a few minutes.');
+  const token = randomBytes(24).toString('base64url');
+  downloadLinks.set(token, { projectId: id(req), what, path: rel, user: userOf(res), expires: now + DOWNLOAD_LINK_MS });
+  res.status(201).json({ url: `${siteOrigin(req)}/mcp/download/${token}`, name, bytes, expiresInMinutes: DOWNLOAD_LINK_MS / 60000 });
+});
+
 api.post('/projects/:id/upload', upload.array('files', 200), async (req, res) => {
   const dir = req.body?.dir ? normalizeRel(String(req.body.dir)) : '';
   const saved: string[] = [];
@@ -1007,13 +1069,9 @@ api.post('/projects/:id/bib-lookup', async (req, res) => {
 });
 
 api.get('/projects/:id/download.zip', async (req, res) => {
-  flushProject(id(req));
-  const meta = await getProject(id(req));
-  const zip = new AdmZip();
-  zip.addLocalFolder(filesRoot(id(req)));
-  const safeName = (meta.name || 'project').replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').trim() || 'project';
-  res.attachment(`${safeName}.zip`);
-  res.send(zip.toBuffer());
+  const { name, data } = await zipProject(id(req));
+  res.attachment(name);
+  res.send(data);
 });
 
 // ------------------------------------------------------------ AI assistant
@@ -1141,6 +1199,35 @@ app.use('/mcp/upload/:token', express.raw({ type: () => true, limit: MAX_UPLOAD_
   const saved = await writeFileData(link.projectId, link.path, data);
   broadcast(link.projectId, { type: 'tree' });
   res.status(201).json({ path: saved, bytes: data.length });
+});
+
+// A download link (see download-link above). Outside /api: the token is the credential.
+app.get('/mcp/download/:token', async (req, res) => {
+  const link = downloadLinks.get(String(req.params.token));
+  if (!link || link.expires < Date.now()) throw new HttpError(404, 'This download link has expired. Ask for a new one.');
+  const meta = await getProject(link.projectId);
+  if (!roleFor(meta, link.user)) throw new HttpError(403, 'You can no longer open this project');
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (link.what === 'zip') {
+    const { name, data } = await zipProject(link.projectId);
+    res.attachment(name);
+    return res.send(data);
+  }
+  if (link.what === 'pdf') {
+    const found = await findOutputPdf(link.projectId, link.path);
+    if (!found) throw new HttpError(404, 'The PDF is gone. Compile the project again.');
+    const rel = found.mainFile ?? link.path;
+    const base = rel && rel !== meta.mainFile ? path.posix.basename(rel, '.tex') : meta.name;
+    res.attachment(`${safeFileName(base || '', 'document')}.pdf`);
+    return res.sendFile(found.pdfPath);
+  }
+  const { abs } = resolveInProject(link.projectId, link.path!);
+  if (!(await fs.stat(abs).catch(() => null))?.isFile()) throw new HttpError(404, 'That file is no longer in the project');
+  if (isTextFile(link.path!)) flushProject(link.projectId);
+  res.setHeader('Content-Security-Policy', 'sandbox');
+  res.attachment(path.basename(abs));
+  res.sendFile(abs, { dotfiles: 'allow' });
 });
 
 app.all('/mcp', handleMcp);

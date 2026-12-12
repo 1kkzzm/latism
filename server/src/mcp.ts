@@ -61,6 +61,14 @@ function activity(method: string, route: string, body: unknown): { projectId: st
   if (method === 'POST' && rest === '/rename') return { projectId, action: 'moving', path: str(b.to) };
   if (method === 'DELETE' && rest === '/files') return { projectId, action: 'deleting', path: str(new URLSearchParams(query.slice(1)).get('path')) };
   if (method === 'POST' && rest === '/compile') return { projectId, action: 'compiling', path: null };
+  if (method === 'POST' && rest === '/download-link') {
+    return { projectId, action: b.what === 'pdf' ? 'downloading the PDF' : b.what === 'zip' ? 'downloading the project' : 'downloading', path: b.what === 'file' ? str(b.path) : null };
+  }
+  if (method === 'POST' && rest === '/duplicate') return { projectId, action: 'copying the project', path: null };
+  if (method === 'POST' && rest === '/export-latex') return { projectId, action: 'exporting to LaTeX', path: str(b.note) || null };
+  if (method === 'POST' && rest === '/snapshots') return { projectId, action: 'saving a version', path: null };
+  if (method === 'POST' && rest.endsWith('/restore')) return { projectId, action: 'restoring a version', path: str(b.path) };
+  if ((method === 'POST' || method === 'DELETE') && rest === '/members') return { projectId, action: 'changing who it is shared with', path: null };
   if (method === 'PATCH' && rest === '') {
     if (typeof b.engine === 'string') return { projectId, action: 'switching to', path: ENGINE_NAMES[b.engine] ?? b.engine };
     if (typeof b.mainFile === 'string') return { projectId, action: 'setting the main file to', path: str(b.mainFile) };
@@ -160,7 +168,7 @@ export async function handleMcp(req: Request, res: Response): Promise<void> {
     user: who.user,
   };
   const call: Call = { agent, current: null };
-  const server = new McpServer({ name: 'latism', version: '0.3.0' });
+  const server = new McpServer({ name: 'latism', version: '0.4.0' });
   registerTools(server, {
     site: siteOrigin(req),
     call: (method, route, body) => callApi(call, method, route, body),

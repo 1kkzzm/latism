@@ -1,6 +1,6 @@
 /**
- * The Latism tools for MCP: create projects and vaults; list, read, write, upload, create, rename, delete and compile files of
- * the projects and vaults a user can open. Shared by the stdio server (index.ts, runs on the user's computer) and
+ * The Latism tools for MCP: create, copy, rename and share projects and vaults; list, read, write, upload, download,
+ * create, rename, delete and compile their files; save and restore versions; export a note to LaTeX. Shared by the stdio server (index.ts, runs on the user's computer) and
  * the remote server built into Latism (server/src/mcp.ts); each supplies how to call the API as that user.
  */
 import dns from 'node:dns';
@@ -25,6 +25,8 @@ export interface LatismApi {
   site: string;
   /** Reads a file on the agent's computer, for upload_file; only the stdio server has one. */
   readLocalFile?(path: string): Promise<Uint8Array>;
+  /** Saves a file on the agent's computer, for download_file, and returns its full path; only the stdio server has one. */
+  writeLocalFile?(path: string, name: string, data: Uint8Array): Promise<string>;
   /** Called with the model name the agent gives (see `agent` below), before the tool runs. */
   agent?(model: string): void;
   /** Called when a tool call has finished (whether it worked or not). */
@@ -503,6 +505,217 @@ export function registerTools(server: McpServer, api: LatismApi): void {
         if (!r.links.length) return `No note links to ${r.note}.`;
         const sources = new Set(r.links.map((l) => l.source)).size;
         return [`${sources} note(s) link to ${r.note}:`, ...r.links.map((l) => `  ${l.source}:${l.line}: ${l.text}`)].join('\n');
+      }),
+  );
+
+  const saveLocal = !!api.writeLocalFile;
+  register(
+    'download_file',
+    {
+      description:
+        'Download from a project or vault: one file (what "file", with path), the compiled PDF of a LaTeX project ' +
+        '(what "pdf"; compile first) or the whole project as a .zip (what "zip"). ' +
+        (saveLocal
+          ? 'Give local_path to save it on this computer; without it you get a download link. '
+          : 'You get a download link (valid 15 minutes) and a curl command to run in your shell, which saves the file ' +
+            'on the machine that runs it. ') +
+        'To read a text file, read_file is simpler.',
+      inputSchema: {
+        project,
+        what: z.enum(['file', 'pdf', 'zip']).optional().describe('"file" (default when path is given, otherwise "pdf"), "pdf" or "zip"'),
+        path: z.string().optional().describe('For "file": the file to download, e.g. "images/plot.png"'),
+        file: z.string().optional().describe('For "pdf": the .tex file the PDF was compiled from (default: the main file)'),
+        ...(saveLocal
+          ? { local_path: z.string().optional().describe('Where to save it on this computer: a folder, or a full file path') }
+          : {}),
+      },
+    },
+    ({ project, what, path, file, local_path }) =>
+      run(async () => {
+        const wanted: 'file' | 'pdf' | 'zip' = what ?? (path ? 'file' : 'pdf');
+        if (wanted === 'file' && !path?.trim()) throw new ApiError('Give the path of the file to download.');
+        const p = await findProject(project);
+        if (wanted === 'pdf' && kind(p) === 'vault') {
+          throw new ApiError(`${p.name} is a vault; only LaTeX projects have a compiled PDF. Use what "file" or "zip".`);
+        }
+        const link = await sendJson<{ url: string; name: string; bytes: number | null; expiresInMinutes: number }>(
+          'POST',
+          `/projects/${p.id}/download-link`,
+          { what: wanted, ...(path ? { path: clean(path) } : {}), ...(file ? { file: clean(file) } : {}) },
+        );
+        if (local_path?.trim() && api.writeLocalFile) {
+          const route =
+            wanted === 'file'
+              ? `/projects/${p.id}/raw/${encodePath(path!)}`
+              : wanted === 'pdf'
+                ? `/projects/${p.id}/output.pdf${file ? `?file=${encodeURIComponent(clean(file))}` : ''}`
+                : `/projects/${p.id}/download.zip`;
+          const data = new Uint8Array(await (await api.call('GET', route)).arrayBuffer());
+          const saved = await api.writeLocalFile(local_path.trim(), link.name, data).catch((err: Error) => {
+            throw new ApiError(`Cannot save to ${local_path}: ${err.message}`);
+          });
+          return `Saved ${link.name} (${size(data.length)}) to ${saved}.`;
+        }
+        return [
+          `Download link for ${link.name}${link.bytes !== null ? ` (${size(link.bytes)})` : ''} from "${p.name}" (valid ${link.expiresInMinutes} minutes):`,
+          link.url,
+          'Run this in a shell on the machine that should get the file:',
+          `curl -fsSL -o "${link.name}" "${link.url}"`,
+          '(In Windows PowerShell write curl.exe instead of curl.)',
+        ].join('\n');
+      }),
+  );
+
+  register(
+    'copy_project',
+    {
+      description:
+        'Copy a project or vault, with all its files, into a new one that you own. Works for projects shared with you ' +
+        'read only, too. Returns the id of the copy.',
+      inputSchema: { project },
+    },
+    ({ project }) =>
+      run(async () => {
+        const p = await findProject(project);
+        const copy = await sendJson<Project>('POST', `/projects/${p.id}/duplicate`, {});
+        return `Copied "${p.name}" to "${copy.name}" (id ${copy.id}). Open it: ${editorUrl(api.site, copy)}`;
+      }),
+  );
+
+  register(
+    'rename_project',
+    {
+      description: 'Rename a project or vault.',
+      inputSchema: { project, name: z.string().min(1).max(120).describe('The new name') },
+    },
+    ({ project, name }) =>
+      run(async () => {
+        const p = await findProject(project);
+        const r = await sendJson<Project>('PATCH', `/projects/${p.id}`, { name: name.trim() });
+        return `Renamed "${p.name}" to "${r.name}".`;
+      }),
+  );
+
+  register(
+    'export_note_to_latex',
+    {
+      description:
+        'Turn a Markdown note of a vault into a new LaTeX project you own (main.tex plus its images), ready to compile. ' +
+        'The note itself stays as it is.',
+      inputSchema: {
+        project,
+        note: z.string().optional().describe('The note path, e.g. "ideas/Plan.md" (default: the vault\'s main note)'),
+      },
+    },
+    ({ project, note }) =>
+      run(async () => {
+        const p = await findProject(project);
+        if (kind(p) !== 'vault') throw new ApiError(`${p.name} is already a LaTeX project; export works on vault notes.`);
+        const created = await sendJson<Project>('POST', `/projects/${p.id}/export-latex`, { note: note ? clean(note) : '' });
+        return `Created the LaTeX project "${created.name}" (id ${created.id}). Compile it with compile, or open it: ${editorUrl(api.site, created)}`;
+      }),
+  );
+
+  interface Members {
+    owner: string | null;
+    members: { email: string; role: string }[];
+    teams: { name: string; role: string; size: number }[];
+    shareLink: { enabled: boolean; role: string; token?: string };
+  }
+  const describeMembers = (p: Project, m: Members) =>
+    [
+      `${p.name}: owner ${m.owner ?? '(none)'}`,
+      ...(m.members.length ? m.members.map((x) => `  ${x.email} - ${x.role}`) : ['  (not shared with anyone by email)']),
+      ...m.teams.map((t) => `  team ${t.name} (${t.size} people) - ${t.role}`),
+      m.shareLink.enabled
+        ? `Share link on (${m.shareLink.role})` + (m.shareLink.token ? `: ${editorUrl(api.site, p)}?share=${m.shareLink.token}` : '')
+        : 'Share link off',
+    ].join('\n');
+
+  register(
+    'sharing',
+    {
+      description:
+        'See who a project or vault is shared with (action "list"), share it with someone by email as editor or viewer ' +
+        '("add"; adding someone already in it changes their role), or remove someone ("remove"). Only the owner can ' +
+        'add or remove other people; anyone can remove themselves to leave a project.',
+      inputSchema: {
+        project,
+        action: z.enum(['list', 'add', 'remove']).describe('What to do'),
+        email: z.string().optional().describe('For add and remove: the person\'s email address'),
+        role: z.enum(['editor', 'viewer']).optional().describe('For add: what they may do (default editor)'),
+      },
+    },
+    ({ project, action, email, role }) =>
+      run(async () => {
+        const p = await findProject(project);
+        if (action === 'list') return describeMembers(p, await getJson<Members>(`/projects/${p.id}/members`));
+        const who = email?.trim();
+        if (!who) throw new ApiError(`Give the email address to ${action}.`);
+        if (action === 'add') {
+          const m = await sendJson<Members>('POST', `/projects/${p.id}/members`, { email: who, role: role ?? 'editor' });
+          return `Shared with ${who} as ${role ?? 'editor'}; it is in their list at ${api.site}.\n` + describeMembers(p, m);
+        }
+        const m = await sendJson<Members>('DELETE', `/projects/${p.id}/members?email=${encodeURIComponent(who)}`, undefined);
+        return `Removed ${who}.\n` + describeMembers(p, m);
+      }),
+  );
+
+  interface Version {
+    id: string;
+    label: string;
+    by: string | null;
+    createdAt: string;
+    auto?: boolean;
+    fileCount: number;
+    totalBytes: number;
+  }
+  register(
+    'versions',
+    {
+      description:
+        'Version history of a project or vault: list the saved versions ("list"), save the current files as a version ' +
+        'before a big change ("save", with an optional label), or put the files back as they were in a version ' +
+        '("restore", with version_id; optionally only one path). Restoring first saves the current state as a version, ' +
+        'so it can be undone.',
+      inputSchema: {
+        project,
+        action: z.enum(['list', 'save', 'restore']).describe('What to do'),
+        label: z.string().max(120).optional().describe('For save: a short name, e.g. "Before restructuring chapters"'),
+        version_id: z.string().optional().describe('For restore: the version id from list'),
+        path: z.string().optional().describe('For restore: only this file (default: every file)'),
+      },
+    },
+    ({ project, action, label, version_id, path }) =>
+      run(async () => {
+        const p = await findProject(project);
+        if (action === 'list') {
+          const list = await getJson<Version[]>(`/projects/${p.id}/snapshots`);
+          if (!list.length) return `${p.name} has no saved versions yet.`;
+          return [
+            `${p.name}: ${list.length} version(s), newest first`,
+            ...list.map(
+              (v) =>
+                `  ${v.id} | ${v.createdAt} | ${v.label || (v.auto ? 'automatic' : 'untitled')}` +
+                `${v.by ? ` | by ${v.by}` : ''} | ${v.fileCount} files, ${size(v.totalBytes)}`,
+            ),
+          ].join('\n');
+        }
+        if (action === 'save') {
+          const v = await sendJson<Version>('POST', `/projects/${p.id}/snapshots`, label?.trim() ? { label: label.trim() } : {});
+          return `Saved version ${v.id}${v.label ? ` "${v.label}"` : ''} (${v.fileCount} files).`;
+        }
+        const vid = version_id?.trim();
+        if (!vid) throw new ApiError('Give the version_id to restore (see action "list").');
+        const r = await sendJson<{ restored: number; safetySnapshotId: string | null }>(
+          'POST',
+          `/projects/${p.id}/snapshots/${encodeURIComponent(vid)}/restore`,
+          path ? { path: clean(path) } : {},
+        );
+        return (
+          `Restored ${r.restored} file(s) from version ${vid}.` +
+          (r.safetySnapshotId ? ` The state before it is saved as version ${r.safetySnapshotId}, to undo this.` : '')
+        );
       }),
   );
 

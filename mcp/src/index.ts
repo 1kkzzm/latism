@@ -9,7 +9,7 @@
  * sign-in off needs no token.
  */
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -93,6 +93,18 @@ async function call(method: string, route: string, body?: unknown): Promise<Resp
   }
 }
 
-const server = new McpServer({ name: 'latism', version: '0.1.0' });
-registerTools(server, { call, site: BASE, readLocalFile: (p) => readFile(path.resolve(p.replace(/^~(?=[\\/]|$)/, os.homedir()))) });
+const local = (p: string) => path.resolve(p.replace(/^~(?=[\\/]|$)/, os.homedir()));
+
+/** Saves a download: into the folder when `target` is one (or ends with a slash), otherwise as that file. */
+async function writeLocalFile(target: string, name: string, data: Uint8Array): Promise<string> {
+  let file = local(target);
+  const isDir = /[\\/]$/.test(target) || (await stat(file).catch(() => null))?.isDirectory();
+  if (isDir) file = path.join(file, name);
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, data);
+  return file;
+}
+
+const server = new McpServer({ name: 'latism', version: '0.2.0' });
+registerTools(server, { call, site: BASE, readLocalFile: (p) => readFile(local(p)), writeLocalFile });
 await server.connect(new StdioServerTransport());

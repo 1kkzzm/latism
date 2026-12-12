@@ -23,6 +23,12 @@ Tools:
 | `backlinks(project, note)` | In a vault, the notes that link to a note, with the line of each link |
 | `set_compiler(project, compiler, main_file?)` | Chooses pdfLaTeX, XeLaTeX or LuaLaTeX, and optionally the main `.tex` file |
 | `compile(project)` | Compiles a LaTeX project; returns the status, time, errors and warnings, and the PDF address |
+| `download_file(project, what?, path?, file?, local_path?)` | Downloads a file (`what: file`), the compiled PDF (`pdf`) or the whole project as a `.zip` (`zip`): saved straight to `local_path` (this local server only), otherwise a 15-minute link and a curl command |
+| `copy_project(project)` | Copies a project or vault, including one shared with you read-only, into a new one you own |
+| `rename_project(project, name)` | Renames a project or vault |
+| `export_note_to_latex(project, note?)` | Turns a vault note into a new LaTeX project (main.tex plus its images) |
+| `sharing(project, action, email?, role?)` | Lists who it is shared with, shares it by email as editor or viewer, or removes someone |
+| `versions(project, action, label?, version_id?, path?)` | Lists saved versions, saves one, or restores one (all files or one path); a restore can be undone |
 
 `project` is a project id or its exact name.
 
