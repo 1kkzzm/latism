@@ -290,6 +290,8 @@
   padding: 16px 12px;
   overflow-x: auto;
   text-align: center;
+  line-height: normal;
+  overflow-wrap: normal;
 }
 .mermaid-diagram svg {
   display: block;

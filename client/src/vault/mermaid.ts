@@ -25,10 +25,22 @@ function setCached(key: string, svg: string): void {
   svgCache.set(key, svg);
 }
 
-export function getCachedMermaidSvg(source: string, theme: MermaidTheme): string | undefined {
+// Each inserted copy needs its own ids: the hidden editor keeps a copy of the same
+// diagram mounted, and url(#…) markers would otherwise resolve to that hidden one.
+function withFreshIds(svg: string): string {
+  const id = `latism-mmd-${++seq}`;
+  return svg.replace(/latism-mmd-\d+/g, id);
+}
+
+function getRawCached(source: string, theme: MermaidTheme): string | undefined {
   const trimmed = source.trim();
   if (!trimmed) return undefined;
   return svgCache.get(cacheKey(trimmed, theme));
+}
+
+export function getCachedMermaidSvg(source: string, theme: MermaidTheme): string | undefined {
+  const svg = getRawCached(source, theme);
+  return svg === undefined ? undefined : withFreshIds(svg);
 }
 
 export function formatMermaidError(err: unknown): string {
@@ -55,11 +67,11 @@ export async function renderMermaidSvg(
 ): Promise<string> {
   const trimmed = source.trim();
   if (!trimmed) return '';
-  const cached = getCachedMermaidSvg(trimmed, theme);
-  if (cached !== undefined) return cached;
+  const cached = getRawCached(trimmed, theme);
+  if (cached !== undefined) return withFreshIds(cached);
 
   const task = renderQueue.then(async () => {
-    const again = getCachedMermaidSvg(trimmed, theme);
+    const again = getRawCached(trimmed, theme);
     if (again !== undefined) return again;
     if (!mermaidModPromise) {
       mermaidModPromise = import('mermaid').then((m) => m.default);
@@ -87,7 +99,7 @@ export async function renderMermaidSvg(
     }
   });
   renderQueue = task.catch(() => {});
-  return task;
+  return withFreshIds(await task);
 }
 
 function applyBlockSvg(block: HTMLElement, srcEl: HTMLElement | null, svg: string, theme: MermaidTheme): void {
