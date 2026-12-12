@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../router';
-import { api, canEdit, rawDownloadUrl, rawUrl, zipUrl, type FileEntry, type NoteLink, type ProjectMeta } from '../api';
+import { api, canEdit, canManage, rawDownloadUrl, rawUrl, zipUrl, type FileEntry, type NoteLink, type ProjectMeta } from '../api';
 import { useAppearance } from '../appearance';
 import { Modal, useDialog } from '../components/Dialog';
 import { FileTree } from '../components/FileTree';
@@ -703,6 +703,21 @@ export function VaultPage({ projectId }: { projectId: string }) {
     }
   }, [projectId, exporting, fail, dialog]);
 
+  // Someone else's project, shared with you: copy it into your own projects and open the copy.
+  const [copying, setCopying] = useState(false);
+  const makeCopy = async () => {
+    if (copying) return;
+    setCopying(true);
+    try {
+      const created = await api.duplicateProject(projectId);
+      navigate(`/vault/${created.id}`);
+    } catch (err) {
+      fail(err);
+      setCopying(false);
+    }
+  };
+  const canCopy = !!project && !canManage(project.role) && !isGuest && (session.canCreate ?? true);
+
   // Prints the note as the reading view sets it, on white, so the browser can save it as a PDF.
   // The note is laid out at the chosen view's text width, then scaled to fit an A4 page.
   const [pdfOpen, setPdfOpen] = useState(false);
@@ -1020,6 +1035,12 @@ export function VaultPage({ projectId }: { projectId: string }) {
                 </button>
               </div>
             </>
+          )}
+          {canCopy && (
+            <button className="btn-small vault-share" disabled={copying} onClick={() => void makeCopy()} title="Copy this vault into your own vaults">
+              <Icon name="copy" size={14} />
+              <span className="vault-share-label">{copying ? 'Copying…' : 'Make a copy'}</span>
+            </button>
           )}
           {isGuest ? (
             <a className="btn-small btn-primary" href={signInUrl()}>Sign in</a>

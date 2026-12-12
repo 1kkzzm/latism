@@ -5,6 +5,7 @@ import {
   type AuthMode, type ProjectKind, type ProjectMeta, type TemplateInfo,
 } from '../api';
 import { Modal, useDialog } from '../components/Dialog';
+import { ShareByEmailDialog, ShareDialog } from '../components/Share';
 import { ConnectAiDialog } from '../components/ConnectAi';
 import { ImportGitHubDialog } from '../components/GitHub';
 import { SettingsModal } from '../components/SettingsModal';
@@ -94,6 +95,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   const [teamsOpen, setTeamsOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [historyProject, setHistoryProject] = useState<ProjectMeta | null>(null);
+  const [shareProject, setShareProject] = useState<ProjectMeta | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
   const [fromGithub, setFromGithub] = useState(false);
   const [query, setQuery] = useState('');
@@ -303,6 +305,9 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
         title={pinnedIds.has(p.id) ? 'Unpin' : 'Pin to top'}
       >
         <Icon name="star" />
+      </button>
+      <button className="row-action" onClick={() => setShareProject(p)} aria-label={`Share ${p.name}`} title="Share">
+        <Icon name="share" />
       </button>
       {canEdit(p.role) && (
         <button className="row-action" onClick={() => rename(p)} aria-label={`Rename ${p.name}`} title="Rename">
@@ -692,6 +697,23 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
         />
       )}
       {guideOpen && <GuideDialog onClose={() => setGuideOpen(false)} />}
+      {shareProject &&
+        (session.auth !== 'none' ? (
+          <ShareByEmailDialog
+            projectId={shareProject.id}
+            role={shareProject.role}
+            me={session.email}
+            version={0}
+            route={kindOf(shareProject) === 'vault' ? 'vault' : 'project'}
+            onClose={() => setShareProject(null)}
+          />
+        ) : (
+          <ShareDialog
+            projectId={shareProject.id}
+            route={kindOf(shareProject) === 'vault' ? 'vault' : 'project'}
+            onClose={() => setShareProject(null)}
+          />
+        ))}
       {historyProject && (
         <SnapshotsDialog
           projectId={historyProject.id}

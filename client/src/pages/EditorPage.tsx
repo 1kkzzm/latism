@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../router';
 import {
-  api, AuthExpiredError, canEdit, isImageFile, isMarkdownFile, isPdfFile, isTextFile, pdfDownloadUrl, pdfUrl, rawDownloadUrl, rawUrl, zipUrl,
+  api, AuthExpiredError, canEdit, canManage, isImageFile, isMarkdownFile, isPdfFile, isTextFile, pdfDownloadUrl, pdfUrl, rawDownloadUrl, rawUrl, zipUrl,
   type CitationDetail, type CompileEntry, type CompileResult, type Engine, type FileEntry,
   type LabelDetail, type OutlineItem, type ProjectMeta, type SyncTexPosition,
 } from '../api';
@@ -263,6 +263,20 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const isGuest = Boolean(session.guest);
   const viaShare = Boolean(project?.viaShareLink);
   const viaShareRef = useRef(viaShare);
+  // Someone else's project, shared with you: copy it into your own projects and open the copy.
+  const [copying, setCopying] = useState(false);
+  const makeCopy = async () => {
+    if (copying) return;
+    setCopying(true);
+    try {
+      const created = await api.duplicateProject(projectId);
+      navigate(`/project/${created.id}`);
+    } catch (err) {
+      fail(err);
+      setCopying(false);
+    }
+  };
+  const canCopy = !!project && !canManage(project.role) && !isGuest && (session.canCreate ?? true);
   viaShareRef.current = viaShare;
 
   /**
@@ -990,6 +1004,12 @@ export function EditorPage({ projectId }: { projectId: string }) {
             <button className="btn topbar-btn" onClick={() => setConnectAiOpen(true)} title="Let Claude, ChatGPT or another AI app work in your projects (MCP)">
               <Icon name="plug" />
               <span className="btn-label">Connect AI</span>
+            </button>
+          )}
+          {canCopy && (
+            <button className="btn topbar-btn" disabled={copying} onClick={() => void makeCopy()} title="Copy this project into your own projects">
+              <Icon name="copy" />
+              <span className="btn-label">{copying ? 'Copying…' : 'Make a copy'}</span>
             </button>
           )}
           {viaShare ? (
