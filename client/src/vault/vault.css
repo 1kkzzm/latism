@@ -106,7 +106,7 @@
   62% {
     background: color-mix(in srgb, var(--shell-accent) 38%, transparent);
     box-shadow: 0 0 0 1px var(--shell-focus), 0 0 22px 4px color-mix(in srgb, var(--shell-accent) 60%, transparent);
-    color: #fff;
+    color: var(--shell-text);
   }
   100% {
     background: color-mix(in srgb, var(--shell-accent) 14%, transparent);
@@ -545,7 +545,7 @@
   .ribbon [data-tip]::after { transition: none; transform: translate(0, -50%); }
   .beckon-dot { display: none; }
   .beckon-ring { animation: none; opacity: 0.85; transform: none; }
-  .ribbon-help.beckon-on { animation: none; background: color-mix(in srgb, var(--shell-accent) 30%, transparent); color: #fff; }
+  .ribbon-help.beckon-on { animation: none; background: color-mix(in srgb, var(--shell-accent) 30%, transparent); color: var(--shell-text); }
   .graph-view, .graph-card { animation: none; }
 }
 

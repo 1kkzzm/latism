@@ -49,22 +49,22 @@
 
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23565a62' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9.5l6 6 6-6'/%3E%3C/svg%3E");
 
-  --shell: #121418;
-  --shell-raised: #1c1f25;
-  --shell-hover: #23262d;
-  --shell-line: #2e323a;
-  --shell-text: #eceef1;
-  --shell-text-2: #a8adb6;
-  --shell-btn-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.025) 100%);
-  --shell-btn-hover-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.055) 100%);
-  --shell-btn-border: rgba(255, 255, 255, 0.11);
-  --shell-btn-border-hover: rgba(255, 255, 255, 0.22);
-  --shell-btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.25);
-  /* Lighter than --accent so the button edge reaches 3:1 against the ink bar (WCAG 1.4.11). */
-  --shell-accent: #3a5bd0;
-  --shell-accent-hover: #4a6ae0;
-  --shell-on-accent: #ffffff;
-  --shell-focus: #9db0ff;
+  /* The top bar and vault ribbon follow the page: paper in light, ink in dark. */
+  --shell: var(--paper);
+  --shell-raised: var(--surface);
+  --shell-hover: var(--hover);
+  --shell-line: var(--line);
+  --shell-text: var(--text);
+  --shell-text-2: var(--text-2);
+  --shell-btn-bg: var(--btn-bg);
+  --shell-btn-hover-bg: var(--btn-hover-bg);
+  --shell-btn-border: var(--btn-border);
+  --shell-btn-border-hover: var(--btn-border-hover);
+  --shell-btn-shadow: var(--btn-shadow);
+  --shell-accent: var(--accent);
+  --shell-accent-hover: var(--accent-hover);
+  --shell-on-accent: var(--on-accent);
+  --shell-focus: var(--focus);
 
   --pdf-ground: #e6e7e2;
   --page-edge: #d2d3ce;
@@ -174,6 +174,9 @@
   --shell-raised: #171a1f;
   --shell-hover: #1d2128;
   --shell-line: #30353e;
+  --shell-text: #eceef1;
+  --shell-text-2: #a8adb6;
+  --shell-focus: #9db0ff;
   --shell-btn-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.02) 100%);
   --shell-btn-hover-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.05) 100%);
   --shell-btn-border: rgba(255, 255, 255, 0.1);
@@ -1589,11 +1592,11 @@ h1, h2 { margin: 0; }
 .topbar .btn:hover, .topbar .btn[aria-expanded='true'] {
   background: var(--shell-btn-hover-bg);
   border-color: var(--shell-btn-border-hover);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 2px 5px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shell-btn-shadow);
 }
 .topbar .btn:active {
   transform: translateY(0.5px);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18);
 }
 .topbar .btn-primary { background: var(--shell-accent); border-color: var(--shell-accent); color: var(--shell-on-accent); }
 .topbar .btn-primary:hover { background: var(--shell-accent-hover); border-color: var(--shell-accent-hover); }
@@ -1601,7 +1604,7 @@ h1, h2 { margin: 0; }
 .topbar :focus-visible { outline-color: var(--shell-focus); }
 .topbar-icon { width: 32px !important; padding: 0 !important; justify-content: center; }
 .menu-caret { opacity: 0.7; margin-left: -2px; }
-.brand { display: flex; align-items: center; text-decoration: none; color: #fff; border-radius: var(--radius-sm); padding: 3px 4px 5px; transition: color 0.14s; }
+.brand { display: flex; align-items: center; text-decoration: none; color: var(--shell-text); border-radius: var(--radius-sm); padding: 3px 4px 5px; transition: color 0.14s; }
 .brand:hover { color: var(--shell-focus); }
 
 .project-name {
@@ -1616,10 +1619,10 @@ h1, h2 { margin: 0; }
   padding: 4px 10px;
   font-size: 16px;
   font-weight: 600;
-  color: #fff;
+  color: var(--shell-text);
   transition: background 0.14s, border-color 0.14s;
 }
-.project-name:hover { background: rgba(255, 255, 255, 0.05); border-color: var(--shell-btn-border-hover); }
+.project-name:hover { background: var(--shell-hover); border-color: var(--shell-btn-border-hover); }
 .project-name.static { cursor: default; }
 .project-name.static:hover { background: transparent; border-color: transparent; }
 
@@ -1655,7 +1658,7 @@ h1, h2 { margin: 0; }
 
 /* AI agents at work through the MCP server */
 .agent-chips { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; max-width: min(300px, 28vw); min-width: 0; overflow: hidden; }
-.agent-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; flex: 0 1 auto; max-width: 100%; overflow: hidden; padding: 0 10px 0 8px; border: 1px solid var(--shell-btn-border); border-radius: 13px; background: rgba(255, 255, 255, 0.03); color: var(--shell-text-2); font-size: 12px; white-space: nowrap; min-width: 0; }
+.agent-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; flex: 0 1 auto; max-width: 100%; overflow: hidden; padding: 0 10px 0 8px; border: 1px solid var(--shell-btn-border); border-radius: 13px; background: var(--shell-raised); color: var(--shell-text-2); font-size: 12px; white-space: nowrap; min-width: 0; }
 .agent-chip svg { flex-shrink: 0; opacity: 0.7; }
 .agent-chip .agent-name { color: var(--shell-text-2); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .agent-chip.active .agent-name { color: var(--shell-text); font-weight: 600; }
@@ -1669,7 +1672,7 @@ h1, h2 { margin: 0; }
 .view-header .agent-spinner { color: var(--accent); }
 .agent-spinner.done { color: var(--shell-text-2); }
 .agent-chip .agent-doing.done { color: var(--shell-text-2); }
-.agent-chip .agent-doing.done.failed { color: #ff8f85; text-decoration: underline 1px color-mix(in srgb, #ff8f85 65%, transparent); text-underline-offset: 2px; }
+.agent-chip .agent-doing.done.failed { color: var(--danger); text-decoration: underline 1px color-mix(in srgb, var(--danger) 65%, transparent); text-underline-offset: 2px; }
 .view-header .agent-spinner.done, .view-header .agent-chip .agent-doing.done { color: var(--text-2); }
 .view-header .agent-chip .agent-doing.done.failed { color: var(--danger); text-decoration-color: color-mix(in srgb, var(--danger) 55%, transparent); }
 @media (max-width: 860px) { .agent-chip .agent-doing { display: none; } }
