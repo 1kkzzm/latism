@@ -570,14 +570,25 @@
 
 /* ------------------------------------------------------------ Export to PDF (print) */
 .print-note { display: none; }
-@page { margin: 18mm 16mm; }
+.print-note.print-measure { display: block; position: fixed; top: 0; left: -10000px; visibility: hidden; }
+.print-views { display: flex; }
+.print-views .seg-btn { flex: 1; }
+.print-views-hint { margin-top: 10px; }
+/* VaultPage's A4_TEXT_PX assumes A4 portrait with 16 mm side margins. */
+@page { size: A4 portrait; margin: 18mm 16mm; }
 @media print {
   html.printing-note, html.printing-note body { height: auto; overflow: visible; background: #fff; }
   html.printing-note body > :not(.print-note) { display: none !important; }
   html.printing-note .print-note { display: block; color: var(--text); background: #fff; }
-  .print-note .note-reading pre, .print-note .mermaid-block, .print-note .math-block, .print-note img, .print-note table { break-inside: avoid; }
+  /* Paper does not scroll: wide tables, code and maths wrap or shrink to the page instead of being cut off. */
+  .print-note .note-reading table { display: table; width: 100%; max-width: 100%; overflow: visible; }
+  .print-note .note-reading th, .print-note .note-reading td { padding: 5px 8px; overflow-wrap: break-word; hyphens: auto; }
+  .print-note .note-reading thead { display: table-header-group; }
+  .print-note .note-reading tr { break-inside: avoid; }
+  .print-note .note-reading pre { overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .print-note .math-block, .print-note .mermaid-diagram { overflow: visible; }
+  .print-note .mermaid-block, .print-note .math-block, .print-note img { break-inside: avoid; }
   .print-note .note-reading h1, .print-note .note-reading h2, .print-note .note-reading h3,
   .print-note .note-reading h4, .print-note .note-reading h5, .print-note .note-reading h6 { break-after: avoid; }
   .print-note .mermaid-block { border-color: #dcddd8; background: #fff; }
-  .print-note .note-reading pre { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }

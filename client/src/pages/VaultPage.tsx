@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { navigate } from '../router';
 import { api, canEdit, rawDownloadUrl, rawUrl, zipUrl, type FileEntry, type NoteLink, type ProjectMeta } from '../api';
 import { useAppearance } from '../appearance';
-import { useDialog } from '../components/Dialog';
+import { Modal, useDialog } from '../components/Dialog';
 import { FileTree } from '../components/FileTree';
 import { Icon } from '../components/Icon';
 import { Menu, MENU_SEPARATOR } from '../components/Menu';
@@ -19,6 +19,7 @@ import { SnapshotsDialog } from '../components/Snapshots';
 import { Divider } from '../components/Divider';
 import { uploadPastedImages } from '../editor/clipboard';
 import { countMarkdownWords } from '../wordCount';
+import { MARKDOWN_WIDTH_MAX, useSettings } from '../settings';
 import { signInUrl, useSession } from '../session';
 import { useUser } from '../user';
 import { NoteEditor, type NoteEditorHandle, type SyncStatus } from '../vault/NoteEditor';
@@ -703,8 +704,10 @@ export function VaultPage({ projectId }: { projectId: string }) {
   }, [projectId, exporting, fail, dialog]);
 
   // Prints the note as the reading view sets it, on white, so the browser can save it as a PDF.
+  // The note is laid out at the chosen view's text width, then scaled to fit an A4 page.
+  const [pdfOpen, setPdfOpen] = useState(false);
   const [printing, setPrinting] = useState(false);
-  const exportPdf = useCallback(async () => {
+  const exportPdf = useCallback(async (view: PrintView) => {
     const note = activeRef.current;
     const fn = renderFnRef.current;
     if (!note || !fn || printing || textFor !== note) return;
@@ -714,6 +717,9 @@ export function VaultPage({ projectId }: { projectId: string }) {
     const prevTitle = document.title;
     const sheet = document.createElement('div');
     sheet.className = 'print-note';
+    const textWidth = printTextWidth(view, scroller.current?.clientWidth ?? window.innerWidth);
+    sheet.style.width = `${textWidth}px`;
+    sheet.style.setProperty('zoom', String(Math.min(1, A4_TEXT_PX / textWidth)));
     const heading = document.createElement('h1');
     heading.className = 'inline-title';
     heading.textContent = noteName(note);
@@ -745,6 +751,12 @@ export function VaultPage({ projectId }: { projectId: string }) {
               }),
         ),
       ]);
+      // Paper does not scroll: shrink each table or display equation that is wider than the text to fit it.
+      sheet.classList.add('print-measure');
+      for (const el of article.querySelectorAll<HTMLElement>('table, .math-block')) {
+        if (el.scrollWidth > el.clientWidth + 1) el.style.setProperty('zoom', String(el.clientWidth / el.scrollWidth));
+      }
+      sheet.classList.remove('print-measure');
       document.title = noteName(note);
       doc.classList.add('printing-note');
       window.addEventListener('afterprint', restore, { once: true });
@@ -1041,7 +1053,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
                 hint: '.pdf',
                 icon: 'pdf',
                 disabled: printing,
-                onSelect: () => void exportPdf(),
+                onSelect: () => setPdfOpen(true),
               },
               isActiveNote && (session.canCreate ?? true) && {
                 label: exporting ? 'Exporting…' : 'Export to LaTeX',
@@ -1285,6 +1297,16 @@ export function VaultPage({ projectId }: { projectId: string }) {
         />
       )}
 
+      {pdfOpen && (
+        <ExportPdfDialog
+          onExport={(view) => {
+            setPdfOpen(false);
+            void exportPdf(view);
+          }}
+          onClose={() => setPdfOpen(false)}
+        />
+      )}
+
       {snapshotsOpen && (
         <SnapshotsDialog
           projectId={projectId}
@@ -1408,5 +1430,53 @@ function InlineTitle({
     >
       {name}
     </h1>
+  );
+}
+
+type PrintView = 'standard' | 'wide' | 'full';
+
+const PRINT_VIEWS: { id: PrintView; label: string; hint: string }[] = [
+  { id: 'standard', label: 'Standard', hint: '760 px, full size on the page' },
+  { id: 'wide', label: 'Wide', hint: '1080 px, scaled to fit' },
+  { id: 'full', label: 'Full', hint: 'This window’s width, scaled to fit' },
+];
+
+/** Text width of A4 portrait with the 16 mm side margins in vault.css, in CSS pixels. */
+const A4_TEXT_PX = ((210 - 2 * 16) / 25.4) * 96;
+/** The note column's side padding (2 × 36 px), which the text does not use. */
+const COLUMN_PADDING = 72;
+
+function printTextWidth(view: PrintView, windowWidth: number): number {
+  const column = view === 'standard' ? 760 : view === 'wide' ? 1080 : Math.min(MARKDOWN_WIDTH_MAX, windowWidth);
+  return Math.max(320, column - COLUMN_PADDING);
+}
+
+function ExportPdfDialog({ onExport, onClose }: { onExport: (view: PrintView) => void; onClose: () => void }) {
+  const settings = useSettings();
+  const [view, setView] = useState<PrintView>(
+    settings.markdownWidth === 'custom' ? (settings.markdownWidthPx > 900 ? 'wide' : 'standard') : settings.markdownWidth,
+  );
+  return (
+    <Modal title="Export to PDF" onClose={onClose}>
+      <div className="seg-group print-views" role="radiogroup" aria-label="Page width">
+        {PRINT_VIEWS.map((v) => (
+          <button
+            key={v.id}
+            type="button"
+            role="radio"
+            aria-checked={view === v.id}
+            className={`seg-btn ${view === v.id ? 'active' : ''}`}
+            onClick={() => setView(v.id)}
+          >
+            {v.label}
+          </button>
+        ))}
+      </div>
+      <p className="dialog-message print-views-hint">{PRINT_VIEWS.find((v) => v.id === view)!.hint}. Choose “Save as PDF” in the print dialog.</p>
+      <div className="dialog-actions">
+        <button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn btn-primary" onClick={() => onExport(view)} autoFocus>Export</button>
+      </div>
+    </Modal>
   );
 }
