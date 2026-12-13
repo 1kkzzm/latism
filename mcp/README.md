@@ -30,7 +30,8 @@ Tools:
 | `sharing(project, action, email?, role?)` | Lists who it is shared with, shares it by email as editor or viewer, or removes someone |
 | `versions(project, action, label?, version_id?, path?)` | Lists saved versions, saves one, or restores one (all files or one path); a restore can be undone |
 
-`project` is a project id or its exact name.
+`project` is a project id, its exact name, or a share link (`https://…/project/<id>?share=…`). Opening an *edit* link adds you
+to the project as an editor, as in the browser; a *view* link lets the agent read it, and the agent can then use the id alone.
 
 ## Connect by URL (easiest)
 

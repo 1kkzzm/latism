@@ -26,6 +26,9 @@ const models = new Map<string, string>();
 
 /** What each agent did last in each project ("<agent>/<project>"). */
 const lastDone = new Map<string, AgentDone>();
+
+/** Share links each agent has opened (project id -> token), since every MCP request stands alone. */
+const shareLinksByAgent = new Map<string, Map<string, string>>();
 const ENGINE_NAMES: Record<string, string> = { pdflatex: 'pdfLaTeX', xelatex: 'XeLaTeX', lualatex: 'LuaLaTeX' };
 
 interface Agent {
@@ -168,9 +171,12 @@ export async function handleMcp(req: Request, res: Response): Promise<void> {
     user: who.user,
   };
   const call: Call = { agent, current: null };
+  let shareLinks = shareLinksByAgent.get(agent.id);
+  if (!shareLinks) shareLinksByAgent.set(agent.id, (shareLinks = new Map()));
   const server = new McpServer({ name: 'latism', version: '0.4.0' });
   registerTools(server, {
     site: siteOrigin(req),
+    shareLinks,
     call: (method, route, body) => callApi(call, method, route, body),
     agent: (model) => void models.set(agent.id, model.slice(0, 80)),
     // The tool is done: the agent is now thinking or waiting, not touching the project.

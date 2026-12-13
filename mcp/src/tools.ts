@@ -31,6 +31,11 @@ export interface LatismApi {
   agent?(model: string): void;
   /** Called when a tool call has finished (whether it worked or not). */
   toolDone?(): void;
+  /**
+   * Share-link tokens the agent has opened (project id -> token), kept across tool calls so a view-only link
+   * keeps working after the first call. Without one, a token lasts only for the call that carried the link.
+   */
+  shareLinks?: Map<string, string>;
 }
 
 /** An error whose message is meant for the agent as is. */
@@ -178,14 +183,44 @@ async function run(fn: () => Promise<string>): Promise<ToolResult> {
 // ------------------------------------------------------------ tools
 
 /** Registers the Latism tools on an MCP server, calling the API through `api`. */
-export function registerTools(server: McpServer, api: LatismApi): void {
+export function registerTools(server: McpServer, outer: LatismApi): void {
+  const shareLinks = outer.shareLinks ?? new Map<string, string>();
+  // Every call into a project opened through a share link carries its token, as the browser does.
+  const api: LatismApi = {
+    ...outer,
+    call(method, route, body) {
+      const id = /^\/projects\/([a-z0-9]{12})(?:[/?]|$)/.exec(route)?.[1];
+      const token = id && shareLinks.get(id);
+      if (token) route += `${route.includes('?') ? '&' : '?'}share=${encodeURIComponent(token)}`;
+      return outer.call(method, route, body);
+    },
+  };
   const getJson = async <T>(route: string): Promise<T> => (await api.call('GET', route)).json() as Promise<T>;
   const sendJson = async <T>(method: string, route: string, body: unknown): Promise<T> =>
     (await api.call(method, route, body)).json() as Promise<T>;
 
-  /** A project by id or exact name, among the ones you can open. */
+  /**
+   * A project by id or exact name, among the ones you can open, or by a share link ("…/project/<id>?share=…").
+   * Opening an edit link adds you to the project as an editor (as in the browser); a view link lets you read it.
+   */
   async function findProject(ref: string): Promise<Project> {
     const wanted = ref.trim();
+    const link = /\/(?:project|vault)\/([a-z0-9]{12})\/?\?(?:[^#]*&)?share=([A-Za-z0-9_-]{8,128})/.exec(wanted);
+    if (link) {
+      const [, id, token] = link;
+      shareLinks.set(id, token);
+      try {
+        return await getJson<Project>(`/projects/${id}`);
+      } catch (err) {
+        shareLinks.delete(id);
+        if (err instanceof ApiError && err.status === 404) {
+          throw new ApiError('That share link does not open a project: it may have been turned off or replaced by a new link.');
+        }
+        throw err;
+      }
+    }
+    const bare = /^[a-z0-9]{12}$/.test(wanted) && shareLinks.has(wanted);
+    if (bare) return getJson<Project>(`/projects/${wanted}`);
     const list = await getJson<Project[]>('/projects');
     const byId = list.find((p) => p.id === wanted);
     if (byId) return byId;
@@ -213,7 +248,9 @@ export function registerTools(server: McpServer, api: LatismApi): void {
       return cb(args).finally(() => api.toolDone?.());
     }) as never);
 
-  const project = z.string().describe('Project or vault id, or its exact name');
+  const project = z
+    .string()
+    .describe('Project or vault id, its exact name, or a share link someone gave you (https://…/project/<id>?share=…)');
   const filePath = z.string().describe('Path inside the project, e.g. "main.tex" or "chapters/intro.tex"');
 
   register(
