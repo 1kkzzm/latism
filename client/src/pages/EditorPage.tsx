@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../router';
+import { crumb } from '../clientLog';
 import {
   api, AuthExpiredError, canEdit, canManage, isImageFile, isMarkdownFile, isPdfFile, isTextFile, pdfDownloadUrl, pdfUrl, rawDownloadUrl, rawUrl, zipUrl,
   type CitationDetail, type CompileEntry, type CompileResult, type Engine, type FileEntry,
@@ -109,6 +110,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const [jump, setJump] = useState<{ line: number; nonce: number } | null>(null);
   const [highlight, setHighlight] = useState<{ pos: SyncTexPosition; nonce: number } | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('connecting');
+  useEffect(() => crumb(`editor ${syncStatus}`), [syncStatus]);
   const [editorNonce, setEditorNonce] = useState(0);
   const editorHandle = useRef<EditorHandle | null>(null);
   const [assistTarget, setAssistTarget] = useState<EditTarget | null>(null);
@@ -186,6 +188,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
         navigate(`/vault/${projectId}${location.search}`, { replace: true });
         return null;
       }
+      crumb('project loaded', { files: p.files.length, pdf: p.hasPdf });
       setProject(p);
       setFiles(p.files);
       setAuthExpired(false);

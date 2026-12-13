@@ -20,6 +20,7 @@ import { Divider } from '../components/Divider';
 import { uploadPastedImages } from '../editor/clipboard';
 import { countMarkdownWords } from '../wordCount';
 import { MARKDOWN_WIDTH_MAX, useSettings } from '../settings';
+import { crumb } from '../clientLog';
 import { signInUrl, useSession } from '../session';
 import { useUser } from '../user';
 import { NoteEditor, type NoteEditorHandle, type SyncStatus } from '../vault/NoteEditor';
@@ -180,6 +181,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
         navigate(`/project/${projectId}${location.search}`, { replace: true });
         return;
       }
+      crumb('vault loaded', { files: p.files.length });
       setProject(p);
       setFiles(p.files);
       loadedOnce.current = true;
@@ -814,6 +816,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
   );
 
   const handleNoteStatus = useCallback((s: SyncStatus) => {
+    crumb(`note ${s}`);
     setSyncStatus(s);
     if (s === 'synced' && focusOnSync.current) {
       focusOnSync.current = false;

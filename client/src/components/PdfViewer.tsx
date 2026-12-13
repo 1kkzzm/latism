@@ -26,6 +26,7 @@ import {
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import type { SyncTexPosition } from '../api';
 import { chunkedPdf } from '../pdfSource';
+import { crumb } from '../clientLog';
 import { Icon } from './Icon';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
@@ -40,6 +41,16 @@ const pdfWorker = () => {
   return sharedWorker;
 };
 pdfWorker();
+
+/** Pixels per CSS pixel for page bitmaps: sharp on any screen, without 3x phones' 9x memory per page. */
+const pageDpr = () => Math.min(window.devicePixelRatio || 1, 2);
+
+/** Frees a canvas's bitmap now (Safari otherwise holds it until garbage collection, and may run out first). */
+function releaseCanvas(c: HTMLCanvasElement | null | undefined) {
+  if (!c) return;
+  c.width = 0;
+  c.height = 0;
+}
 
 const activeTextLayers = new Map<HTMLDivElement, HTMLDivElement>();
 let selectionAC: AbortController | null = null;
@@ -864,6 +875,7 @@ function PresentationOverlay({ doc, sizes, initialSlide, onClose }: Presentation
   }, [clearSlide, exitPresentation, goSlide, selectTool, toggleFullscreen, total, undoSlide, wakeHud]);
 
   useEffect(() => {
+    pageCacheRef.current.forEach(releaseCanvas);
     pageCacheRef.current.clear();
     activeStrokeRef.current = null;
     erasingRef.current = false;
@@ -934,7 +946,10 @@ function PresentationOverlay({ doc, sizes, initialSlide, onClose }: Presentation
       if (cancelled) return null;
       if (pageCacheRef.current.size >= 7) {
         const oldestKey = pageCacheRef.current.keys().next().value;
-        if (oldestKey !== undefined) pageCacheRef.current.delete(oldestKey);
+        if (oldestKey !== undefined) {
+          releaseCanvas(pageCacheRef.current.get(oldestKey));
+          pageCacheRef.current.delete(oldestKey);
+        }
       }
       pageCacheRef.current.set(key, offscreen);
       return offscreen;
@@ -1437,6 +1452,7 @@ export const PdfViewer = memo(function PdfViewer({
       task = current;
       current.promise
         .then(async (pdf) => {
+          crumb('pdf opened', { pages: pdf.numPages, chunked: !!range });
           const indices = Array.from({ length: pdf.numPages }, (_, i) => i + 1);
           const s = await Promise.all(
             indices.map(async (pageNo) => {
@@ -2111,15 +2127,20 @@ const PdfPage = memo(function PdfPage({
   }, [root]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      // A page far off screen gives its pixels back: iOS Safari has little canvas memory and frees it late,
+      // so keeping every page it has shown makes a long PDF crash the tab.
+      releaseCanvas(canvas.current);
+      return;
+    }
     let task: RenderTask | null = null;
     let cancelled = false;
+    let off: HTMLCanvasElement | null = null;
     (async () => {
       const page = await doc.getPage(index);
       if (cancelled) return;
-      const dpr = window.devicePixelRatio || 1;
-      const viewport = page.getViewport({ scale: renderScale * dpr });
-      const off = document.createElement('canvas');
+      const viewport = page.getViewport({ scale: renderScale * pageDpr() });
+      off = document.createElement('canvas');
       off.width = Math.floor(viewport.width);
       off.height = Math.floor(viewport.height);
       task = page.render({ canvas: off, viewport });
@@ -2129,14 +2150,18 @@ const PdfPage = memo(function PdfPage({
       target.width = off.width;
       target.height = off.height;
       target.getContext('2d')!.drawImage(off, 0, 0);
-    })().catch(() => {
-      /* cancelled render */
-    });
+    })()
+      .catch(() => {
+        /* cancelled render */
+      })
+      .finally(() => releaseCanvas(off));
     return () => {
       cancelled = true;
       task?.cancel();
     };
   }, [doc, index, renderScale, visible]);
+
+  useEffect(() => () => releaseCanvas(canvas.current), []);
 
   // Build the selectable text overlay + clickable link rectangles once while visible.
   useEffect(() => {

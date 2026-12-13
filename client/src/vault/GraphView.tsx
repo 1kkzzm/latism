@@ -669,7 +669,7 @@ export function GraphView({
     const c = canvas.current!;
     const ro = new ResizeObserver(() => {
       const r = el.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const first = !size.current.w;
       size.current = { w: r.width, h: r.height, dpr };
       c.width = Math.round(r.width * dpr);

@@ -1178,6 +1178,29 @@ app.get(
   ['/.well-known/oauth-authorization-server', '/.well-known/oauth-authorization-server/mcp', '/.well-known/openid-configuration'],
   (req, res) => res.json(authorizationServerMetadata(req)),
 );
+// Crash breadcrumbs from iPhones and iPads (client/src/clientLog.ts), written to the server log. Open to anyone,
+// so each address may send only a few small messages a minute.
+const clientLogHits = new Map<string, { minute: number; count: number }>();
+app.post('/client-log', express.text({ type: () => true, limit: '4kb' }), (req, res) => {
+  res.status(204).end();
+  const ip = req.get('cf-connecting-ip') ?? req.socket.remoteAddress ?? '?';
+  const minute = Math.floor(Date.now() / 60_000);
+  const hit = clientLogHits.get(ip);
+  if (hit && hit.minute === minute && ++hit.count > 60) return;
+  if (!hit || hit.minute !== minute) {
+    if (clientLogHits.size > 5000) clientLogHits.clear();
+    clientLogHits.set(ip, { minute, count: 1 });
+  }
+  let entry: unknown;
+  try {
+    entry = JSON.parse(String(req.body));
+  } catch {
+    return;
+  }
+  const ua = (req.get('user-agent') ?? '').replace(/^Mozilla\/5\.0 /, '').slice(0, 140);
+  console.log('[client]', ip, JSON.stringify(entry).slice(0, 1000), '|', ua);
+});
+
 app.post('/oauth/register', async (req, res) => {
   res.set('Cache-Control', 'no-store').status(201).json(await registerClient(req.body));
 });

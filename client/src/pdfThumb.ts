@@ -88,6 +88,9 @@ export async function renderPdfPageToCanvas(
     canvas.style.height = `${cssH}px`;
     const ctx = canvas.getContext('2d');
     if (ctx) ctx.drawImage(off, 0, 0);
+    // Free the scratch bitmap now: iOS Safari holds it until garbage collection and has little canvas memory.
+    off.width = 0;
+    off.height = 0;
 
     return { numPages, page: pageNo };
   } finally {

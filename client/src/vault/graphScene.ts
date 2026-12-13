@@ -415,7 +415,10 @@ export class GraphScene {
 export function webglAvailable(): boolean {
   try {
     const c = document.createElement('canvas');
-    return Boolean(c.getContext('webgl2') ?? c.getContext('webgl'));
+    const ctx = c.getContext('webgl2') ?? c.getContext('webgl');
+    // Give the test context back at once: browsers allow few at a time (iOS Safari especially).
+    ctx?.getExtension('WEBGL_lose_context')?.loseContext();
+    return Boolean(ctx);
   } catch {
     return false;
   }
