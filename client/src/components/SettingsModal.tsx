@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { setAppearance, useAppearance } from '../appearance';
+import { isTouchDevice, setLayoutMode, useLayoutMode } from '../layoutMode';
 import {
   SYNTAX_COLOR_FIELDS,
   SYNTAX_PRESETS,
@@ -28,6 +29,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const session = useSession();
   const user = useUser();
   const appearance = useAppearance();
+  const layout = useLayoutMode();
   const settings = useSettings();
 
   const [tab, setTab] = useState<SettingsTab>('profile');
@@ -164,6 +166,32 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
 
       {tab === 'appearance' && (
         <div className="settings-panel" role="tabpanel">
+          {isTouchDevice() && (
+            <div className="settings-row">
+              <div>
+                <span className="settings-label">Layout on this device</span>
+                <p className="settings-desc">Desktop shows the full computer layout, zoomed out; pinch to zoom in.</p>
+              </div>
+              <div className="seg-group" role="group" aria-label="Layout on this device">
+                <button
+                  type="button"
+                  className={`seg-btn ${layout === 'mobile' ? 'active' : ''}`}
+                  aria-pressed={layout === 'mobile'}
+                  onClick={() => setLayoutMode('mobile')}
+                >
+                  Mobile
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${layout === 'desktop' ? 'active' : ''}`}
+                  aria-pressed={layout === 'desktop'}
+                  onClick={() => setLayoutMode('desktop')}
+                >
+                  Desktop
+                </button>
+              </div>
+            </div>
+          )}
           <div className="settings-row">
             <div>
               <span className="settings-label">Mode</span>

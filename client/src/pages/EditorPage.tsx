@@ -18,7 +18,8 @@ import { SearchDialog } from '../components/SearchDialog';
 import { useDialog } from '../components/Dialog';
 import { Icon } from '../components/Icon';
 import { NoteDisplayControl } from '../components/NoteDisplay';
-import { Menu } from '../components/Menu';
+import { Menu, MENU_SEPARATOR } from '../components/Menu';
+import { setAppearance, useAppearance } from '../appearance';
 import { copyText, ShareByEmailDialog, ShareDialog } from '../components/Share';
 import { AppearanceToggle, Slug, Wordmark, type Severity } from '../components/Marks';
 import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
@@ -160,6 +161,9 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const body = useRef<HTMLDivElement>(null);
   const narrow = useMedia('(max-width: 900px)');
+  // Phones: the secondary top bar buttons go into one menu so the bar stays one row.
+  const phone = useMedia('(max-width: 640px)');
+  const appearance = useAppearance();
   const [view, setView] = useState<View>('source');
 
   const toast = useCallback((text: string, kind: Toast['kind'] = 'info', action?: Toast['action']) => {
@@ -991,19 +995,19 @@ export function EditorPage({ projectId }: { projectId: string }) {
               title={connected ? 'Connected' : 'Disconnected, retrying…'}
             />
           </div>
-          {!viaShare && (
+          {!phone && !viaShare && (
             <button className="btn topbar-btn" onClick={() => setSnapshotsOpen(true)} title="Version history & snapshots">
               <Icon name="history" />
               <span className="btn-label">History</span>
             </button>
           )}
-          {editable && (
+          {!phone && editable && (
             <button className="btn topbar-btn" onClick={() => setGithubOpen(true)} title="Push to and pull from GitHub">
               <Icon name="github" />
               <span className="btn-label">GitHub</span>
             </button>
           )}
-          {!isGuest && !viaShare && (
+          {!phone && !isGuest && !viaShare && (
             <button className="btn topbar-btn" onClick={() => setConnectAiOpen(true)} title="Let Claude, ChatGPT or another AI app work in your projects (MCP)">
               <Icon name="plug" />
               <span className="btn-label">Connect AI</span>
@@ -1030,6 +1034,35 @@ export function EditorPage({ projectId }: { projectId: string }) {
               <span className="btn-label">Share</span>
             </button>
           )}
+          {phone ? (
+            <Menu
+              className="btn topbar-btn topbar-icon"
+              buttonLabel="More actions"
+              title="More actions"
+              label={<Icon name="more" />}
+              items={[
+                {
+                  label: 'Download PDF',
+                  icon: 'download',
+                  hint: hasPdf ? undefined : 'Compile first',
+                  href: hasPdf ? pdfDownloadUrl(projectId, compiledFile) : undefined,
+                  disabled: !hasPdf,
+                },
+                { label: 'Download source', icon: 'download', hint: '.zip', href: zipUrl(projectId) },
+                MENU_SEPARATOR,
+                !viaShare && { label: 'Version history', icon: 'history', onSelect: () => setSnapshotsOpen(true) },
+                editable && { label: 'GitHub sync', icon: 'github', onSelect: () => setGithubOpen(true) },
+                !isGuest && !viaShare && { label: 'Connect AI', icon: 'plug', onSelect: () => setConnectAiOpen(true) },
+                MENU_SEPARATOR,
+                {
+                  label: appearance === 'dark' ? 'Light mode' : 'Dark mode',
+                  icon: appearance === 'dark' ? 'sun' : 'moon',
+                  onSelect: () => setAppearance(appearance === 'dark' ? 'light' : 'dark'),
+                },
+                { label: 'Settings', icon: 'settings', onSelect: () => setSettingsOpen(true) },
+              ]}
+            />
+          ) : (
           <Menu
             className="btn topbar-btn"
             label={
@@ -1049,15 +1082,20 @@ export function EditorPage({ projectId }: { projectId: string }) {
               { label: 'Source', hint: '.zip of all files', href: zipUrl(projectId) },
             ]}
           />
-          <AppearanceToggle className="btn topbar-btn topbar-icon" />
-          <button
-            className="btn topbar-btn topbar-icon"
-            onClick={() => setSettingsOpen(true)}
-            aria-label="Settings"
-            title="Settings"
-          >
-            <Icon name="settings" />
-          </button>
+          )}
+          {!phone && (
+            <>
+              <AppearanceToggle className="btn topbar-btn topbar-icon" />
+              <button
+                className="btn topbar-btn topbar-icon"
+                onClick={() => setSettingsOpen(true)}
+                aria-label="Settings"
+                title="Settings"
+              >
+                <Icon name="settings" />
+              </button>
+            </>
+          )}
           {isGuest ? (
             <a className="btn btn-primary topbar-btn" href={signInUrl()}>Sign in</a>
           ) : (

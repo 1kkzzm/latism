@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { crumb } from './clientLog';
+import './layoutMode';
 import './fonts.css';
 import './styles.css';
 

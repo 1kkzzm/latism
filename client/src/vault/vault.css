@@ -592,3 +592,35 @@
   .print-note .note-reading h4, .print-note .note-reading h5, .print-note .note-reading h6 { break-after: avoid; }
   .print-note .mermaid-block { border-color: #dcddd8; background: #fff; }
 }
+
+/* ------------------------------------------------------------ phones: the ribbon becomes a bottom bar */
+@media (max-width: 640px) {
+  .vault { --ribbon-h: calc(50px + env(safe-area-inset-bottom, 0px)); padding-bottom: var(--ribbon-h); }
+  .ribbon {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    flex-direction: row;
+    width: auto;
+    height: var(--ribbon-h);
+    gap: 2px;
+    padding: 0 6px env(safe-area-inset-bottom, 0px);
+    border-right: none;
+    border-top: 1px solid var(--shell-line);
+    overflow-x: auto;
+  }
+  .ribbon-home { width: 38px; margin: 0; }
+  .ribbon-group { flex-direction: row; gap: 2px; }
+  .ribbon-btn { width: 40px; height: 40px; }
+  .ribbon-home + .ribbon-group, .ribbon .conn-dot + .ribbon-group { padding: 0 0 0 6px; border-top: none; border-left: 1px solid var(--shell-line); }
+  .ribbon-people { flex-direction: row; margin: 0 4px; }
+  .ribbon-people .avatar + .avatar { margin: 0 0 0 -7px; }
+  .ribbon .conn-dot { margin: 0 6px; }
+  /* Hover labels and the first-run hint would cover the note on a phone. */
+  .ribbon [data-tip]::after { display: none; }
+  .vault-side.floating, .vault-panel.floating { bottom: var(--ribbon-h); }
+  .vault-side.floating { left: 0; width: min(320px, 88vw) !important; }
+  .vault-status { display: none; }
+}
