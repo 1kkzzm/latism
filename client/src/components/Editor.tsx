@@ -34,6 +34,7 @@ import { ensurePackages } from '../editor/templates';
 import { diffLines, hunksOf } from '../diff';
 import { useSettings } from '../settings';
 import { displayName, type LocalUser } from '../user';
+import { crumb } from '../clientLog';
 
 export type SyncStatus = 'connecting' | 'synced' | 'offline' | 'gone';
 
@@ -340,6 +341,12 @@ export const Editor = memo(function Editor(props: Props) {
     });
 
     cb.current.onStatus('connecting');
+    // The file's text lands in the editor before 'sync' fires.
+    const firstContent = () => {
+      ydoc.off('beforeTransaction', firstContent);
+      crumb('file content');
+    };
+    ydoc.on('beforeTransaction', firstContent);
     provider.on('sync', (isSynced: boolean) => {
       if (isSynced) {
         setSynced(true);

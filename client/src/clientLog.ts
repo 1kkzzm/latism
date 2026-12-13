@@ -24,6 +24,15 @@ export function crumb(step: string, detail?: Record<string, unknown>): void {
   }
 }
 
+const once = new Set<string>();
+
+/** A crumb sent only the first time this step happens on the page. */
+export function crumbOnce(step: string, detail?: Record<string, unknown>): void {
+  if (once.has(step)) return;
+  once.add(step);
+  crumb(step, detail);
+}
+
 if (IOS) {
   window.addEventListener('error', (e) => crumb('error', { message: String(e.message).slice(0, 300), at: `${e.filename}:${e.lineno}` }));
   window.addEventListener('unhandledrejection', (e) => {

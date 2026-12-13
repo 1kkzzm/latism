@@ -1,3 +1,5 @@
+import { crumbOnce } from '../clientLog';
+
 export type MermaidTheme = 'light' | 'dark';
 
 const CACHE_MAX = 120;
@@ -74,9 +76,11 @@ export async function renderMermaidSvg(
     const again = getRawCached(trimmed, theme);
     if (again !== undefined) return again;
     if (!mermaidModPromise) {
+      crumbOnce('mermaid loading');
       mermaidModPromise = import('mermaid').then((m) => m.default);
     }
     const mermaid = await mermaidModPromise;
+    crumbOnce('mermaid loaded');
     if (initializedTheme !== theme) {
       mermaid.initialize({
         startOnLoad: false,
@@ -89,7 +93,9 @@ export async function renderMermaidSvg(
     }
     const id = `latism-mmd-${++seq}`;
     try {
+      crumbOnce('mermaid render');
       const { svg } = await mermaid.render(id, trimmed);
+      crumbOnce('mermaid rendered', { chars: svg.length });
       setCached(cacheKey(trimmed, theme), svg);
       return svg;
     } finally {

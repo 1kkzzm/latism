@@ -11,6 +11,7 @@ import {
   renderMermaidSvg,
   type MermaidTheme,
 } from './mermaid';
+import { crumbOnce } from '../clientLog';
 import { renderPdfPageToCanvas } from '../pdfThumb';
 
 /**
@@ -38,6 +39,7 @@ class ImageWidget extends WidgetType {
     return other.src === this.src && other.width === this.width;
   }
   toDOM() {
+    crumbOnce('draw image');
     const img = document.createElement('img');
     img.className = 'cm-md-img';
     img.src = this.src;
@@ -62,6 +64,7 @@ class PdfEmbedWidget extends WidgetType {
     return other.src === this.src && other.target === this.target && other.heading === this.heading && other.page === this.page;
   }
   toDOM() {
+    crumbOnce('draw pdf embed');
     const wrap = document.createElement('div');
     wrap.className = 'cm-md-pdf';
 
@@ -140,6 +143,7 @@ class MathWidget extends WidgetType {
     return other.tex === this.tex && other.display === this.display;
   }
   toDOM() {
+    crumbOnce('draw math');
     const el = document.createElement(this.display ? 'div' : 'span');
     el.className = this.display ? 'cm-md-math-block' : 'cm-md-math';
     katex.render(this.tex, el, { displayMode: this.display, throwOnError: false, trust: false });
@@ -158,6 +162,7 @@ class TableWidget extends WidgetType {
     return other.source === this.source;
   }
   toDOM() {
+    crumbOnce('draw table');
     const el = document.createElement('div');
     el.className = 'cm-md-table';
     el.innerHTML = this.render(this.source);
@@ -178,6 +183,7 @@ class MermaidWidget extends WidgetType {
     return other.source === this.source && other.theme === this.theme;
   }
   toDOM(view: EditorView) {
+    crumbOnce('draw mermaid');
     const wrap = document.createElement('div');
     wrap.className = 'cm-md-mermaid';
     if (!view.state.readOnly) {

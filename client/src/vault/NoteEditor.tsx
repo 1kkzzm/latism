@@ -19,6 +19,7 @@ import { extractPastedImages } from '../editor/clipboard';
 import { displayName, type LocalUser } from '../user';
 import { isImage, isNote, isPdf, noteName } from './links';
 import { livePreview, refreshPreview, type LinkClick, type LivePreviewOptions } from './livePreview';
+import { crumb } from '../clientLog';
 
 export type SyncStatus = 'connecting' | 'synced' | 'offline' | 'gone';
 
@@ -117,6 +118,12 @@ export const NoteEditor = memo(function NoteEditor(props: Props) {
     });
 
     cb.current.onStatus('connecting');
+    // The note's text lands in the editor (and its live preview draws) before 'sync' fires.
+    const firstContent = () => {
+      ydoc.off('beforeTransaction', firstContent);
+      crumb('note content', { path: props.path.slice(0, 60) });
+    };
+    ydoc.on('beforeTransaction', firstContent);
     provider.on('sync', (isSynced: boolean) => {
       if (!isSynced) return;
       setSynced(true);
