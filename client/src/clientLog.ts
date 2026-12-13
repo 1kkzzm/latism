@@ -34,6 +34,10 @@ export function crumbOnce(step: string, detail?: Record<string, unknown>): void 
 }
 
 if (IOS) {
+  document.fonts?.addEventListener('loading', () => crumbOnce('fonts loading'));
+  document.fonts?.addEventListener('loadingdone', (e) =>
+    crumb('fonts loaded', { faces: (e as FontFaceSetLoadEvent).fontfaces.map((f) => `${f.family} ${f.weight}`).slice(0, 8) }),
+  );
   window.addEventListener('error', (e) => crumb('error', { message: String(e.message).slice(0, 300), at: `${e.filename}:${e.lineno}` }));
   window.addEventListener('unhandledrejection', (e) => {
     const r = e.reason as { message?: unknown } | undefined;

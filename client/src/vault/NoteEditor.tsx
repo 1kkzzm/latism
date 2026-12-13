@@ -131,6 +131,7 @@ export const NoteEditor = memo(function NoteEditor(props: Props) {
       cb.current.onText(ytext.toString());
     });
     provider.on('status', ({ status }: { status: string }) => {
+      crumb(`note socket ${status}`);
       if (status === 'disconnected') cb.current.onStatus('offline');
     });
     provider.on('closed', () => cb.current.onStatus('gone'));
@@ -255,7 +256,9 @@ export const NoteEditor = memo(function NoteEditor(props: Props) {
         }),
       ],
     });
+    crumb('note editor creating');
     const view = new EditorView({ state, parent: host.current! });
+    crumb('note editor created');
     viewRef.current = view;
     props.handle.current = {
       focus: (where) => {
