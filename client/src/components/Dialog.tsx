@@ -87,7 +87,12 @@ function DialogView({ pending, onClose }: { pending: Pending; onClose: (v: strin
           value={value}
           placeholder={pending.placeholder}
           onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && submit()}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter') return;
+            // Closing hands focus back to the opener button; without this the same Enter "clicks" it and reopens the dialog.
+            e.preventDefault();
+            submit();
+          }}
         />
       )}
       <div className="dialog-actions">
