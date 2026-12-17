@@ -806,7 +806,7 @@ export const noteHighlight = HighlightStyle.define([
 export const latexCodeLanguages: LanguageDescription[] = [
   LanguageDescription.of({
     name: 'LaTeX',
-    alias: ['latex', 'tex', 'stex'],
+    alias: ['latex', 'tex', 'stex', 'tikz'],
     extensions: ['tex', 'sty', 'cls'],
     load: async () => new LanguageSupport(latexLanguage),
     support: new LanguageSupport(latexLanguage),

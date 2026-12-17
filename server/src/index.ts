@@ -32,6 +32,7 @@ import { backlinksTo, searchProject } from './search.js';
 import { handleMcp } from './mcp.js';
 import { githubRoutes } from './github.js';
 import { convertNoteToLatex } from './markdownToLatex.js';
+import { renderTikz } from './tikz.js';
 import {
   createSnapshot, deleteSnapshot, diffSnapshotFile, inspectSnapshot, listSnapshots, maybeAutoSnapshot, restoreSnapshot,
 } from './snapshots.js';
@@ -210,6 +211,7 @@ api.use('/projects/:id', async (req, res, next) => {
     const shareViewerAllowed =
       req.method === 'GET' ||
       req.method === 'HEAD' ||
+      (req.method === 'POST' && req.path === '/tikz') ||
       (!unauth && !!userOf(res).email && req.method === 'POST' && (req.path === '/duplicate' || req.path === '/export-latex'));
     if (!shareViewerAllowed) throw new HttpError(403, 'You can only view this project');
     return next();
@@ -217,7 +219,7 @@ api.use('/projects/:id', async (req, res, next) => {
   // Viewers only read. They may still copy the project for themselves, export a note as their own project, and leave it.
   const viewerAllowed =
     req.method === 'GET' ||
-    (req.method === 'POST' && (req.path === '/duplicate' || req.path === '/export-latex' || req.path === '/download-link')) ||
+    (req.method === 'POST' && (req.path === '/duplicate' || req.path === '/export-latex' || req.path === '/download-link' || req.path === '/tikz')) ||
     (req.method === 'DELETE' && req.path === '/members');
   if (!canEdit(role) && !viewerAllowed) throw new HttpError(403, 'You can only view this project');
   next();
@@ -922,6 +924,26 @@ api.get('/projects/:id/links', async (req, res) => {
   if (kindOf(await getProject(id(req))) !== 'vault') throw new HttpError(400, 'Only vaults have note links');
   flushProject(id(req));
   res.json(await collectLinks(id(req)));
+});
+
+async function noteContains(projectId: string, text: string): Promise<boolean> {
+  const needle = text.replace(/\r\n?/g, '\n').trim();
+  if (!needle) return false;
+  flushProject(projectId);
+  for (const f of await listFiles(projectId)) {
+    if (f.type !== 'file' || !/\.(md|markdown)$/i.test(f.path)) continue;
+    const body = await fs.readFile(resolveInProject(projectId, f.path).abs, 'utf8').catch(() => '');
+    if (body.replace(/\r\n?/g, '\n').includes(needle)) return true;
+  }
+  return false;
+}
+
+// A ```tikz block of a note, drawn as SVG (cached by its source).
+api.post('/projects/:id/tikz', async (req, res) => {
+  const source = typeof req.body?.source === 'string' ? req.body.source : '';
+  // Someone who can only view may draw the pictures the notes hold, not run TeX on anything else.
+  if (!canEdit(res.locals.role) && !(await noteContains(id(req), source))) throw new HttpError(403, 'You can only view this project');
+  res.json({ svg: await renderTikz(id(req), source) });
 });
 
 // Text search across a project or vault (case and accents ignored).

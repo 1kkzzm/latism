@@ -258,7 +258,8 @@
 .note-editor .cm-line.cm-md-mathsrc { background: var(--syn-math-bg); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--syn-math-delim) 55%, transparent); padding: 1px 10px; border-radius: 0; }
 
 .cm-md-mermaid,
-.note-reading .mermaid-block {
+.note-reading .mermaid-block,
+.note-reading .tikz-block {
   position: relative;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -266,7 +267,8 @@
   overflow: hidden;
 }
 .cm-md-mermaid { margin: 8px 0; }
-.note-reading .mermaid-block { margin: 0 0 0.9em; }
+.note-reading :is(.mermaid-block, .tikz-block) { margin: 0 0 0.9em; }
+.tikz-image, .note-reading .tikz-image { display: block; margin: 0 auto; max-width: 100%; height: auto; box-shadow: none; }
 .cm-md-mermaid[data-editable='1'] { cursor: pointer; }
 .cm-md-mermaid[data-editable='1']:hover { border-color: var(--line-strong); }
 .cm-md-mermaid-hint {
@@ -316,7 +318,7 @@
   line-height: 1.45;
 }
 .cm-md-mermaid .mermaid-source,
-.note-reading .mermaid-block .mermaid-source {
+.note-reading :is(.mermaid-block, .tikz-block) :is(.mermaid-source, .tikz-source) {
   margin: 0;
   padding: 10px 14px;
   border-radius: 0;
@@ -590,7 +592,7 @@
   .print-note .note-reading tr { break-inside: avoid; }
   .print-note .note-reading pre { overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .print-note .math-block, .print-note .mermaid-diagram { overflow: visible; }
-  .print-note .mermaid-block, .print-note .math-block, .print-note img { break-inside: avoid; }
+  .print-note .tikz-block, .print-note .mermaid-block, .print-note .math-block, .print-note img { break-inside: avoid; }
   .print-note .note-reading h1, .print-note .note-reading h2, .print-note .note-reading h3,
   .print-note .note-reading h4, .print-note .note-reading h5, .print-note .note-reading h6 { break-after: avoid; }
   .print-note .mermaid-block { border-color: #dcddd8; background: #fff; }

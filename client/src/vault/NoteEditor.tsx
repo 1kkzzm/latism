@@ -204,6 +204,7 @@ export const NoteEditor = memo(function NoteEditor(props: Props) {
             assetUrl: (p) => cb.current.preview.assetUrl(p),
             relativeAsset: (h) => cb.current.preview.relativeAsset(h),
             render: (md) => cb.current.preview.render(md),
+            projectId: () => cb.current.preview.projectId?.() ?? null,
           },
           (link) => cb.current.onOpenLink(link),
         ),

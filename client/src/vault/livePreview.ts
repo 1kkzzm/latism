@@ -11,6 +11,7 @@ import {
   renderMermaidSvg,
   type MermaidTheme,
 } from './mermaid';
+import { cachedTikzSvg, renderTikzSvg, tikzErrorText, tikzImage } from './tikz';
 import { crumbOnce } from '../clientLog';
 import { renderPdfPageToCanvas } from '../pdfThumb';
 
@@ -27,6 +28,8 @@ export interface LivePreviewOptions {
   assetUrl: (path: string) => string;
   relativeAsset: (href: string) => string | null;
   render: (markdown: string) => string;
+  /** The vault, for drawing ```tikz blocks on the server; without it they stay code. */
+  projectId?: () => string | null;
 }
 
 // ------------------------------------------------------------ widgets
@@ -247,6 +250,77 @@ class MermaidWidget extends WidgetType {
   }
 }
 
+class TikzWidget extends WidgetType {
+  constructor(readonly source: string, readonly projectId: string, readonly theme: MermaidTheme) {
+    super();
+  }
+  eq(other: TikzWidget) {
+    return other.source === this.source && other.projectId === this.projectId && other.theme === this.theme;
+  }
+  toDOM(view: EditorView) {
+    const wrap = document.createElement('div');
+    wrap.className = 'cm-md-mermaid cm-md-tikz';
+    if (!view.state.readOnly) {
+      wrap.dataset.editable = '1';
+      const hint = document.createElement('span');
+      hint.className = 'cm-md-mermaid-hint';
+      hint.textContent = 'Click to edit';
+      hint.setAttribute('aria-hidden', 'true');
+      wrap.appendChild(hint);
+    }
+    const color = getComputedStyle(view.contentDOM).color;
+    const showSvg = (svg: string) => {
+      const diag = document.createElement('div');
+      diag.className = 'mermaid-diagram';
+      const img = tikzImage(svg, color);
+      img.addEventListener('load', () => view.requestMeasure(), { once: true });
+      diag.appendChild(img);
+      wrap.appendChild(diag);
+    };
+    const cached = cachedTikzSvg(this.projectId, this.source);
+    if (cached !== undefined) {
+      showSvg(cached);
+      return wrap;
+    }
+
+    const status = document.createElement('div');
+    status.className = 'mermaid-status';
+    status.textContent = 'Drawing picture…';
+    wrap.appendChild(status);
+    const ac = new AbortController();
+    mermaidAborts.set(wrap, ac);
+    void renderTikzSvg(this.projectId, this.source)
+      .then((svg) => {
+        if (ac.signal.aborted) return;
+        status.remove();
+        showSvg(svg);
+        view.requestMeasure();
+      })
+      .catch((err) => {
+        if (ac.signal.aborted) return;
+        status.remove();
+        const errEl = document.createElement('div');
+        errEl.className = 'mermaid-error';
+        errEl.textContent = tikzErrorText(err);
+        const pre = document.createElement('pre');
+        pre.className = 'mermaid-source';
+        const codeEl = document.createElement('code');
+        codeEl.textContent = this.source;
+        pre.appendChild(codeEl);
+        wrap.append(errEl, pre);
+        view.requestMeasure();
+      });
+    return wrap;
+  }
+  destroy(dom: HTMLElement) {
+    mermaidAborts.get(dom)?.abort();
+    mermaidAborts.delete(dom);
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
 class BulletWidget extends WidgetType {
   eq() {
     return true;
@@ -382,8 +456,9 @@ function buildRange(
           const info = node.node.getChild('CodeInfo');
           const lang = info ? doc.sliceString(info.from, info.to).trim().split(/\s+/)[0]?.toLowerCase() : '';
           const marks = node.node.getChildren('CodeMark');
+          const tikzProject = lang === 'tikz' ? (opts.projectId?.() ?? null) : null;
           if (
-            lang === 'mermaid' &&
+            (lang === 'mermaid' || tikzProject) &&
             marks.length >= 2 &&
             el > sl + 1 &&
             doc.sliceString(from, node.from).trim() === ''
@@ -394,7 +469,9 @@ function buildRange(
               code.push({ from, to });
               out.push(
                 Decoration.replace({
-                  widget: new MermaidWidget(source, currentMermaidTheme()),
+                  widget: tikzProject
+                    ? new TikzWidget(source, tikzProject, currentMermaidTheme())
+                    : new MermaidWidget(source, currentMermaidTheme()),
                   block: true,
                 }).range(from, to),
               );

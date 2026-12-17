@@ -382,6 +382,8 @@ export const api = {
     request<{ from: string; to: string; relinked?: number }>(`${p(id)}/rename`, json('POST', { from, to })),
   deleteFile: (id: string, path: string) =>
     request<void>(`${p(id)}/files?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
+  /** SVG of a ```tikz block, drawn by TeX on the server. */
+  tikz: (id: string, source: string) => request<{ svg: string }>(`${p(id)}/tikz`, json('POST', { source })),
   links: (id: string) => request<Record<string, NoteLink[]>>(`${p(id)}/links`),
   symbols: (id: string) => request<ProjectSymbolsResponse>(`${p(id)}/symbols`),
   bibLookup: (id: string, query: string) =>

@@ -28,6 +28,7 @@ import { QuickSwitcher } from '../vault/QuickSwitcher';
 import { VaultGuide } from '../vault/VaultGuide';
 import type { LinkClick } from '../vault/livePreview';
 import { hydrateMermaidBlocks } from '../vault/mermaid';
+import { hydrateTikzBlocks } from '../vault/tikz';
 import {
   buildLinkResolver, dirOf, headingsOf, isImage, isNote, isPdf, newNotePath, noteName, parsePdfPageHeading, resolveRelative,
 } from '../vault/links';
@@ -639,6 +640,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
     () => ({
       resolve,
       assetUrl: (p: string) => rawUrl(projectId, p),
+      projectId: () => projectId,
       relativeAsset: (href: string) => {
         const rel = activeRef.current ? resolveRelative(href, activeRef.current) : null;
         return rel && fileSetRef.current.has(rel) ? rel : null;
@@ -758,6 +760,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
       images.forEach((img) => img.removeAttribute('loading'));
       await Promise.all([
         hydrateMermaidBlocks(article, 'light'),
+        hydrateTikzBlocks(article, projectId),
         document.fonts.ready,
         ...images.map((img) =>
           img.complete
@@ -794,8 +797,9 @@ export function VaultPage({ projectId }: { projectId: string }) {
     if (mode !== 'read' || !html || !readingRef.current) return;
     const ac = new AbortController();
     void hydrateMermaidBlocks(readingRef.current, appearance, ac.signal);
+    void hydrateTikzBlocks(readingRef.current, projectId, ac.signal);
     return () => ac.abort();
-  }, [mode, html, appearance]);
+  }, [mode, html, appearance, projectId]);
 
   const onReadingClick = (e: React.MouseEvent) => {
     const a = (e.target as HTMLElement).closest('a');

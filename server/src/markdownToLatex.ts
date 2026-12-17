@@ -3,6 +3,7 @@
  * (`main.tex` + copied image assets) ready for pdfLaTeX compilation.
  */
 import path from 'node:path';
+import { splitTikz, TIKZ_PREAMBLE } from './tikz.js';
 
 export interface ExportToLatexInput {
   title: string;
@@ -79,6 +80,7 @@ export async function convertNoteToLatex(input: ExportToLatexInput): Promise<Exp
 
   let usesListings = false;
   let usesUlem = false;
+  const tikzPreamble = new Set<string>();
   const assets: { path: string; data: Buffer }[] = [];
   const copiedByVaultPath = new Map<string, string>();
   const usedNames = new Set<string>();
@@ -201,6 +203,12 @@ export async function convertNoteToLatex(input: ExportToLatexInput): Promise<Exp
       }
       if (i < lines.length) i++;
       const code = codeLines.join('\n');
+      if (fence[1].trim().split(/\s+/)[0]?.toLowerCase() === 'tikz') {
+        const pic = splitTikz(code);
+        for (const line of [...TIKZ_PREAMBLE, ...pic.preamble.split('\n')]) if (line.trim()) tikzPreamble.add(line.trim());
+        body.push('\\begin{center}', pic.body, '\\end{center}', '');
+        continue;
+      }
       const asciiOnly = /^[\x00-\x7f]*$/.test(code);
       if (asciiOnly && !code.includes('\\end{lstlisting}')) {
         usesListings = true;
@@ -392,6 +400,7 @@ export async function convertNoteToLatex(input: ExportToLatexInput): Promise<Exp
     '\\usepackage{booktabs}',
     '\\usepackage{graphicx}',
     ...(usesUlem ? ['\\usepackage[normalem]{ulem}'] : []),
+    ...tikzPreamble,
     ...(usesListings
       ? ['\\usepackage{listings}', '\\lstset{basicstyle=\\ttfamily\\small,breaklines=true,frame=single}']
       : []),

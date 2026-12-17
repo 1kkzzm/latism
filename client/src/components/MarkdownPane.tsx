@@ -6,6 +6,7 @@ import { NoteEditor, type NoteEditorHandle, type SyncStatus } from '../vault/Not
 import { buildLinkResolver, resolveRelative } from '../vault/links';
 import type { LinkClick } from '../vault/livePreview';
 import { hydrateMermaidBlocks } from '../vault/mermaid';
+import { hydrateTikzBlocks } from '../vault/tikz';
 import { renderNote } from '../vault/render';
 import '../vault/vault.css';
 
@@ -67,6 +68,7 @@ export const MarkdownPane = memo(function MarkdownPane({
     () => ({
       resolve,
       assetUrl: (p: string) => rawUrl(projectId, p),
+      projectId: () => projectId,
       relativeAsset: (href: string) => {
         const rel = resolveRelative(href, pathRef.current);
         return rel && fileSetRef.current.has(rel) ? rel : null;
@@ -142,8 +144,9 @@ export const MarkdownPane = memo(function MarkdownPane({
     if (mode !== 'read' || !html || !readingRef.current) return;
     const ac = new AbortController();
     void hydrateMermaidBlocks(readingRef.current, appearance, ac.signal);
+    void hydrateTikzBlocks(readingRef.current, projectId, ac.signal);
     return () => ac.abort();
-  }, [mode, html, appearance]);
+  }, [mode, html, appearance, projectId]);
 
   return (
     <div className="md-pane-scroll" ref={scroller}>

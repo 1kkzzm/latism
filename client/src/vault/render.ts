@@ -168,6 +168,10 @@ function createParser(ctx: RenderContext): MarkdownIt {
       const lineAttr = token.map ? ` data-line="${token.map[0] + 1}"` : '';
       return `<div class="mermaid-block"${lineAttr}><pre class="mermaid-source"><code>${escapeHtml(token.content)}</code></pre></div>\n`;
     }
+    if (lang === 'tikz') {
+      const lineAttr = token.map ? ` data-line="${token.map[0] + 1}"` : '';
+      return `<div class="tikz-block"${lineAttr}><pre class="tikz-source"><code>${escapeHtml(token.content)}</code></pre></div>\n`;
+    }
     return defaultFence(tokens, idx, options, env, self);
   };
 

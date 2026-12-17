@@ -469,6 +469,8 @@ export class Semaphore {
 
 const compileSemaphore = new Semaphore(TEX_MAX_CONCURRENT);
 export const getCompileQueueStats = () => compileSemaphore.stats();
+/** Runs other TeX work (TikZ pictures) within the same limit on concurrent compiles. */
+export const runInCompileSlot = <T>(fn: () => Promise<T>): Promise<T> => compileSemaphore.run(fn);
 
 interface QueuedCompile {
   quick: boolean;
