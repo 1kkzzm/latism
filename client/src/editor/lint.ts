@@ -157,6 +157,8 @@ const TEXTBOX_CMDS = new Set([
 const RAW_ARG_COUNTS: Record<string, number> = {
   url: 1, nolinkurl: 1, path: 1, href: 1,
   label: 1, ref: 1, eqref: 1, autoref: 1, cref: 1, Cref: 1, pageref: 1, nameref: 1, hyperref: 1,
+  subref: 1, vref: 1, Vref: 1, vpageref: 1, cpageref: 1, Cpageref: 1,
+  crefrange: 2, Crefrange: 2, cpagerefrange: 2, Cpagerefrange: 2,
   cite: 1, citep: 1, citet: 1, parencite: 1, textcite: 1, autocite: 1, nocite: 1, citeauthor: 1, citeyear: 1,
   citealp: 1, citealt: 1, footcite: 1, fullcite: 1,
   includegraphics: 1, graphicspath: 1, input: 1, include: 1, includeonly: 1, subfile: 1,
@@ -476,11 +478,21 @@ function suggestEnv(name: string): string | null {
   return null;
 }
 
+function normalizeProjectPath(path: string): string {
+  const parts: string[] = [];
+  for (const part of path.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..' && parts.length && parts[parts.length - 1] !== '..') parts.pop();
+    else parts.push(part);
+  }
+  return parts.join('/');
+}
+
 function resolveTexInput(arg: string, fileDir: string, fileSet: Set<string>): boolean {
   const clean = arg.trim().replace(/^\.\//, '');
   if (!clean) return true;
   const bases = [clean, ...(fileDir ? [`${fileDir}/${clean}`] : [])];
-  for (const b of bases) {
+  for (const b of bases.map(normalizeProjectPath)) {
     if (fileSet.has(b) || fileSet.has(`${b}.tex`)) return true;
   }
   return false;
@@ -490,7 +502,7 @@ function resolveBibFile(arg: string, fileDir: string, fileSet: Set<string>): boo
   const clean = arg.trim().replace(/^\.\//, '');
   if (!clean) return true;
   const bases = [clean, ...(fileDir ? [`${fileDir}/${clean}`] : [])];
-  for (const b of bases) {
+  for (const b of bases.map(normalizeProjectPath)) {
     if (fileSet.has(b) || fileSet.has(`${b}.bib`)) return true;
   }
   return false;
@@ -509,8 +521,9 @@ function resolveImageTarget(
   if (!clean) return true;
   const prefixes = ['', ...(fileDir ? [`${fileDir}/`] : []), ...graphicsPaths, 'images/', 'figures/'];
   for (const prefix of prefixes) {
+    const target = normalizeProjectPath(prefix + clean).toLowerCase();
     for (const ext of IMAGE_EXTS) {
-      if (fileSetLower.has(`${prefix}${clean}${ext}`.toLowerCase())) return true;
+      if (fileSetLower.has(target + ext)) return true;
     }
   }
   const base = clean.split('/').pop()!.toLowerCase();
@@ -628,6 +641,9 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
   const hasAmsmath = prescan.packages.has('amsmath') || prescan.packages.has('mathtools');
   // The underscore package makes "_" print as itself in text.
   const textUnderscoreOk = prescan.packages.has('underscore');
+  // Infer path and figure key arguments for custom macros, keeping captions as prose.
+  const macroArg = /\s*(?:\*\s*)?(?:\[[^\]]*\]\s*)?\{([^{}\n]+)\}/y;
+  const delimitedUrl = /[ \t]*([^\s{\\])[^\n]*?\1/y;
 
   const pushDiag = (
     level: CompileEntry['level'],
@@ -1017,6 +1033,15 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
       const cmd = text.slice(i + 1, j);
       const cmdEnd = j;
 
+      // The url package also accepts delimiters, e.g. \path|fig_dir/plot_1.png|.
+      if (cmd === 'path' || cmd === 'url' || cmd === 'nolinkurl') {
+        delimitedUrl.lastIndex = cmdEnd;
+        if (delimitedUrl.test(text)) {
+          i = delimitedUrl.lastIndex;
+          continue;
+        }
+      }
+
       // Inline \verb / \verb*
       if (cmd === 'verb') {
         let p = cmdEnd;
@@ -1089,6 +1114,7 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
         !inRawOrDef() &&
         !cmd.includes('@') &&
         !CORE_COMMANDS.has(cmd) &&
+        !Object.hasOwn(RAW_ARG_COUNTS, cmd) &&
         !knownCustomCmds.has(cmd) &&
         !(cursorPos === cmdEnd && isPrefixOfKnown(cmd))
       ) {
@@ -1319,9 +1345,7 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
               return -1;
             })();
 
-            if (matchIdx === envStack.length - 1) {
-              closeFrame(envStack.pop()!);
-            } else if (matchIdx !== -1) {
+            if (matchIdx !== -1) {
               while (envStack.length - 1 > matchIdx) {
                 const unclosedEnv = envStack.pop()!;
                 closeFrame(unclosedEnv);
@@ -1553,7 +1577,7 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
       } else if (cmd === 'newtheorem') {
         pendingArgQueue = ['raw', 'raw'];
         pendingAllowOpt = true;
-      } else if (RAW_ARG_COUNTS[cmd]) {
+      } else if (Object.hasOwn(RAW_ARG_COUNTS, cmd)) {
         const kind = URL_RAW_CMDS.has(cmd) ? 'url-raw' : 'raw';
         pendingArgQueue = Array.from({ length: RAW_ARG_COUNTS[cmd] }, () => kind);
         pendingAllowOpt = true;
@@ -1567,6 +1591,13 @@ export function lintLatex(text: string, opts: LintLatexOptions): LiveDiagnostic[
         pendingSkipNextCmdForDef = true;
         pendingArgQueue = [];
         pendingAllowOpt = false;
+      } else if (!CORE_COMMANDS.has(cmd) && !inRawOrDef()) {
+        macroArg.lastIndex = cmdEnd;
+        const arg = macroArg.exec(text)?.[1].trim();
+        if (arg && /^(?:fig(?:ure)?:\S+|\S+\/\S+|.+\.(?:png|jpe?g|pdf|svg|eps|tex|bib))$/i.test(arg)) {
+          pendingArgQueue = ['raw'];
+          pendingAllowOpt = true;
+        }
       }
 
       i = cmdEnd;

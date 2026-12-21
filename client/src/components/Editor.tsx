@@ -291,8 +291,10 @@ export const Editor = memo(function Editor(props: Props) {
     const filePath = cb.current.filePath;
     const cursorPos = selection.main.head;
     let live: LiveDiagnostic[] = [];
-    if (settingsRef.current.liveLint) {
-      if (/\.tex$/i.test(filePath)) {
+    suppressedCursorRef.current = null;
+    // A linter bug must only cost the squiggles, never the whole page.
+    try {
+      if (settingsRef.current.liveLint && /\.tex$/i.test(filePath)) {
         live = lintLatex(text, {
           filePath,
           symbols: cb.current.symbols(),
@@ -301,14 +303,12 @@ export const Editor = memo(function Editor(props: Props) {
         });
         const sliceBefore = doc.sliceString(Math.max(0, cursorPos - 32), cursorPos);
         suppressedCursorRef.current = /\\[a-zA-Z@]+$/.test(sliceBefore) ? cursorPos : null;
-      } else if (/\.bib$/i.test(filePath)) {
+      } else if (settingsRef.current.liveLint && /\.bib$/i.test(filePath)) {
         live = lintBib(text, filePath);
-        suppressedCursorRef.current = null;
-      } else {
-        suppressedCursorRef.current = null;
       }
-    } else {
-      suppressedCursorRef.current = null;
+    } catch (e) {
+      console.error('Live lint failed', e);
+      live = [];
     }
     const { cm, entries } = mergeDiagnostics(doc, live, compileTrackedRef.current, !!cb.current.readOnly, (v) =>
       runLiveLintRef.current(v),
