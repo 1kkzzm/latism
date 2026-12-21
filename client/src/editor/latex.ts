@@ -4,6 +4,7 @@
  * and formatting shortcuts.
  */
 import type { CitationDetail, LabelDetail, OutlineItem } from '../api';
+import type { TexDefs } from './texdefs';
 import {
   autocompletion, snippet, snippetCompletion, type Completion, type CompletionContext, type CompletionResult,
 } from '@codemirror/autocomplete';
@@ -216,6 +217,7 @@ export interface ProjectSymbols {
   labelDetails?: Record<string, LabelDetail>;
   citationDetails?: Record<string, CitationDetail>;
   outline?: OutlineItem[];
+  defs?: TexDefs;
   files: string[];
 }
 

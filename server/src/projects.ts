@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { customAlphabet } from 'nanoid';
 import { PROJECTS_DIR, TEMPLATES_DIR } from './config.js';
+import { analyzeDefs, extractDefs, type RawDefs, type TexDefs } from '../../client/src/editor/texdefs.js';
 
 export type Engine = 'pdflatex' | 'xelatex' | 'lualatex';
 export const ENGINES: Engine[] = ['pdflatex', 'xelatex', 'lualatex'];
@@ -501,6 +502,8 @@ export interface ProjectSymbols {
   labelDetails: Record<string, LabelDetail>;
   citationDetails: Record<string, CitationDetail>;
   outline?: OutlineItem[];
+  /** What the project's macros and environments do with their arguments, for the live linter. */
+  defs: TexDefs;
 }
 
 const OUTLINE_LEVELS: Record<string, number> = {
@@ -642,10 +645,12 @@ export async function collectSymbols(id: string): Promise<ProjectSymbols> {
   const labelDetails: Record<string, LabelDetail> = {};
   const citationDetails: Record<string, CitationDetail> = {};
   const texClean = new Map<string, string>();
+  const rawDefs: RawDefs = { macros: [], envs: [] };
   for (const f of files) {
     const lower = f.path.toLowerCase();
     const isTex = lower.endsWith('.tex');
-    const isTexLike = isTex || lower.endsWith('.sty') || lower.endsWith('.cls');
+    // A .bbl (bibliography already built, e.g. from an Overleaf export) lists \bibitem keys like a .tex.
+    const isTexLike = isTex || lower.endsWith('.sty') || lower.endsWith('.cls') || lower.endsWith('.bbl');
     if (!isTexLike && !lower.endsWith('.bib')) continue;
     if ((f.size ?? 0) > 5 * 1024 * 1024) continue;
     const text = await fs.readFile(path.join(filesRoot(id), f.path), 'utf8');
@@ -653,13 +658,20 @@ export async function collectSymbols(id: string): Promise<ProjectSymbols> {
       const clean = stripTexCommentsPreserveLines(text);
       if (isTex) texClean.set(f.path, clean);
       const lines = text.split(/\r?\n/);
-      for (const m of clean.matchAll(/\\label\{([^}]+)\}/g)) {
-        const key = m[1];
+      // \label{key}, and label=key in options (\begin{lstlisting}[label=lst:a], tcolorbox, ...).
+      for (const m of clean.matchAll(/\\label\{([^}]+)\}|(?:^|[[,\s])label\s*=\s*\{?([^,\]}\s]+)/g)) {
+        const key = m[1] ?? m[2];
         labels.add(key);
         if (!labelDetails[key] && m.index !== undefined) {
           const line = lineNumberAt(clean, m.index);
           labelDetails[key] = { file: f.path, line, context: labelContextSnippet(lines, line) };
         }
+      }
+      if (!lower.endsWith('.bbl')) {
+        const defs = extractDefs(clean);
+        rawDefs.macros.push(...defs.macros);
+        rawDefs.envs.push(...defs.envs);
+        for (const def of defs.macros) if (/^[a-zA-Z@]+$/.test(def.name)) commands.add(def.name);
       }
       for (const m of clean.matchAll(/\\bibitem(?:\[[^\]]*\])?\{([^}]+)\}([^\n]*)/g)) {
         const key = m[1];
@@ -755,6 +767,7 @@ export async function collectSymbols(id: string): Promise<ProjectSymbols> {
     labelDetails,
     citationDetails,
     ...(outline.length > 0 ? { outline } : {}),
+    defs: analyzeDefs(rawDefs),
   };
 }
 

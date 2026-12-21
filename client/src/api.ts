@@ -1,3 +1,5 @@
+import type { TexDefs } from './editor/texdefs';
+
 export type Engine = 'pdflatex' | 'xelatex' | 'lualatex';
 /** A LaTeX project, or a vault of linked Markdown notes. */
 export type ProjectKind = 'latex' | 'vault';
@@ -258,6 +260,8 @@ export interface ProjectSymbolsResponse {
   labelDetails?: Record<string, LabelDetail>;
   citationDetails?: Record<string, CitationDetail>;
   outline?: OutlineItem[];
+  /** What the project's own macros and environments do with their arguments. */
+  defs?: TexDefs;
 }
 
 export interface SnapshotMeta {

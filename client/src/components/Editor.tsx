@@ -15,7 +15,7 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { languages } from '@codemirror/language-data';
 import { closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
-import { lintGutter, lintKeymap, setDiagnostics, type Action, type Diagnostic } from '@codemirror/lint';
+import { forEachDiagnostic, lintGutter, lintKeymap, setDiagnostics, type Action, type Diagnostic } from '@codemirror/lint';
 import type { CompileEntry } from '../api';
 import { getProjectShareToken, wsUrl } from '../api';
 import { latexCompletion, latexLanguage, latexLanguageData, formattingKeymap, type ProjectSymbols } from '../editor/latex';
@@ -191,6 +191,20 @@ function toQuickFixActions(fix: QuickFix | undefined, onReLint: (view: EditorVie
   ];
 }
 
+const diagnosticKey = (from: number, to: number, d: Diagnostic) => `${from}:${to}:${d.severity}:${d.message}`;
+
+/** True when the editor already shows exactly these diagnostics, so dispatching them again would only redraw. */
+function showsDiagnostics(state: EditorState, next: Diagnostic[]): boolean {
+  const shown: string[] = [];
+  forEachDiagnostic(state, (d, from, to) => shown.push(diagnosticKey(from, to, d)));
+  if (shown.length !== next.length) return false;
+  const want = next.map((d) => diagnosticKey(d.from, d.to, d)).sort();
+  shown.sort();
+  return shown.every((k, i) => k === want[i]);
+}
+
+const entriesKey = (entries: CompileEntry[]) => entries.map((e) => `${e.level}|${e.file}|${e.line}|${e.message}`).join('\n');
+
 function mergeDiagnostics(
   doc: EditorState['doc'],
   live: LiveDiagnostic[],
@@ -273,6 +287,8 @@ export const Editor = memo(function Editor(props: Props) {
   const compileTrackedRef = useRef<TrackedCompile[]>([]);
   const prevDiagRef = useRef<{ diagnostics: CompileEntry[]; synced: boolean }>({ diagnostics: [], synced: false });
   const suppressedCursorRef = useRef<number | null>(null);
+  // The issues last reported to the page: re-reporting the same list would re-render the whole workspace.
+  const reportedEntriesRef = useRef<string | null>(null);
   const restoredKeyRef = useRef<string | null>(null);
   const [synced, setSynced] = useState(false);
   const settings = useSettings();
@@ -313,8 +329,12 @@ export const Editor = memo(function Editor(props: Props) {
     const { cm, entries } = mergeDiagnostics(doc, live, compileTrackedRef.current, !!cb.current.readOnly, (v) =>
       runLiveLintRef.current(v),
     );
-    view.dispatch(setDiagnostics(view.state, cm));
-    cb.current.onLiveDiagnostics?.(entries);
+    if (!showsDiagnostics(view.state, cm)) view.dispatch(setDiagnostics(view.state, cm));
+    const key = entriesKey(entries);
+    if (key !== reportedEntriesRef.current) {
+      reportedEntriesRef.current = key;
+      cb.current.onLiveDiagnostics?.(entries);
+    }
   };
 
   useEffect(() => {
@@ -322,6 +342,7 @@ export const Editor = memo(function Editor(props: Props) {
     compileTrackedRef.current = [];
     prevDiagRef.current = { diagnostics: [], synced: false };
     suppressedCursorRef.current = null;
+    reportedEntriesRef.current = null;
     restoredKeyRef.current = null;
     const stateKey = `${props.projectId}:${props.filePath}`;
     const ydoc = new Y.Doc();
