@@ -948,6 +948,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
             aria-label="Notes"
           >
             <FileTree
+              projectId={projectId}
               notes
               title={project.name}
               files={files}

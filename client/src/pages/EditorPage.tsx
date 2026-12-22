@@ -1070,6 +1070,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
       <div className={`workspace ${narrow ? `narrow view-${view}` : ''}`} ref={body}>
         <aside className="sidebar" style={narrow ? undefined : sidebarOpen ? { width: sidebarW } : { display: 'none' }} aria-label="Project files">
           <FileTree
+            projectId={projectId}
             files={files}
             mainFile={project.mainFile}
             activeFile={activeFile}

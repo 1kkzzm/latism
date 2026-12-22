@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import type { FileEntry } from '../api';
+import { rawDownloadUrl, type FileEntry } from '../api';
 import type { PresenceUser } from '../useProjectEvents';
 import { Icon, type IconName } from './Icon';
 import { Slug, type Severity } from './Marks';
@@ -59,6 +59,7 @@ export function fileIconMeta(name: string): { icon: IconName; kind: FileKind } {
 }
 
 interface Props {
+  projectId: string;
   files: FileEntry[];
   mainFile: string;
   activeFile: string | null;
@@ -70,7 +71,7 @@ interface Props {
   onMove: (from: string, toDir: string) => void;
   onDelete: (path: string) => void;
   onSetMain: (path: string) => void;
-  /** View-only access: browse and open files, nothing else. */
+  /** View-only access: browse, open and download files, nothing else. */
   readOnly?: boolean;
   /** Worst problem per file from the last compile, drawn as an overfull slug. */
   issues?: Record<string, Severity>;
@@ -186,11 +187,12 @@ export const FileTree = memo(function FileTree(props: Props) {
   };
 
   const openContext = (e: React.MouseEvent, entry: FileEntry | null) => {
-    if (props.readOnly) return;
+    // Someone who can only view can still download a file.
+    if (props.readOnly && entry?.type !== 'file') return;
     e.preventDefault();
     e.stopPropagation();
     if (entry) setSelected(entry.path);
-    const height = matchMedia('(pointer: coarse)').matches ? 300 : 220;
+    const height = matchMedia('(pointer: coarse)').matches ? 340 : 250;
     const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 216));
     const y = Math.max(8, Math.min(e.clientY, window.innerHeight - height));
     setCtxMenu({ x, y, entry });
@@ -307,7 +309,7 @@ export const FileTree = memo(function FileTree(props: Props) {
               ))}
             </span>
           )}
-          {!props.readOnly && (
+          {(!props.readOnly || node.type === 'file') && (
             // Touch screens only: Safari on iPhone and iPad has no long-press context menu.
             <button
               type="button"
@@ -390,51 +392,63 @@ export const FileTree = memo(function FileTree(props: Props) {
       </div>
       {ctxMenu && (
         <div className="ctx-menu" role="menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} onPointerDown={(e) => e.stopPropagation()}>
-          <button
-            className="menu-item"
-            role="menuitem"
-            onClick={() => {
-              const dir = dirOfEntry(ctxMenu.entry);
-              setCtxMenu(null);
-              props.onCreate('file', dir);
-            }}
-          >
-            <span className="menu-item-lead">
-              <Icon name="filePlus" size={14} />
-              {props.notes ? 'New note' : 'New file'}
-            </span>
-          </button>
-          <button
-            className="menu-item"
-            role="menuitem"
-            onClick={() => {
-              const dir = dirOfEntry(ctxMenu.entry);
-              setCtxMenu(null);
-              props.onCreate('folder', dir);
-            }}
-          >
-            <span className="menu-item-lead">
-              <Icon name="folderPlus" size={14} />
-              New folder
-            </span>
-          </button>
-          <button
-            className="menu-item"
-            role="menuitem"
-            onClick={() => {
-              const dir = dirOfEntry(ctxMenu.entry);
-              setCtxMenu(null);
-              triggerUpload(dir);
-            }}
-          >
-            <span className="menu-item-lead">
-              <Icon name="upload" size={14} />
-              Upload files…
-            </span>
-          </button>
-          {ctxMenu.entry && (
+          {!props.readOnly && (
             <>
-              <div className="ctx-sep" role="separator" />
+              <button
+                className="menu-item"
+                role="menuitem"
+                onClick={() => {
+                  const dir = dirOfEntry(ctxMenu.entry);
+                  setCtxMenu(null);
+                  props.onCreate('file', dir);
+                }}
+              >
+                <span className="menu-item-lead">
+                  <Icon name="filePlus" size={14} />
+                  {props.notes ? 'New note' : 'New file'}
+                </span>
+              </button>
+              <button
+                className="menu-item"
+                role="menuitem"
+                onClick={() => {
+                  const dir = dirOfEntry(ctxMenu.entry);
+                  setCtxMenu(null);
+                  props.onCreate('folder', dir);
+                }}
+              >
+                <span className="menu-item-lead">
+                  <Icon name="folderPlus" size={14} />
+                  New folder
+                </span>
+              </button>
+              <button
+                className="menu-item"
+                role="menuitem"
+                onClick={() => {
+                  const dir = dirOfEntry(ctxMenu.entry);
+                  setCtxMenu(null);
+                  triggerUpload(dir);
+                }}
+              >
+                <span className="menu-item-lead">
+                  <Icon name="upload" size={14} />
+                  Upload files…
+                </span>
+              </button>
+              {ctxMenu.entry && <div className="ctx-sep" role="separator" />}
+            </>
+          )}
+          {ctxMenu.entry?.type === 'file' && (
+            <a className="menu-item" role="menuitem" href={rawDownloadUrl(props.projectId, ctxMenu.entry.path)} download onClick={() => setCtxMenu(null)}>
+              <span className="menu-item-lead">
+                <Icon name="download" size={14} />
+                Download
+              </span>
+            </a>
+          )}
+          {ctxMenu.entry && !props.readOnly && (
+            <>
               <button
                 className="menu-item"
                 role="menuitem"
