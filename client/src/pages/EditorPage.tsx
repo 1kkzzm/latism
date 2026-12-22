@@ -21,7 +21,7 @@ import { NoteDisplayControl } from '../components/NoteDisplay';
 import { Menu, MENU_SEPARATOR } from '../components/Menu';
 import { setAppearance, useAppearance } from '../appearance';
 import { copyText, ShareByEmailDialog, ShareDialog } from '../components/Share';
-import { AppearanceToggle, Slug, Wordmark, type Severity } from '../components/Marks';
+import { Slug, Wordmark, type Severity } from '../components/Marks';
 import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
 import { AgentChips } from '../components/AgentChips';
 import { GitHubDialog } from '../components/GitHub';
@@ -330,6 +330,10 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const runCompileRef = useRef(runCompile);
   runCompileRef.current = runCompile;
   const compile = useCallback(() => runCompile(false), [runCompile]);
+  const clearCacheAndCompile = async () => {
+    await api.clearCache(projectId).catch(fail);
+    void compile();
+  };
   const quickCompile = useCallback(() => runCompile(true), [runCompile]);
 
   const autoTimer = useRef<number | undefined>(undefined);
@@ -788,97 +792,88 @@ export function EditorPage({ projectId }: { projectId: string }) {
   }, [dialog, projectId, refreshSymbols, toast, fail]);
 
   const me = displayName(user);
-  const statusLabel = result
-    ? result.status === 'success' && result.settled === false
-      ? 'Quick preview'
-      : { success: 'Compiled', error: 'Compiled with errors', failure: 'Failed', timeout: 'Timed out' }[result.status]
-    : null;
-  const statusTitle =
-    result?.status === 'success' && result.settled === false
-      ? `${result.mainFile} · Quick 1-pass preview (${(result.durationMs / 1000).toFixed(2)}s). Click Compile to update references & contents.`
-      : result
-        ? `${result.mainFile} (${(result.durationMs / 1000).toFixed(2)}s)`
-        : undefined;
 
-  const pdfToolbarStart = useMemo(
-    () => (
-      <>
-        {editable && (
-          <>
-            <button
-              className="btn-small btn-primary compile-btn"
-              onClick={compile}
-              disabled={!!compiling}
-              title={activeFile && /\.tex$/i.test(activeFile) ? `Compile ${activeFile} (Ctrl+S for quick pass)` : 'Compile (Ctrl+S)'}
-            >
-              {compiling ? <span className="spinner" aria-hidden="true" /> : <Icon name="play" size={13} />}
-              {compiling ? 'Compiling…' : 'Compile'}
-            </button>
-            <select
-              className="select select-small engine-select"
-              value={project?.engine ?? 'pdflatex'}
-              onChange={(e) => void updateProject({ engine: e.target.value as Engine })}
-              aria-label="Compiler"
-              title="Compiler"
-            >
-              {(Object.keys(ENGINE_LABEL) as Engine[]).map((e) => (
-                <option key={e} value={e}>{ENGINE_LABEL[e]}</option>
-              ))}
-            </select>
-          </>
-        )}
-        <button
-          className={`btn-small ${showLog ? 'active' : ''}`}
-          aria-pressed={showLog}
-          onClick={() => setShowLog((s) => !s)}
-          title="Errors, warnings and the raw log"
-        >
-          <Icon name="list" size={14} />
-          Log
-          {errorCount > 0 && (
-            <span className="count count-error" aria-label={`${errorCount} errors`}>
-              <Slug level="error" />
-              {errorCount}
-            </span>
-          )}
-          {warningCount > 0 && (
-            <span className="count" aria-label={`${warningCount} warnings`}>
-              <Slug level="warning" />
-              {warningCount}
-            </span>
-          )}
-        </button>
-        {editable && (
-          <button
-            type="button"
-            className={`btn-small auto-toggle ${autoCompile ? 'active' : ''}`}
-            aria-pressed={autoCompile}
-            onClick={() => setAutoCompile(!autoCompile)}
-            title="Automatically run a quick compile 2 seconds after you stop typing"
-          >
-            <span className="auto-dot" aria-hidden="true" />
-            Auto
-          </button>
-        )}
-        <span role="status" className="compile-status">
-          {compiling && compiling !== me ? (
-            <span className="muted small">{compiling} is compiling…</span>
-          ) : (
-            result && !compiling && (
-              <span className={`status-pill status-${result.status}`} title={statusTitle}>
-                {statusLabel}
-                {compiledFile && project && compiledFile !== project.mainFile ? ` · ${compiledFile.split('/').pop()}` : ''}
-              </span>
-            )
-          )}
-        </span>
-      </>
-    ),
-    [
-      editable, compile, compiling, activeFile, project, updateProject, showLog,
-      errorCount, warningCount, autoCompile, setAutoCompile, me, result, statusTitle, statusLabel, compiledFile,
-    ],
+  // Compile and its settings: one button and one menu, wherever it stands (PDF toolbar, or the tab row when narrow).
+  const compileControl = editable && (
+    <div className="compile-split">
+      <button
+        className="btn-small btn-primary compile-btn"
+        onClick={async () => {
+          await compile();
+          if (narrow) setView('pdf');
+        }}
+        disabled={!!compiling}
+        title={`Compile ${activeFile && /\.tex$/i.test(activeFile) ? activeFile : 'the document'} with ${ENGINE_LABEL[project?.engine ?? 'pdflatex']} (Ctrl+S for a quick pass)`}
+      >
+        {compiling ? <span className="spinner" aria-hidden="true" /> : <Icon name="play" size={13} />}
+        Compile
+      </button>
+      <Menu
+        className="btn-small btn-primary compile-more"
+        listClassName={narrow ? undefined : 'menu-from-left'}
+        buttonLabel="Compile settings"
+        title="Compiler and automatic compile"
+        label={<Icon name="chevronDown" size={14} />}
+        items={[
+          ...(Object.keys(ENGINE_LABEL) as Engine[]).map((e) => ({
+            label: ENGINE_LABEL[e],
+            checked: (project?.engine ?? 'pdflatex') === e,
+            onSelect: () => void updateProject({ engine: e }),
+          })),
+          MENU_SEPARATOR,
+          { label: 'Compile while typing', checked: autoCompile, onSelect: () => setAutoCompile(!autoCompile) },
+          MENU_SEPARATOR,
+          { label: 'Clear cache and compile', onSelect: () => void clearCacheAndCompile() },
+        ]}
+      />
+    </div>
   );
+
+  const statusText = !result
+    ? ''
+    : result.status === 'success'
+      ? result.settled === false ? 'Quick preview' : 'Compiled'
+      : { error: 'Compiled with errors', failure: 'Failed', timeout: 'Timed out' }[result.status];
+  const notMainPdf = compiledFile && project && compiledFile !== project.mainFile ? compiledFile : null;
+  const pdfToolbarStart = (
+    <>
+      {!narrow && compileControl}
+      <button
+        className={`btn-small log-btn ${showLog ? 'active' : ''}`}
+        aria-pressed={showLog}
+        onClick={() => setShowLog((v) => !v)}
+        title="Errors, warnings and the raw log"
+      >
+        {errorCount + warningCount === 0 && <Icon name="list" size={14} />}
+        <span className="log-btn-label">Log</span>
+        {errorCount > 0 && (
+          <span className="count count-error" aria-label={`${errorCount} errors`}>
+            <Slug level="error" />
+            {errorCount}
+          </span>
+        )}
+        {warningCount > 0 && (
+          <span className="count" aria-label={`${warningCount} warnings`}>
+            <Slug level="warning" />
+            {warningCount}
+          </span>
+        )}
+      </button>
+      {compiling && compiling !== me ? (
+        <span className="pdf-status" role="status">{compiling} is compiling…</span>
+      ) : notMainPdf ? (
+        <span className="pdf-status" title={`This PDF is from ${notMainPdf}`}>{notMainPdf.split('/').pop()}</span>
+      ) : (
+        result?.settled === false && !compiling && (
+          <span className="pdf-status" title="One fast pass. Compile once more to update references and contents.">{statusText}</span>
+        )
+      )}
+      <span className="sr-only" role="status">{compiling ? 'Compiling' : statusText}</span>
+    </>
+  );
+  const oldPdfNotice = result?.stale && !compiling
+    ? `${result.status === 'timeout' ? 'Compiling took too long' : 'This version did not compile'}. You are looking at the last PDF that did.`
+    : null;
 
   const sidebarLatest = useRef(sidebarW);
   sidebarLatest.current = sidebarW;
@@ -927,20 +922,20 @@ export function EditorPage({ projectId }: { projectId: string }) {
           {!narrow && (
             <>
               <button
-                className={`btn topbar-btn topbar-icon ${sidebarOpen ? 'active' : ''}`}
+                className="btn topbar-btn topbar-icon"
                 aria-pressed={sidebarOpen}
                 onClick={() => setSidebarOpen(!sidebarOpen)}
-                aria-label="Toggle file panel (Ctrl+\)"
-                title="Toggle file panel (Ctrl+\)"
+                aria-label="Files (Ctrl+\)"
+                title={`${sidebarOpen ? 'Hide' : 'Show'} files (Ctrl+\\)`}
               >
                 <Icon name="panelLeft" />
               </button>
               <button
-                className={`btn topbar-btn topbar-icon ${pdfOpen ? 'active' : ''}`}
+                className="btn topbar-btn topbar-icon"
                 aria-pressed={pdfOpen}
                 onClick={() => setPdfOpen(!pdfOpen)}
-                aria-label="Toggle PDF preview"
-                title="Toggle PDF preview"
+                aria-label="PDF"
+                title={`${pdfOpen ? 'Hide' : 'Show'} PDF`}
               >
                 <Icon name="panelRight" />
               </button>
@@ -968,36 +963,27 @@ export function EditorPage({ projectId }: { projectId: string }) {
               title={viaShare ? 'Viewing via a shared read-only link' : 'The owner shared this project with you read-only'}
             >
               <Icon name="eye" size={14} />
-              View only
+              <span className="btn-label">View only</span>
             </span>
           )}
         </div>
 
         <div className="topbar-end">
           <AgentChips agents={agents} />
-          <div className="avatars" aria-label={others.length ? `Also editing: ${others.map((u) => u.name).join(', ')}` : undefined}>
-            {others.map((u) => (
-              <span key={u.email ? u.email.toLowerCase() : u.clientId} className="avatar" style={{ background: u.color }} title={`${u.name}${u.email ? ` (${u.email})` : ''}${u.file ? ` – in ${u.file}` : ''}`}>
-                {u.name.slice(0, 1).toUpperCase()}
-              </span>
-            ))}
-            <span
-              className={`conn-dot ${connected ? 'on' : 'off'}`}
-              role="img"
-              aria-label={connected ? 'Connected' : 'Disconnected, retrying'}
-              title={connected ? 'Connected' : 'Disconnected, retrying…'}
-            />
-          </div>
+          {others.length > 0 && (
+            <div className="avatars" aria-label={`Also editing: ${others.map((u) => u.name).join(', ')}`}>
+              {others.map((u) => (
+                <span key={u.email ? u.email.toLowerCase() : u.clientId} className="avatar" style={{ background: u.color }} title={`${u.name}${u.email ? ` (${u.email})` : ''}${u.file ? ` – in ${u.file}` : ''}`}>
+                  {u.name.slice(0, 1).toUpperCase()}
+                </span>
+              ))}
+            </div>
+          )}
+          {!connected && <span className="offline-note" role="status">Reconnecting…</span>}
           {!phone && !viaShare && (
             <button className="btn topbar-btn" onClick={() => setSnapshotsOpen(true)} title="Version history & snapshots">
               <Icon name="history" />
               <span className="btn-label">History</span>
-            </button>
-          )}
-          {!phone && editable && (
-            <button className="btn topbar-btn" onClick={() => setGithubOpen(true)} title="Push to and pull from GitHub">
-              <Icon name="github" />
-              <span className="btn-label">GitHub</span>
             </button>
           )}
           {!phone && !isGuest && !viaShare && (
@@ -1012,7 +998,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
               <span className="btn-label">{copying ? 'Copying…' : 'Make a copy'}</span>
             </button>
           )}
-          {viaShare ? (
+          {viaShare ? !phone && (
             <button
               className="btn topbar-btn"
               onClick={() => void copyText(location.href).then(() => toast('Link copied'))}
@@ -1027,76 +1013,36 @@ export function EditorPage({ projectId }: { projectId: string }) {
               <span className="btn-label">Share</span>
             </button>
           )}
-          {phone ? (
-            <Menu
-              className="btn topbar-btn topbar-icon"
-              buttonLabel="More actions"
-              title="More actions"
-              label={<Icon name="more" />}
-              items={[
-                {
-                  label: 'Download PDF',
-                  icon: 'download',
-                  hint: hasPdf ? undefined : 'Compile first',
-                  href: hasPdf ? pdfDownloadUrl(projectId, compiledFile) : undefined,
-                  disabled: !hasPdf,
-                },
-                { label: 'Download source', icon: 'download', hint: '.zip', href: zipUrl(projectId) },
-                MENU_SEPARATOR,
-                !viaShare && { label: 'Version history', icon: 'history', onSelect: () => setSnapshotsOpen(true) },
-                editable && { label: 'GitHub sync', icon: 'github', onSelect: () => setGithubOpen(true) },
-                !isGuest && !viaShare && { label: 'Connect AI', icon: 'plug', onSelect: () => setConnectAiOpen(true) },
-                MENU_SEPARATOR,
-                {
-                  label: appearance === 'dark' ? 'Light mode' : 'Dark mode',
-                  icon: appearance === 'dark' ? 'sun' : 'moon',
-                  onSelect: () => setAppearance(appearance === 'dark' ? 'light' : 'dark'),
-                },
-                { label: 'Settings', icon: 'settings', onSelect: () => setSettingsOpen(true) },
-              ]}
-            />
-          ) : (
+          {isGuest && <a className="btn btn-primary" href={signInUrl()}>Sign in</a>}
           <Menu
-            className="btn topbar-btn"
-            label={
-              <>
-                <Icon name="download" />
-                <span className="btn-label">Download</span>
-                <Icon name="chevronDown" size={14} className="menu-caret" />
-              </>
-            }
+            className="btn topbar-btn topbar-icon"
+            buttonLabel="More"
+            title="More"
+            label={<Icon name="more" />}
             items={[
               {
-                label: 'PDF',
-                hint: hasPdf ? (compiledFile ? compiledFile.replace(/\.tex$/i, '.pdf') : 'output.pdf') : 'Compile first',
+                label: 'Download PDF',
+                icon: 'download',
+                hint: hasPdf ? undefined : 'Compile first',
                 href: hasPdf ? pdfDownloadUrl(projectId, compiledFile) : undefined,
                 disabled: !hasPdf,
               },
-              { label: 'Source', hint: '.zip of all files', href: zipUrl(projectId) },
+              { label: 'Download source', icon: 'download', hint: '.zip', href: zipUrl(projectId) },
+              MENU_SEPARATOR,
+              phone && viaShare && { label: 'Copy link', icon: 'copy', onSelect: () => void copyText(location.href).then(() => toast('Link copied')) },
+              phone && !viaShare && { label: 'History', icon: 'history', onSelect: () => setSnapshotsOpen(true) },
+              editable && { label: 'GitHub', icon: 'github', onSelect: () => setGithubOpen(true) },
+              phone && !isGuest && !viaShare && { label: 'Connect AI', icon: 'plug', onSelect: () => setConnectAiOpen(true) },
+              MENU_SEPARATOR,
+              {
+                label: appearance === 'dark' ? 'Light mode' : 'Dark mode',
+                icon: appearance === 'dark' ? 'sun' : 'moon',
+                onSelect: () => setAppearance(appearance === 'dark' ? 'light' : 'dark'),
+              },
+              { label: 'Settings', icon: 'settings', onSelect: () => setSettingsOpen(true) },
+              !isGuest && { label: 'Your name', icon: 'user', hint: me, onSelect: () => void changeUserName() },
             ]}
           />
-          )}
-          {!phone && (
-            <>
-              <AppearanceToggle className="btn topbar-btn topbar-icon" />
-              <button
-                className="btn topbar-btn topbar-icon"
-                onClick={() => setSettingsOpen(true)}
-                aria-label="Settings"
-                title="Settings"
-              >
-                <Icon name="settings" />
-              </button>
-            </>
-          )}
-          {isGuest ? (
-            <a className="btn btn-primary topbar-btn" href={signInUrl()}>Sign in</a>
-          ) : (
-            <button className="user-chip" onClick={changeUserName} title="Change display name" aria-label={`Display name: ${me}. Change`}>
-              <span className="avatar small" style={{ background: user.color }} aria-hidden="true">{me.slice(0, 1).toUpperCase()}</span>
-              <span className="btn-label">{me}</span>
-            </button>
-          )}
         </div>
       </header>
 
@@ -1117,20 +1063,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
               </button>
             ))}
           </div>
-          {editable && (
-            <button
-              className="btn btn-primary mobile-compile-btn"
-              onClick={async () => {
-                await compile();
-                setView('pdf');
-              }}
-              disabled={!!compiling}
-              title="Compile open document"
-            >
-              {compiling ? <span className="spinner" aria-hidden="true" /> : <Icon name="play" size={13} />}
-              {compiling ? 'Compiling…' : 'Compile'}
-            </button>
-          )}
+          {compileControl}
         </nav>
       )}
 
@@ -1205,18 +1138,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
                   >
                     <Icon name="download" size={14} />
                   </a>
-                  {!narrow && !pdfOpen && editable && (
-                    <button className="btn-small btn-primary" onClick={compile} disabled={!!compiling} title="Compile (Ctrl+S for quick pass)">
-                      {compiling ? <span className="spinner" aria-hidden="true" /> : <Icon name="play" size={13} />}
-                      {compiling ? 'Compiling…' : 'Compile'}
-                    </button>
-                  )}
-                  {!narrow && !pdfOpen && (
-                    <button className="btn-small" onClick={() => setPdfOpen(true)} title="Show PDF preview">
-                      <Icon name="panelRight" size={14} />
-                      Show PDF
-                    </button>
-                  )}
+                  {!narrow && !pdfOpen && compileControl}
                 </>
               }
             />
@@ -1230,18 +1152,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
                   </span>
                 )}
                 <span className="spacer" />
-                {!narrow && !pdfOpen && editable && (
-                  <button className="btn-small btn-primary" onClick={compile} disabled={!!compiling} title="Compile (Ctrl+S for quick pass)">
-                    {compiling ? <span className="spinner" aria-hidden="true" /> : <Icon name="play" size={13} />}
-                    {compiling ? 'Compiling…' : 'Compile'}
-                  </button>
-                )}
-                {!narrow && !pdfOpen && (
-                  <button className="btn-small" onClick={() => setPdfOpen(true)} title="Show PDF preview">
-                    <Icon name="panelRight" size={14} />
-                    Show PDF
-                  </button>
-                )}
+                {!narrow && !pdfOpen && compileControl}
                 {activeIsText && (
                   <>
                     <span
@@ -1361,6 +1272,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
               highlight={highlight}
               onReverse={reverseSync}
               compiling={!!compiling}
+              notice={oldPdfNotice}
               toolbarStart={pdfToolbarStart}
             />
             {showLog && (
@@ -1369,14 +1281,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
                 entries={allEntries}
                 onJump={openFile}
                 onClose={() => setShowLog(false)}
-                onClearCache={
-                  editable
-                    ? async () => {
-                        await api.clearCache(projectId).catch(fail);
-                        void compile();
-                      }
-                    : undefined
-                }
+                onClearCache={editable ? clearCacheAndCompile : undefined}
                 onFixWithAi={session.ai && editable ? fixWithAi : undefined}
               />
             )}

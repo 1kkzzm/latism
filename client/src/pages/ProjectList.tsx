@@ -12,7 +12,8 @@ import { SettingsModal } from '../components/SettingsModal';
 import { TeamsDialog } from '../components/Teams';
 import { SnapshotsDialog } from '../components/Snapshots';
 import { Icon } from '../components/Icon';
-import { AppearanceToggle, Wordmark } from '../components/Marks';
+import { Wordmark } from '../components/Marks';
+import { Menu, MENU_SEPARATOR } from '../components/Menu';
 import { nameFromEmail, signInUrl, signOut, signOutUrl, useSession } from '../session';
 import { displayName, useUser } from '../user';
 import { foldText } from '../vault/links';
@@ -20,7 +21,8 @@ import { foldText } from '../vault/links';
 const ENGINE_LABEL = { pdflatex: 'pdfLaTeX', xelatex: 'XeLaTeX', lualatex: 'LuaLaTeX' } as const;
 const PINNED_KEY = 'latism:pinned-projects';
 const SORT_KEY = 'latism:list-sort';
-const VIEW_KEY = 'latism:list-view';
+/** Below this many projects, looking is quicker than searching. */
+const SEARCH_FROM = 7;
 
 function loadPinned(): Set<string> {
   try {
@@ -41,14 +43,6 @@ function loadSort(): 'updated' | 'name' {
   }
 }
 
-function loadView(): 'list' | 'grid' {
-  try {
-    return localStorage.getItem(VIEW_KEY) === 'grid' ? 'grid' : 'list';
-  } catch {
-    return 'list';
-  }
-}
-
 function relativeTime(iso: string): string {
   const diff = (Date.now() - new Date(iso).getTime()) / 1000;
   if (diff < 60) return 'just now';
@@ -65,14 +59,12 @@ const SECTION = {
     route: '/',
     open: 'project',
     noun: 'project',
-    blurb: 'Write and compile LaTeX, collaborate in real time.',
   },
   vault: {
     tab: 'Vaults',
     route: '/vaults',
     open: 'vault',
     noun: 'vault',
-    blurb: 'Markdown notes that link to each other.',
   },
 } as const;
 
@@ -102,7 +94,14 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   const [pinnedIds, setPinnedIds] = useState<Set<string>>(loadPinned);
   const [ownerFilter, setOwnerFilter] = useState<'all' | 'mine' | 'shared'>('all');
   const [sortBy, setSortBy] = useState<'updated' | 'name'>(loadSort);
-  const [viewMode, setViewMode] = useState<'list' | 'grid'>(loadView);
+  const sort = (by: 'updated' | 'name') => {
+    setSortBy(by);
+    try {
+      localStorage.setItem(SORT_KEY, by);
+    } catch {
+      /* storage blocked */
+    }
+  };
 
   const togglePin = useCallback((id: string) => {
     setPinnedIds((prev) => {
@@ -235,36 +234,13 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
     });
   }, [mine, activeOwnerFilter, foldedQuery, pinnedIds, sortBy]);
 
-  const shelfItems = useMemo(
-    () =>
-      [...mine]
-        .sort((a, b) => {
-          const ap = pinnedIds.has(a.id) ? 0 : 1;
-          const bp = pinnedIds.has(b.id) ? 0 : 1;
-          if (ap !== bp) return ap - bp;
-          return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
-        })
-        .slice(0, 3),
-    [mine, pinnedIds],
-  );
-
   const sectionTemplates = useMemo(() => templates.filter((t) => kindOf(t) === section), [templates, section]);
-  const showShelf = mine.length > 0 && !foldedQuery && activeOwnerFilter === 'all';
   // Signed in but not invited yet: nothing to start, only what gets shared later.
   const canCreate = session.canCreate !== false;
 
   const openNewWithTemplate = (templateId: string | null) => {
     setCreateTemplateId(templateId);
     setCreating(true);
-  };
-
-  const switchViewMode = (mode: 'list' | 'grid') => {
-    setViewMode(mode);
-    try {
-      localStorage.setItem(VIEW_KEY, mode);
-    } catch {
-      /* ignore */
-    }
   };
 
   const renderSubline = (p: ProjectMeta) => {
@@ -295,60 +271,28 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
     return null;
   };
 
-  const renderActions = (p: ProjectMeta) => (
-    <>
-      <button
-        className={`row-action ${pinnedIds.has(p.id) ? 'pinned' : ''}`}
-        onClick={() => togglePin(p.id)}
-        aria-pressed={pinnedIds.has(p.id)}
-        aria-label={pinnedIds.has(p.id) ? `Unpin ${p.name}` : `Pin ${p.name}`}
-        title={pinnedIds.has(p.id) ? 'Unpin' : 'Pin to top'}
-      >
-        <Icon name="star" />
-      </button>
-      <button className="row-action" onClick={() => setShareProject(p)} aria-label={`Share ${p.name}`} title="Share">
-        <Icon name="share" />
-      </button>
-      {canEdit(p.role) && (
-        <button className="row-action" onClick={() => rename(p)} aria-label={`Rename ${p.name}`} title="Rename">
-          <Icon name="pencil" />
-        </button>
-      )}
-      <button
-        className="row-action"
-        onClick={() => setHistoryProject(p)}
-        aria-label={`Version history of ${p.name}`}
-        title="Version history"
-      >
-        <Icon name="history" />
-      </button>
-      {section === 'vault' && canCreate && (
-        <button
-          className="row-action"
-          disabled={exportingId === p.id}
-          onClick={() => void exportVault(p)}
-          aria-label={`Export ${p.name} to LaTeX`}
-          title="Export main note to a LaTeX project"
-        >
-          <Icon name="pdf" />
-        </button>
-      )}
-      <button className="row-action" onClick={() => duplicate(p)} aria-label={`Duplicate ${p.name}`} title="Duplicate">
-        <Icon name="copy" />
-      </button>
-      <a className="row-action" href={zipUrl(p.id)} aria-label={`Download ${p.name} as .zip`} title="Download .zip">
-        <Icon name="download" />
-      </a>
-      {canManage(p.role) ? (
-        <button className="row-action danger" onClick={() => remove(p)} aria-label={`Delete ${p.name}`} title="Delete">
-          <Icon name="trash" />
-        </button>
-      ) : (
-        <button className="row-action danger" onClick={() => leave(p)} aria-label={`Leave ${p.name}`} title="Leave project">
-          <Icon name="leave" />
-        </button>
-      )}
-    </>
+  const actionsOf = (p: ProjectMeta) => (
+    <Menu
+      className="row-action"
+      buttonLabel={`Actions for ${p.name}`}
+      title="Actions"
+      label={<Icon name="more" />}
+      items={[
+        { label: pinnedIds.has(p.id) ? 'Unpin' : 'Pin to top', icon: 'star', onSelect: () => togglePin(p.id) },
+        { label: 'Share', icon: 'share', onSelect: () => setShareProject(p) },
+        canEdit(p.role) && { label: 'Rename', icon: 'pencil', onSelect: () => void rename(p) },
+        { label: 'History', icon: 'history', onSelect: () => setHistoryProject(p) },
+        { label: 'Duplicate', icon: 'copy', onSelect: () => void duplicate(p) },
+        section === 'vault' && canCreate && {
+          label: exportingId === p.id ? 'Exporting…' : 'Export to LaTeX', icon: 'pdf', disabled: exportingId !== null, onSelect: () => void exportVault(p),
+        },
+        { label: 'Download', icon: 'download', hint: '.zip', href: zipUrl(p.id) },
+        MENU_SEPARATOR,
+        canManage(p.role)
+          ? { label: 'Delete', icon: 'trash', danger: true, onSelect: () => void remove(p) }
+          : { label: 'Leave', icon: 'leave', danger: true, onSelect: () => void leave(p) },
+      ]}
+    />
   );
 
   const accountLabel = user.name || session.name || (session.email ? nameFromEmail(session.email) : (displayName(user) || 'Workspace'));
@@ -356,29 +300,17 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
   return (
     <div className="list-page">
       <header className="list-header">
-        <div className="brand-row">
-          <div>
-            <Wordmark as="h1" />
-            <p className="muted">{sec.blurb}</p>
-          </div>
-        </div>
+        <Wordmark as="h1" />
         <div className="list-actions">
-          <AppearanceToggle className="btn btn-icon" />
-          <button className="btn" onClick={() => setConnecting(true)} title="Let Claude, ChatGPT or another AI app work in your projects (MCP)">
+          <button className="btn" onClick={() => setConnecting(true)} aria-label="Connect AI" title="Let Claude, ChatGPT or another AI app work in your projects (MCP)">
             <Icon name="plug" />
-            Connect AI
+            <span className="btn-label">Connect AI</span>
           </button>
           {canCreate && (
-            <>
-              <button className="btn" onClick={() => setFromGithub(true)} title={`Import a GitHub repository as a ${sec.noun}`}>
-                <Icon name="github" />
-                GitHub
-              </button>
-              <button className="btn btn-primary" onClick={() => openNewWithTemplate(null)}>
-                <Icon name="plus" />
-                New {sec.noun}
-              </button>
-            </>
+            <button className="btn btn-primary" onClick={() => openNewWithTemplate(null)}>
+              <Icon name="plus" />
+              New {sec.noun}
+            </button>
           )}
           <AccountMenu
             email={session.email}
@@ -423,57 +355,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
       )}
 
       <main className="list-main">
-        {showShelf && (
-          <section className="folio-shelf" aria-label="Continue working">
-            <div className="folio-shelf-head">
-              <h2 className="folio-heading">Continue working</h2>
-              <span className="muted small">Pinned &amp; recently updated</span>
-            </div>
-            <div className="folio-grid">
-              {shelfItems.map((p, idx) => {
-                const pinned = pinnedIds.has(p.id);
-                return (
-                  <article key={p.id} className={`folio-card ${pinned ? 'pinned' : ''}`}>
-                    <div className="folio-top">
-                      <span className="folio-index tabular">{String(idx + 1).padStart(2, '0')}</span>
-                      <button
-                        className={`row-action ${pinned ? 'pinned' : ''}`}
-                        onClick={() => togglePin(p.id)}
-                        aria-pressed={pinned}
-                        aria-label={pinned ? `Unpin ${p.name}` : `Pin ${p.name}`}
-                        title={pinned ? 'Unpin' : 'Pin to top'}
-                      >
-                        <Icon name="star" />
-                      </button>
-                    </div>
-                    <div className="folio-title-wrap">
-                      <a className="folio-link" href={openUrl(p)}>{p.name}</a>
-                      {renderSubline(p)}
-                    </div>
-                    <div className="folio-meta">
-                      {section === 'latex' ? (
-                        <span className="engine-badge">{ENGINE_LABEL[p.engine]}</span>
-                      ) : (
-                        <span className="engine-badge">Markdown vault</span>
-                      )}
-                      {section === 'latex' && p.hasPdf && (
-                        <span className="pdf-ready-badge" title="Compiled PDF available">
-                          <span className="pdf-dot" aria-hidden="true" />
-                          PDF
-                        </span>
-                      )}
-                      <span className="folio-time muted small tabular" title={new Date(p.updatedAt).toLocaleString()}>
-                        {relativeTime(p.updatedAt)}
-                      </span>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          </section>
-        )}
-
-        {mine.length > 0 && (
+        {(mine.length >= SEARCH_FROM || hasShared) && (
           <div className="list-controls">
             <label className="search">
               <Icon name="search" className="search-icon" />
@@ -500,45 +382,6 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
                 ))}
               </div>
             )}
-            <select
-              className="select select-small list-sort"
-              aria-label="Sort order"
-              value={sortBy}
-              onChange={(e) => {
-                const next = e.target.value === 'name' ? 'name' : 'updated';
-                setSortBy(next);
-                try {
-                  localStorage.setItem(SORT_KEY, next);
-                } catch {
-                  /* ignore */
-                }
-              }}
-            >
-              <option value="updated">Last modified</option>
-              <option value="name">Name (A–Z)</option>
-            </select>
-            <div className="view-toggle" role="group" aria-label="Layout">
-              <button
-                type="button"
-                className={`icon-btn ${viewMode === 'list' ? 'active' : ''}`}
-                aria-pressed={viewMode === 'list'}
-                onClick={() => switchViewMode('list')}
-                aria-label="List view"
-                title="List view"
-              >
-                <Icon name="list" size={15} />
-              </button>
-              <button
-                type="button"
-                className={`icon-btn ${viewMode === 'grid' ? 'active' : ''}`}
-                aria-pressed={viewMode === 'grid'}
-                onClick={() => switchViewMode('grid')}
-                aria-label="Grid view"
-                title="Grid view"
-              >
-                <Icon name="grid" size={15} />
-              </button>
-            </div>
           </div>
         )}
 
@@ -595,95 +438,43 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
           </p>
         )}
 
-        {filtered.length > 0 && viewMode === 'list' && (
+        {filtered.length > 0 && (
           <div className={`project-table ${section === 'vault' ? 'vaults' : ''}`} role="table" aria-label={section === 'vault' ? 'Vaults' : 'Projects'}>
             <div className="project-row project-head" role="row">
-              <span role="columnheader">{section === 'vault' ? 'Vault' : 'Project'}</span>
-              {section === 'latex' && <span role="columnheader">Compiler</span>}
-              <span role="columnheader">Last modified</span>
+              <span role="columnheader" aria-sort={sortBy === 'name' ? 'ascending' : 'none'}>
+                <button type="button" onClick={() => sort('name')} title="Sort by name">
+                  Name
+                  {sortBy === 'name' && <Icon name="chevronDown" size={14} />}
+                </button>
+              </span>
+              {section === 'latex' && <span role="columnheader" className="project-engine">Compiler</span>}
+              <span role="columnheader" aria-sort={sortBy === 'updated' ? 'descending' : 'none'}>
+                <button type="button" onClick={() => sort('updated')} title="Sort by last change">
+                  Changed
+                  {sortBy === 'updated' && <Icon name="chevronDown" size={14} />}
+                </button>
+              </span>
               <span role="columnheader" className="sr-only">Actions</span>
             </div>
             {filtered.map((p) => (
-              <div key={p.id} className={`project-row ${pinnedIds.has(p.id) ? 'pinned' : ''}`} role="row">
+              <div key={p.id} className="project-row" role="row">
                 <span role="cell" className="project-title">
-                  <a className="project-link" href={openUrl(p)}>{p.name}</a>
+                  <span className="project-name-line">
+                    <a className="project-link" href={openUrl(p)}>{p.name}</a>
+                    {pinnedIds.has(p.id) && <Icon name="star" size={13} className="pin-mark" />}
+                  </span>
                   {renderSubline(p)}
                 </span>
-                {section === 'latex' && (
-                  <span role="cell" className="project-engine">
-                    <span className="engine-badge">{ENGINE_LABEL[p.engine]}</span>
-                    {p.hasPdf && <span className="pdf-dot" title="Compiled PDF available" aria-label="Compiled PDF available" />}
-                  </span>
-                )}
+                {section === 'latex' && <span role="cell" className="muted project-engine">{ENGINE_LABEL[p.engine]}</span>}
                 <span role="cell" className="muted project-time tabular" title={new Date(p.updatedAt).toLocaleString()}>
                   {relativeTime(p.updatedAt)}
                 </span>
-                <span role="cell" className="row-actions">
-                  {renderActions(p)}
-                </span>
+                <span role="cell" className="row-actions">{actionsOf(p)}</span>
               </div>
             ))}
           </div>
         )}
-
-        {filtered.length > 0 && viewMode === 'grid' && (
-          <div className="project-grid" role="list" aria-label={section === 'vault' ? 'Vaults' : 'Projects'}>
-            {filtered.map((p) => (
-              <article key={p.id} role="listitem" className={`project-card ${pinnedIds.has(p.id) ? 'pinned' : ''}`}>
-                <div className="project-card-body">
-                  <a className="folio-link" href={openUrl(p)}>{p.name}</a>
-                  {renderSubline(p)}
-                </div>
-                <div className="project-card-meta">
-                  {section === 'latex' ? (
-                    <span className="engine-badge">{ENGINE_LABEL[p.engine]}</span>
-                  ) : (
-                    <span className="engine-badge">Vault</span>
-                  )}
-                  {section === 'latex' && p.hasPdf && (
-                    <span className="pdf-ready-badge" title="Compiled PDF available">
-                      <span className="pdf-dot" aria-hidden="true" />
-                      PDF
-                    </span>
-                  )}
-                  <span className="folio-time muted small tabular" title={new Date(p.updatedAt).toLocaleString()}>
-                    {relativeTime(p.updatedAt)}
-                  </span>
-                </div>
-                <div className="row-actions card-actions">
-                  {renderActions(p)}
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-
-        {mine.length > 0 && canCreate && sectionTemplates.length > 0 && (
-          <div className="quick-templates" aria-label="Quick start templates">
-            <span className="quick-templates-label">Start from a template</span>
-            <div className="quick-templates-pills">
-              {sectionTemplates.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className="template-pill"
-                  onClick={() => openNewWithTemplate(t.id)}
-                  title={t.description}
-                >
-                  <Icon name="plus" size={12} />
-                  {t.name}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
       </main>
-
-      <footer className="list-footer">
-        <button type="button" className="link-btn small" onClick={() => setGuideOpen(true)}>
-          Press <kbd>?</kbd> for shortcuts
-        </button>
-      </footer>
 
       {connecting && <ConnectAiDialog onClose={() => setConnecting(false)} />}
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
@@ -738,6 +529,10 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
           kind={section}
           templates={sectionTemplates}
           initialTemplate={createTemplateId}
+          onGithub={() => {
+            setCreating(false);
+            setFromGithub(true);
+          }}
           onClose={() => {
             setCreating(false);
             setCreateTemplateId(null);
@@ -764,126 +559,35 @@ function AccountMenu({
   onTeams: () => void;
   onGuide: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  const btn = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setOpen(false);
-        btn.current?.focus();
-      }
-    };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-
-  const initial = label.trim().slice(0, 1).toUpperCase() || 'L';
-
   return (
-    <div className="menu account-menu" ref={root}>
-      <button
-        ref={btn}
-        type="button"
-        className="btn account-trigger"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        title={email ?? 'Workspace menu'}
-      >
-        <span className="account-avatar" aria-hidden="true">{initial}</span>
-        <span className="account-trigger-label">{label}</span>
-        <Icon name="chevronDown" size={14} className="menu-caret" />
-      </button>
-      {open && (
-        <div className="menu-list account-menu-list" role="menu">
-          {email && (
-            <>
-              <div className="account-menu-head">
-                <span className="account-menu-name">{label}</span>
-                <span className="account-menu-email">{email}</span>
-              </div>
-              <div className="ctx-sep" />
-            </>
-          )}
-          <button
-            type="button"
-            className="menu-item"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              onSettings();
-            }}
-          >
-            <span className="menu-item-lead">
-              <Icon name="settings" size={15} />
-              Settings &amp; theme
-            </span>
-          </button>
-          {email && (
-            <button
-              type="button"
-              className="menu-item"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                onTeams();
-              }}
-            >
-              <span className="menu-item-lead">
-                <Icon name="share" size={15} />
-                Teams
-              </span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="menu-item"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              onGuide();
-            }}
-          >
-            <span className="menu-item-lead">
-              <Icon name="bulb" size={15} />
-              Workspace guide
-            </span>
-            <span className="menu-hint">?</span>
-          </button>
-          {email && (
-            <>
-              <div className="ctx-sep" />
-              <a
-                className="menu-item danger"
-                role="menuitem"
-                href={signOutUrl(auth)}
-                onClick={(e) => {
-                  setOpen(false);
-                  if (auth !== 'google' || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                  e.preventDefault();
-                  void signOut(auth);
-                }}
-              >
-                <span className="menu-item-lead">
-                  <Icon name="leave" size={15} />
-                  Sign out
-                </span>
-              </a>
-            </>
-          )}
-        </div>
-      )}
-    </div>
+    <Menu
+      className="btn account-trigger"
+      buttonLabel={`Account: ${label}`}
+      title={email ?? 'Workspace menu'}
+      label={
+        <>
+          <Icon name="user" />
+          <span className="account-trigger-label">{label}</span>
+          <Icon name="chevronDown" size={14} className="menu-caret" />
+        </>
+      }
+      items={[
+        email ? { label: email, disabled: true } : null,
+        MENU_SEPARATOR,
+        { label: 'Settings', icon: 'settings', onSelect: onSettings },
+        email !== null && { label: 'Teams', icon: 'share', onSelect: onTeams },
+        { label: 'Shortcuts and tips', icon: 'bulb', hint: '?', onSelect: onGuide },
+        MENU_SEPARATOR,
+        email !== null && {
+          label: 'Sign out',
+          icon: 'leave',
+          onSelect: () => {
+            if (auth === 'google') void signOut(auth);
+            else location.href = signOutUrl(auth);
+          },
+        },
+      ]}
+    />
   );
 }
 
@@ -956,12 +660,14 @@ function NewProjectDialog({
   kind,
   templates,
   initialTemplate,
+  onGithub,
   onClose,
   onCreated,
 }: {
   kind: ProjectKind;
   templates: TemplateInfo[];
   initialTemplate?: string | null;
+  onGithub: () => void;
   onClose: () => void;
   onCreated: (project: ProjectMeta) => void;
 }) {
@@ -1131,6 +837,10 @@ function NewProjectDialog({
         {error && <p className="error-text small import-error" role="alert">{error}</p>}
 
         <div className="dialog-actions">
+          <button type="button" className="btn dialog-aside" onClick={onGithub}>
+            <Icon name="github" />
+            Import from GitHub
+          </button>
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
           <button type="button" className="btn btn-primary" onClick={() => void submit()} disabled={busy}>
             {busy
@@ -1166,9 +876,9 @@ function GuideDialog({ onClose }: { onClose: () => void }) {
             <li><kbd>Ctrl</kbd>+<kbd>O</kbd> — Quick switcher to jump to or create any note</li>
             <li><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> — Accent-insensitive search across all files</li>
             <li><code>[[</code> — Link notes (accent-insensitive) with live backlinks &amp; whole-project outline</li>
-            <li><b>Export to LaTeX</b> — Turn any vault note + images into a LaTeX project (row icon, or the ⋯ menu in a note)</li>
+            <li><b>Export to LaTeX</b> — Turn any vault note + images into a LaTeX project (the ⋯ menu of a vault or a note)</li>
             <li><b>History</b> — Bookmark snapshots, compare line diffs, and safely restore files or whole projects</li>
-            <li>Star/pin important projects, filter or sort, and switch between List &amp; Grid views</li>
+            <li>Pin important projects (⋯ menu) to keep them at the top; click a column title to sort by it</li>
           </ul>
         </section>
       </div>

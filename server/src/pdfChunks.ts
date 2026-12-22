@@ -3,8 +3,8 @@
  * a hash of their bytes. The viewer fetches those by name, so the browser can keep them for good, and after a
  * recompile it downloads only what changed, usually the text, and not the same figures again.
  *
- * A chunk is just a byte range with its hash. The viewer puts the file back together from chunks and plain
- * range requests, so a range found by mistake (the word "stream" inside some other data) is still correct.
+ * A chunk is just a byte range with its hash. The viewer puts the file back together from the chunks and the
+ * rest of the file, so a range found by mistake (the word "stream" inside some other data) is still correct.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -91,4 +91,20 @@ export async function readChunk(pdfPath: string, hash: string): Promise<Buffer |
   } finally {
     await fh.close();
   }
+}
+
+/** Everything of one version of the PDF that is in no chunk, in order; null if that is no longer the PDF. */
+export async function readRest(pdfPath: string, version: string): Promise<Buffer | null> {
+  const manifest = await pdfManifest(pdfPath);
+  if (manifest?.version !== version) return null;
+  const data = await fs.readFile(pdfPath).catch(() => null);
+  if (!data || (await pdfVersion(pdfPath)) !== version) return null;
+  const parts: Buffer[] = [];
+  let at = 0;
+  for (const c of manifest.chunks) {
+    parts.push(data.subarray(at, c.start));
+    at = c.end;
+  }
+  parts.push(data.subarray(at));
+  return Buffer.concat(parts);
 }

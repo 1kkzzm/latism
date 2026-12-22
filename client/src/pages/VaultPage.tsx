@@ -1,13 +1,12 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../router';
 import { api, canEdit, canManage, rawDownloadUrl, rawUrl, zipUrl, type FileEntry, type NoteLink, type ProjectMeta } from '../api';
-import { useAppearance } from '../appearance';
+import { setAppearance, useAppearance } from '../appearance';
 import { Modal, useDialog } from '../components/Dialog';
 import { FileTree } from '../components/FileTree';
 import { Icon } from '../components/Icon';
 import { Menu, MENU_SEPARATOR } from '../components/Menu';
 import { NoteDisplayControl } from '../components/NoteDisplay';
-import { AppearanceToggle } from '../components/Marks';
 import { SearchDialog } from '../components/SearchDialog';
 import { copyText, ShareByEmailDialog, ShareDialog } from '../components/Share';
 import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
@@ -85,7 +84,8 @@ interface Toast {
 }
 
 const SYNC_TEXT: Record<SyncStatus, string | null> = {
-  connecting: 'Connecting…',
+  // The note itself says "Loading…".
+  connecting: null,
   synced: null,
   offline: 'Offline: your changes sync when the connection is back',
   gone: 'This note was moved or deleted',
@@ -911,12 +911,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
             ))}
           </div>
         )}
-        <span
-          className={`conn-dot ${connected ? 'on' : 'off'}`}
-          role="img"
-          aria-label={connected ? 'Connected' : 'Disconnected, retrying'}
-          title={connected ? 'Connected' : 'Disconnected, retrying…'}
-        />
+        {!connected && <span className="conn-dot" role="status" aria-label="Reconnecting" title="Reconnecting…" />}
         <div className="ribbon-group">
           <button
             className={`ribbon-btn ribbon-help ${beckon ? 'beckon-on' : ''}`}
@@ -939,7 +934,6 @@ export function VaultPage({ projectId }: { projectId: string }) {
               <Icon name="plug" size={18} />
             </button>
           )}
-          <AppearanceToggle className="ribbon-btn" tip />
           <button className="ribbon-btn" onClick={() => setSettingsOpen(true)} aria-label="Settings" data-tip="Settings">
             <Icon name="settings" size={18} />
           </button>
@@ -1019,28 +1013,39 @@ export function VaultPage({ projectId }: { projectId: string }) {
           {isActiveNote && !graphOpen && (
             <>
               <NoteDisplayControl />
-              <div className="md-mode-group vault-mode" role="group" aria-label="Note view">
+              {phone ? (
                 <button
-                  type="button"
-                  className={mode === 'edit' ? 'active' : undefined}
-                  aria-pressed={mode === 'edit'}
-                  onClick={() => setMode('edit')}
-                  title={editable ? 'Edit with live preview (Ctrl+E)' : 'Live preview (Ctrl+E)'}
+                  className="icon-btn"
+                  onClick={() => setMode(mode === 'edit' ? 'read' : 'edit')}
+                  aria-label={mode === 'edit' ? 'Reading view' : editable ? 'Edit' : 'Live preview'}
+                  title={mode === 'edit' ? 'Reading view' : editable ? 'Edit' : 'Live preview'}
                 >
-                  <Icon name="pencil" size={14} />
-                  <span className="vault-mode-label">{editable ? 'Edit' : 'Live'}</span>
+                  <Icon name={mode === 'edit' ? 'book' : 'pencil'} />
                 </button>
-                <button
-                  type="button"
-                  className={mode === 'read' ? 'active' : undefined}
-                  aria-pressed={mode === 'read'}
-                  onClick={() => setMode('read')}
-                  title="Reading view (Ctrl+E)"
-                >
-                  <Icon name="book" size={14} />
-                  <span className="vault-mode-label">Read</span>
-                </button>
-              </div>
+              ) : (
+                <div className="md-mode-group vault-mode" role="group" aria-label="Note view">
+                  <button
+                    type="button"
+                    className={mode === 'edit' ? 'active' : undefined}
+                    aria-pressed={mode === 'edit'}
+                    onClick={() => setMode('edit')}
+                    title={editable ? 'Edit with live preview (Ctrl+E)' : 'Live preview (Ctrl+E)'}
+                  >
+                    <Icon name="pencil" size={14} />
+                    <span className="vault-mode-label">{editable ? 'Edit' : 'Live'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={mode === 'read' ? 'active' : undefined}
+                    aria-pressed={mode === 'read'}
+                    onClick={() => setMode('read')}
+                    title="Reading view (Ctrl+E)"
+                  >
+                    <Icon name="book" size={14} />
+                    <span className="vault-mode-label">Read</span>
+                  </button>
+                </div>
+              )}
             </>
           )}
           {canCopy && (
@@ -1056,7 +1061,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
               <Icon name="link" size={14} />
               <span className="vault-share-label">Copy link</span>
             </button>
-          ) : (
+          ) : !phone && (
             <button className="btn-small vault-share" onClick={() => setShareOpen(true)} title="Share this vault">
               <Icon name="share" size={14} />
               <span className="vault-share-label">Share</span>
@@ -1092,9 +1097,16 @@ export function VaultPage({ projectId }: { projectId: string }) {
               },
               (isActiveNote || isActivePdf) && editable && { label: 'Delete', icon: 'trash', danger: true, onSelect: () => void remove(active!) },
               MENU_SEPARATOR,
+              phone && !isGuest && !viaShare && { label: 'Share', icon: 'share', onSelect: () => setShareOpen(true) },
               !viaShare && { label: 'Version history', icon: 'history', onSelect: () => setSnapshotsOpen(true) },
               editable && { label: 'GitHub sync', icon: 'github', onSelect: () => setGithubOpen(true) },
               { label: 'Download vault', hint: '.zip', icon: 'download', href: zipUrl(projectId) },
+              MENU_SEPARATOR,
+              {
+                label: appearance === 'dark' ? 'Light mode' : 'Dark mode',
+                icon: appearance === 'dark' ? 'sun' : 'moon',
+                onSelect: () => setAppearance(appearance === 'dark' ? 'light' : 'dark'),
+              },
             ]}
           />
           <button className="icon-btn" onClick={toggleRight} aria-label={rightOpen ? 'Hide links and outline' : 'Show links and outline'} aria-pressed={rightOpen} title={rightOpen ? 'Hide links and outline' : 'Show links and outline'}>
@@ -1106,7 +1118,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
           className={`note-scroll ${isActivePdf ? 'note-scroll-pdf' : ''}`}
           hidden={graphOpen}
           ref={scroller}
-          onMouseDown={() => {
+          onPointerDown={() => {
             if (leftFloat) setLeftFloat(false);
             if (rightFloat) setRightFloat(false);
           }}

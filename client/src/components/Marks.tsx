@@ -20,17 +20,15 @@ const LABEL = { light: 'Light', dark: 'Dark' } as const;
 const ICON = { light: 'sun', dark: 'moon' } as const;
 
 /** Toggles between Light and Dark appearances. */
-export function AppearanceToggle({ className = 'icon-btn', tip = false }: { className?: string; tip?: boolean }) {
+export function AppearanceToggle({ className = 'icon-btn' }: { className?: string }) {
   const appearance = useAppearance();
   const next = nextAppearance(appearance);
-  const hint = `Switch to ${LABEL[next]} mode`;
   return (
     <button
       className={className}
       onClick={() => setAppearance(next)}
       aria-label={`Appearance: ${LABEL[appearance]}. Switch to ${LABEL[next]}`}
-      title={tip ? undefined : hint}
-      data-tip={tip ? hint : undefined}
+      title={`Switch to ${LABEL[next]} mode`}
     >
       <Icon name={ICON[appearance]} />
     </button>

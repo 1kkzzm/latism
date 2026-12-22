@@ -36,7 +36,6 @@
 .ribbon-btn:active { transform: scale(0.95); }
 .ribbon-group { display: flex; flex-direction: column; align-items: center; gap: 5px; }
 .ribbon-home + .ribbon-group { padding-top: 8px; border-top: 1px solid var(--shell-line); }
-.ribbon .conn-dot + .ribbon-group { padding-top: 8px; border-top: 1px solid var(--shell-line); }
 /* Ribbon labels: a small ink slug to the right, on hover and keyboard focus (title tooltips are slow and unstyled). */
 .ribbon [data-tip] { position: relative; }
 .ribbon [data-tip]::after {
@@ -65,7 +64,8 @@
 .ribbon [data-tip]:focus-visible::after { opacity: 1; transform: translate(0, -50%); }
 .ribbon-people { display: flex; flex-direction: column; align-items: center; margin-bottom: 4px; }
 .ribbon-people .avatar + .avatar { margin-top: -7px; }
-.ribbon .conn-dot { margin: 2px 0 6px; }
+/* Shown only while the connection is down. */
+.ribbon .conn-dot { flex-shrink: 0; width: 8px; height: 8px; margin: 2px 0 8px; border-radius: 50%; background: var(--danger); animation: blink 1.4s ease-in-out infinite; }
 
 /* First-run hint on the guide button: small circles gather into it, then it lights up. */
 .beckon { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
@@ -619,7 +619,7 @@
   .ribbon-home { width: 38px; margin: 0; }
   .ribbon-group { flex-direction: row; gap: 2px; }
   .ribbon-btn { width: 40px; height: 40px; }
-  .ribbon-home + .ribbon-group, .ribbon .conn-dot + .ribbon-group { padding: 0 0 0 6px; border-top: none; border-left: 1px solid var(--shell-line); }
+  .ribbon-home + .ribbon-group { padding: 0 0 0 6px; border-top: none; border-left: 1px solid var(--shell-line); }
   .ribbon-people { flex-direction: row; margin: 0 4px; }
   .ribbon-people .avatar + .avatar { margin: 0 0 0 -7px; }
   .ribbon .conn-dot { margin: 0 6px; }
@@ -628,4 +628,13 @@
   .vault-side.floating, .vault-panel.floating { bottom: var(--ribbon-h); }
   .vault-side.floating { left: 0; width: min(320px, 88vw) !important; }
   .vault-status { display: none; }
+}
+
+/* ------------------------------------------------------------ fingers: 40 px targets */
+@media (pointer: coarse) {
+  .ribbon-home, .ribbon-btn { width: 40px; height: 40px; }
+  .view-header { height: 48px; }
+  .view-header .icon-btn { width: 40px; height: 40px; }
+  .view-header .btn-small, .view-header .vault-mode { height: 40px; }
+  .view-header .vault-mode button { height: 34px; min-width: 44px; justify-content: center; }
 }

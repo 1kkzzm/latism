@@ -142,16 +142,6 @@ components:
     rounded: "{rounded.sm}"
     padding: "0 10px"
     height: "36px"
-  status-pill:
-    backgroundColor: "transparent"
-    textColor: "{colors.ink-2}"
-    typography: "{typography.small}"
-    rounded: "{rounded.hair}"
-    padding: "0 7px"
-    height: "20px"
-  status-pill-error:
-    backgroundColor: "{colors.ink}"
-    textColor: "{colors.paper}"
   tree-row-active:
     backgroundColor: "{colors.proof-blue-soft}"
     textColor: "{colors.proof-blue-text}"
@@ -241,7 +231,7 @@ A near-monochrome paper-and-ink palette with a single proof-blue accent; colour 
 - **Label** (400, 16px, letter-spacing 0.04em, lowercased into Latin Modern small caps): panel headers ("files", "file outline"), list column heads, field labels, log levels.
 - **Body Strong** (600, 16px): the project name in the ink bar.
 - **Body** (400 and 600, 14px, 1.45): every control, menu item, log message, toast. Buttons and tabs use 600.
-- **Small** (400 and 600, 12px): toolbar text, file paths, hints, counts, status pills, kbd.
+- **Small** (400 and 600, 12px): toolbar text, file paths, hints, counts, kbd.
 - **Code** (400, 14px, 1.65): the source editor; 12px for paths, log context and raw log.
 
 ### Named Rules
@@ -253,11 +243,11 @@ A near-monochrome paper-and-ink palette with a single proof-blue accent; colour 
 
 The editor is a fixed three-column workspace under a 52px ink bar: Files (default 250px, with the outline below it at 38% height when open) | Source | PDF, each split by a one-pixel hairline divider with an invisible 11px grab area that turns proof blue on hover or focus. The compile log docks under the PDF at 45% height (minimum 160px). Pane toolbars and panel headers are 38px, sit on paper and end in a hairline.
 
-The project list is a single centred column (max 1040px, 48px/24px/64px padding) headed by the wordmark over an ink rule, followed by a search field (max 320px) and a ruled list: 58px rows in a four-column grid, hairlines between rows, no boxes.
+The project list is a single centred column (max 1080px) headed by one row: the wordmark, Connect AI, New, and the account menu, over an ink rule. The two sections, LaTeX and Vaults, hang from that rule. Then a ruled list: 52px rows of name, compiler, last change and one ⋯ menu, hairlines between rows, no boxes. The Name and Changed column labels sort the list. A search field appears from seven projects on.
 
-Spacing runs on a 4px base (4, 8, 12, 16, 24, with 48 for page tops); control heights are 26 (small), 28 (icon), 32 (default), 36 (fields) and 40 on touch-width screens.
+Spacing runs on a 4px base (4, 8, 12, 16, 24, with 48 for page tops); control heights are 26 (small), 28 (icon), 32 (default) and 36 (fields). Under a finger (`pointer: coarse`) every control is at least 40px, whatever the width of the screen.
 
-Responsive: under 1180px, top-bar button labels collapse to icons. Under 640px the bar wraps with Compile on its own full-width row, the workspace shows one pane at a time behind a Files / Source / PDF switch (34px buttons, active one ink-outlined), tree rows grow to 40px, and the project list becomes two-line rows with 36px actions. The PDF toolbar uses container queries to shed the page count (660px) and status pill (480px).
+Responsive: under 760px, top-bar button labels collapse to icons. When the workspace is narrow it shows one pane at a time behind a Files / Source / PDF switch, with Compile in the same row. Under 640px the bar's rarer actions move into its ⋯ menu, the project list drops the compiler column, and the vault's ribbon becomes a bottom bar.
 
 ## Elevation & Depth
 
@@ -271,7 +261,7 @@ Flat. Structure is drawn with one-pixel hairlines and tonal shifts between paper
 
 ## Shapes
 
-Nearly square. Controls, rows, inputs and tooltips use a 3px radius; menus and modals 5px; status pills, inline code, kbd, file chips and the stale-PDF note 2px. Slugs are hard rectangles with no radius. Circles are kept for people and connection: avatars, presence dots and the connection mark (filled when live, a hollow blinking ring when reconnecting). Icons are one stroke set on a 24px grid at 1.75 stroke (`src/components/Icon.tsx`), filled only for the Compile play triangle.
+Nearly square. Controls, rows, inputs and tooltips use a 3px radius; menus and modals 5px; inline code, kbd and file chips 2px. Slugs are hard rectangles with no radius. Circles are kept for people: avatars and presence dots. Icons are one stroke set on a 24px grid at 1.75 stroke (`src/components/Icon.tsx`), filled only for the Compile play triangle.
 
 ## Components
 
@@ -280,7 +270,7 @@ Quiet, ruled, and decisive only once.
 - **Shape:** gently squared (3px), 32px tall, 12px side padding, 6px icon gap.
 - **Default:** sheet white with a strong hairline; hover moves to the hover tint with an `ink-3` border. Transitions 0.12s on background, border and colour.
 - **Primary:** proof blue, white 600 label; hover deepens. One per surface.
-- **Compile (on the ink bar):** shell proof blue, minimum 120px, centred label, play icon or spinner. Other bar buttons are transparent with a `shell-line` border.
+- **Compile:** a split button, Compile and a ▾ with the compiler, compiling while typing, and clearing the cache. There is one on screen at a time: in the PDF toolbar, or beside the pane switch when narrow.
 - **Small:** 26px, 12px text, hairline border; active state is the accent tint with accent border and accent text. Danger variant colours only the text, with a danger-soft hover.
 - **Icon / row actions:** borderless 28px (32px in list rows), `ink-2` glyph that darkens on hover.
 - **Focus:** a 2px proof-blue outline with 1px offset everywhere (`shell-focus` on the bar).
@@ -291,19 +281,22 @@ Quiet, ruled, and decisive only once.
 - **Labels:** small-caps Latin Modern, lowercased, `ink-2`.
 
 ### Navigation
-- **Ink bar:** 52px, `shell` ground, `shell-line` bottom rule. Left to right: serif wordmark, project name (16px 600, outlined on hover when renamable), compiler select, Compile, Auto; then presence avatars, Share, Download, appearance switch, user chip.
+- **Top bar:** 52px, `shell` ground, `shell-line` bottom rule. Left to right: wordmark, the Files, PDF and search buttons, the project name (16px 600, outlined on hover when renamable); then the others' avatars, History, Connect AI, Share, and a ⋯ menu with everything used less often. A lost connection is said in words ("Reconnecting…"); a working one is not mentioned.
 - **Tabs (log panel):** 600 text with a 2px ink underline when active; no fill.
 - **Tree and outline:** 28px rows; hover tint, selected `selected`, the open file in accent tint with accent text at 600. File types are 30px solid chips with paper-coloured abbreviations.
 
 ### Menus and Modals
+- **On touch:** Safari on iPhone and iPad has no long-press context menu, so whatever a context menu offers also has a ⋯ button there (file tree rows).
 - **Menu:** sheet white, hairline, 5px, popover shadow, 4px inset, 220px minimum; 600 items with a 12px hint on the right; enters with a 6px rise over 0.16s on `cubic-bezier(0.16, 1, 0.3, 1)`.
 - **Modal:** 460px (720px wide variant), serif 22px heading over a hairline, right-aligned actions, 50% ink scrim. Reduced motion swaps the rise for a fade.
 
 ### Overfull Slug (signature)
 TeX's draft-mode overfull rule: a solid bar, 12px tall, in `--slug` (ink in light, light ink in dark). Width carries severity: **error 9px, warning 4px, typesetting 1px**. It appears in the editor lint gutter beside the offending line (with a 1px ink underline under the range, 2px for errors), in the file tree beside a file with problems, at the head of each log entry and diagnostic tooltip, and in the Log tab counts. Colour never changes with severity.
 
-### Compile Status Pill
-Set like a TeX box: 20px, 12px 600, 2px radius. Idle and success are a ruled frame (success with an `ink-3` border and ink text); error, failure and timeout invert to solid ink with paper text. The stale-PDF note uses the same solid ink, and the previous PDF stays visible at 55% opacity until the new one lands.
+### PDF Viewer
+One toolbar row: Compile, Log with its slugs and counts, then the page field, zoom, find and present. A build shows as the progress line under the toolbar; the PDF is never dimmed or taken away. If the source does not compile, the last good PDF stays and one line above it says so.
+
+Pages are drawn at the pixels of the screen, their edges on whole pixels, so text is as sharp as the PDF allows; a zoomed-in page draws only the part on screen at full sharpness and stays under 8 megapixels, the memory a phone allows. Zooming keeps the point under the pointer or the fingers. A resize, a recompile or a zoom never moves the reader's place.
 
 ### Log Entries
 Ruled lines, as in a log file: 10px vertical padding, a hairline below, slug and small-caps level in the head, mono location, a proof-blue "jump" link that fades in on hover, 14px message, optional hint with a proof-blue icon, and mono context on paper.

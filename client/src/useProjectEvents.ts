@@ -68,7 +68,8 @@ export function useProjectEvents(
 ): { users: PresenceUser[]; agents: AgentStatus[]; connected: boolean } {
   const [users, setUsers] = useState<PresenceUser[]>([]);
   const [agents, setAgents] = useState<AgentStatus[]>([]);
-  const [connected, setConnected] = useState(false);
+  // True until a connection fails or drops, so opening a project does not flash a warning.
+  const [connected, setConnected] = useState(true);
   const ws = useRef<WebSocket | null>(null);
   const seenVersion = useRef<string | null>(null);
   const handler = useRef(onEvent);

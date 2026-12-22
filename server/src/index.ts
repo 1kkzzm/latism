@@ -26,7 +26,7 @@ import {
   disconnectUser as disconnectEditor, editText, flushAll, flushProject, moveCollabState, replaceText,
 } from './collab.js';
 import { broadcast, closeChannel, createEventServer, disconnectShareViewers as disconnectShareEvents, disconnectUser as disconnectEvents } from './events.js';
-import { pdfManifest, readChunk } from './pdfChunks.js';
+import { pdfManifest, readChunk, readRest } from './pdfChunks.js';
 import { jobsWithPdf, pdfVersion } from './texOutput.js';
 import { relinkAfterMove } from './relink.js';
 import { backlinksTo, searchProject } from './search.js';
@@ -1065,15 +1065,21 @@ api.post('/projects/:id/clear-cache', async (req, res) => {
   res.status(204).end();
 });
 
+/**
+ * An address that names the version it wants (v) can be kept: opening an unchanged project again then
+ * downloads nothing. Private, and never through a share link, which can be turned off.
+ */
+function pdfCaching(req: Request, res: Response, version: string | null) {
+  const keep = version !== null && req.query.v === version && !res.locals.viaShareLink;
+  res.setHeader('Cache-Control', keep ? 'private, max-age=2592000, immutable' : 'no-store');
+}
+
 api.get('/projects/:id/output.pdf', async (req, res) => {
   const target = typeof req.query.file === 'string' && req.query.file ? req.query.file : null;
   const found = await findOutputPdf(id(req), target);
   if (!found) throw new HttpError(404, 'No PDF yet, compile the project first');
   const version = await pdfVersion(found.pdfPath);
-  // An address that names the version it wants (v) can be kept: opening an unchanged project again then
-  // downloads nothing. Private, and never through a share link, which can be turned off.
-  const keep = version !== null && req.query.v === version && !res.locals.viaShareLink;
-  res.setHeader('Cache-Control', keep ? 'private, max-age=2592000, immutable' : 'no-store');
+  pdfCaching(req, res, version);
   // The viewer asks for pieces of one version of the PDF (pdf-manifest below); never mix in another one.
   if (typeof req.query.pv === 'string' && req.query.pv !== version) {
     throw new HttpError(412, 'The PDF has changed');
@@ -1095,8 +1101,18 @@ api.get('/projects/:id/pdf-manifest', async (req, res) => {
   if (!found) throw new HttpError(404, 'No PDF yet, compile the project first');
   const manifest = await pdfManifest(found.pdfPath);
   if (!manifest) throw new HttpError(409, 'The PDF is being written, try again');
-  res.setHeader('Cache-Control', 'no-store');
+  pdfCaching(req, res, manifest.version);
   res.json(manifest);
+});
+
+api.get('/projects/:id/pdf-rest', async (req, res) => {
+  const target = typeof req.query.file === 'string' && req.query.file ? req.query.file : null;
+  const found = await findOutputPdf(id(req), target);
+  const version = String(req.query.v ?? '');
+  const data = found && (await readRest(found.pdfPath, version));
+  if (!data) throw new HttpError(412, 'The PDF has changed');
+  pdfCaching(req, res, version);
+  res.type('application/octet-stream').send(data);
 });
 
 api.get('/projects/:id/pdf-chunk/:hash', async (req, res) => {

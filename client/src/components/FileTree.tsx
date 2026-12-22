@@ -110,11 +110,11 @@ export const FileTree = memo(function FileTree(props: Props) {
     if (!ctxMenu) return;
     const close = () => setCtxMenu(null);
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
-    window.addEventListener('mousedown', close);
+    window.addEventListener('pointerdown', close);
     window.addEventListener('keydown', onKey);
     window.addEventListener('scroll', close, true);
     return () => {
-      window.removeEventListener('mousedown', close);
+      window.removeEventListener('pointerdown', close);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('scroll', close, true);
     };
@@ -190,8 +190,9 @@ export const FileTree = memo(function FileTree(props: Props) {
     e.preventDefault();
     e.stopPropagation();
     if (entry) setSelected(entry.path);
-    const x = Math.min(e.clientX, window.innerWidth - 216);
-    const y = Math.min(e.clientY, window.innerHeight - 220);
+    const height = matchMedia('(pointer: coarse)').matches ? 300 : 220;
+    const x = Math.max(8, Math.min(e.clientX, window.innerWidth - 216));
+    const y = Math.max(8, Math.min(e.clientY, window.innerHeight - height));
     setCtxMenu({ x, y, entry });
   };
 
@@ -306,6 +307,19 @@ export const FileTree = memo(function FileTree(props: Props) {
               ))}
             </span>
           )}
+          {!props.readOnly && (
+            // Touch screens only: Safari on iPhone and iPad has no long-press context menu.
+            <button
+              type="button"
+              className="tree-more"
+              tabIndex={-1}
+              aria-label={`Actions for ${node.name}`}
+              onDoubleClick={(e) => e.stopPropagation()}
+              onClick={(e) => openContext(e, { path: node.path, type: node.type })}
+            >
+              <Icon name="more" />
+            </button>
+          )}
         </div>
         {node.type === 'folder' && isOpen && node.children.length > 0 && (
           <ul role="group">{node.children.map((c) => renderNode(c, depth + 1))}</ul>
@@ -375,7 +389,7 @@ export const FileTree = memo(function FileTree(props: Props) {
         {!props.readOnly && <div className="tree-hint" onClick={() => setSelected(null)}>Drop files here to upload</div>}
       </div>
       {ctxMenu && (
-        <div className="ctx-menu" role="menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="ctx-menu" role="menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} onPointerDown={(e) => e.stopPropagation()}>
           <button
             className="menu-item"
             role="menuitem"

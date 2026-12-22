@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon, type IconName } from './Icon';
 
 export interface MenuItem {
@@ -8,6 +8,8 @@ export interface MenuItem {
   /** Runs the item instead of following a link. */
   onSelect?: () => void;
   icon?: IconName;
+  /** A setting that is on or off, or one of several: shows a tick when on. */
+  checked?: boolean;
   danger?: boolean;
   disabled?: boolean;
 }
@@ -33,14 +35,24 @@ export function Menu({
   listClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [above, setAbove] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const listBox = useRef<HTMLDivElement>(null);
+
+  // Opens upwards when it would run off the bottom of the screen and there is room above.
+  useLayoutEffect(() => {
+    if (!open) return setAbove(false);
+    const list = listBox.current!.getBoundingClientRect();
+    const from = button.current!.getBoundingClientRect();
+    setAbove(list.bottom > window.innerHeight && from.top > list.height + 8);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
-    const list = () => [...root.current!.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')];
-    list()[0]?.focus();
-    const onDown = (e: MouseEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
+    const list = () => [...root.current!.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])')];
+    (list().find((el) => el.getAttribute('aria-checked') === 'true') ?? list()[0])?.focus();
+    const onDown = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
     const onKey = (e: KeyboardEvent) => {
       const items = list();
       const i = items.indexOf(document.activeElement as HTMLElement);
@@ -53,10 +65,10 @@ export function Menu({
         items[next]?.focus();
       } else if (e.key === 'Tab') setOpen(false);
     };
-    document.addEventListener('mousedown', onDown);
+    document.addEventListener('pointerdown', onDown);
     document.addEventListener('keydown', onKey);
     return () => {
-      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('pointerdown', onDown);
       document.removeEventListener('keydown', onKey);
     };
   }, [open]);
@@ -73,6 +85,7 @@ export function Menu({
   const body = (item: MenuItem) => (
     <>
       <span className="menu-item-lead">
+        {item.checked !== undefined && <span className="menu-tick">{item.checked && <Icon name="check" size={14} />}</span>}
         {item.icon && <Icon name={item.icon} size={15} />}
         <span>{item.label}</span>
       </span>
@@ -95,7 +108,7 @@ export function Menu({
         {label}
       </button>
       {open && (
-        <div className={listClassName ? `menu-list ${listClassName}` : 'menu-list'} role="menu">
+        <div ref={listBox} className={`menu-list ${above ? 'menu-above' : ''} ${listClassName ?? ''}`} role="menu">
           {shown.map((item, i) => {
             if (item === MENU_SEPARATOR) return <div key={`sep-${i}`} className="ctx-sep" role="separator" />;
             const cls = `menu-item ${item.danger ? 'danger' : ''}`;
@@ -112,7 +125,8 @@ export function Menu({
                   key={item.label}
                   type="button"
                   className={cls}
-                  role="menuitem"
+                  role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+                  aria-checked={item.checked}
                   onClick={() => {
                     setOpen(false);
                     item.onSelect!();
