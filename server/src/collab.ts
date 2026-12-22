@@ -10,6 +10,7 @@
  * would be duplicated. Restoring the same Yjs history avoids that. If the file was
  * changed outside the editor, the difference is applied on top of the stored state.
  */
+import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -34,7 +35,6 @@ export const CLOSE_FORBIDDEN = 4403;
 
 /** Signed-in email behind each connection (null when sign-in is off). */
 const connEmail = new WeakMap<WebSocket, string | null>();
-/** Connections from viewers: their document updates are ignored. */
 /** Connections from viewers: their document updates are ignored. */
 const readOnlyConns = new WeakSet<WebSocket>();
 /** Connections authenticated via a project's share link rather than membership. */
@@ -124,9 +124,9 @@ class Room extends Y.Doc {
       // State first: if we crash in between, the next load reconciles it with the file.
       const state = statePath(this.projectId, this.filePath);
       mkdirSync(path.dirname(state), { recursive: true });
-      writeFileSync(state, Y.encodeStateAsUpdate(this));
+      writeWhole(this.projectId, state, Y.encodeStateAsUpdate(this));
       if (content !== this.lastSaved) {
-        writeFileSync(this.absPath, content);
+        writeWhole(this.projectId, this.absPath, content);
         this.lastSaved = content;
       }
       this.dirty = false;
@@ -145,6 +145,23 @@ class Room extends Y.Doc {
     this.conns.clear();
     this.awareness.destroy();
     this.destroy();
+  }
+}
+
+/**
+ * Writes a new file and renames it over the old one. Writing in place empties the file first, so a full
+ * disk or a crash at that moment would lose what someone wrote.
+ */
+function writeWhole(projectId: string, file: string, data: string | Uint8Array) {
+  const tmp = path.join(projectDir(projectId), `.save-${randomBytes(6).toString('hex')}.tmp`);
+  try {
+    writeFileSync(tmp, data);
+    renameSync(tmp, file);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    // Windows refuses to replace a file another program has open; writing into it still works.
+    if (process.platform !== 'win32' || !['EPERM', 'EBUSY', 'EACCES'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err;
+    writeFileSync(file, data);
   }
 }
 
@@ -405,7 +422,7 @@ export function editText(projectId: string, filePath: string, compute: (text: st
   const edits = compute(text);
   if (!edits.length) return false;
   for (const e of desc(edits)) text = text.slice(0, e.from) + e.insert + text.slice(e.to);
-  writeFileSync(abs, text);
+  writeWhole(projectId, abs, text);
   return true;
 }
 

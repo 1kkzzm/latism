@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { buildDir, HttpError } from './projects.js';
+import { ensureBuildFolder, readBuildFile, writeBuildFile } from './texOutput.js';
 import { texRunner } from './sandbox.js';
 import { runInCompileSlot } from './compile.js';
 
@@ -88,14 +89,17 @@ export function renderTikz(id: string, source: string): Promise<string> {
 }
 
 async function draw(id: string, hash: string, tex: string): Promise<string> {
-  const hostDir = path.join(buildDir(id), 'tikz');
+  const root = buildDir(id);
+  const hostDir = path.join(root, 'tikz');
   const hostSvg = path.join(hostDir, `${hash}.svg`);
-  if (existsSync(hostSvg)) return fs.readFile(hostSvg, 'utf8');
+  const read = async (p: string) => (await readBuildFile(root, p))?.toString('utf8') ?? null;
+  const drawn = await read(hostSvg);
+  if (drawn) return drawn;
 
   const { runner, problem } = await texRunner();
   if (!runner) throw new HttpError(503, `TeX is not available: ${problem}`);
-  await fs.mkdir(hostDir, { recursive: true });
-  await fs.writeFile(path.join(hostDir, `${hash}.tex`), tex, 'utf8');
+  await ensureBuildFolder(root, 'tikz');
+  await writeBuildFile(path.join(hostDir, `${hash}.tex`), tex);
   const { out } = runner.paths(id);
   const dir = runner.kind === 'docker' ? `${out}/tikz` : hostDir;
   const file = (ext: string) => (runner.kind === 'docker' ? `${dir}/${hash}.${ext}` : path.join(dir, `${hash}.${ext}`));
@@ -111,7 +115,7 @@ async function draw(id: string, hash: string, tex: string): Promise<string> {
       );
       if (res.timedOut) throw new HttpError(422, 'TeX took too long to draw this picture');
       if (res.code !== 0 || !existsSync(path.join(hostDir, `${hash}.dvi`))) {
-        const log = await fs.readFile(path.join(hostDir, `${hash}.log`), 'utf8').catch(() => res.output);
+        const log = (await read(path.join(hostDir, `${hash}.log`))) ?? res.output;
         throw new HttpError(422, firstError(log));
       }
       const svg = await runner.run(
@@ -126,5 +130,7 @@ async function draw(id: string, hash: string, tex: string): Promise<string> {
   } finally {
     for (const ext of ['tex', 'dvi', 'log', 'aux']) await fs.rm(path.join(hostDir, `${hash}.${ext}`), { force: true }).catch(() => {});
   }
-  return fs.readFile(hostSvg, 'utf8');
+  const svg = await read(hostSvg);
+  if (!svg) throw new HttpError(422, 'The picture could not be turned into SVG');
+  return svg;
 }

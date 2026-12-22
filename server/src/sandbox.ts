@@ -33,23 +33,34 @@ export interface TexRunner {
   toRel(id: string, file: string): string | null;
 }
 
+/** Console output kept from a run: its start and its end. A looping document can print without limit. */
+const KEEP_OUTPUT = 2 * 1024 * 1024;
+
 function collect(child: ChildProcess, timeoutMs: number, onTimeout: () => void): Promise<RunResult> {
   return new Promise((resolve) => {
-    let output = '';
+    let head = '';
+    let tail = '';
+    const add = (d: Buffer) => {
+      if (head.length < KEEP_OUTPUT) head += d;
+      else {
+        tail += d;
+        if (tail.length > 2 * KEEP_OUTPUT) tail = tail.slice(-KEEP_OUTPUT);
+      }
+    };
     let timedOut = false;
     const timer = setTimeout(() => {
       timedOut = true;
       onTimeout();
     }, timeoutMs);
-    child.stdout?.on('data', (d) => (output += d));
-    child.stderr?.on('data', (d) => (output += d));
+    child.stdout?.on('data', add);
+    child.stderr?.on('data', add);
     child.on('error', (err) => {
       clearTimeout(timer);
-      resolve({ code: -1, output: output + `\nCould not start: ${err.message}`, timedOut });
+      resolve({ code: -1, output: head + tail + `\nCould not start: ${err.message}`, timedOut });
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolve({ code, output, timedOut });
+      resolve({ code, output: head + tail, timedOut });
     });
   });
 }
@@ -153,6 +164,8 @@ async function startContainer(id: string): Promise<void> {
     '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges',
     '--pids-limit', '512',
+    // No single file may outgrow this, or a looping document could fill the server's disk.
+    '--ulimit', 'fsize=536870912:536870912',
     '--memory', TEX_MEMORY,
     '--cpus', TEX_CPUS,
     '--tmpfs', '/tmp:rw,size=1g',

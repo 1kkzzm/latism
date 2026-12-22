@@ -11,6 +11,7 @@
     "build": "npm run build -w client",
     "build:mcp": "npm --prefix mcp run bundle",
     "start": "npm run build && npm run start -w server",
+    "test": "node --import tsx --test scripts/lint-test.mjs scripts/log-test.mjs scripts/output-test.mjs",
     "typecheck": "npm run typecheck -w server && npm run typecheck -w client && npx tsc --noEmit -p mcp/tsconfig.json",
     "sandbox:pull": "docker pull texlive/texlive:latest"
   },

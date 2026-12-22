@@ -115,7 +115,11 @@ export interface CompileEntry {
 
 export interface CompileResult {
   status: 'success' | 'error' | 'timeout' | 'failure';
+  /** There is a PDF to show: this build's, or the last good one when `stale`. */
   pdf: boolean;
+  stale: boolean;
+  /** Names the exact PDF: the same version is always the same bytes. */
+  pdfVersion: string | null;
   buildId: string;
   durationMs: number;
   entries: CompileEntry[];
@@ -202,6 +206,7 @@ const p = (id: string) => `/api/projects/${id}`;
 type ProjectDetail = ProjectMeta & {
   files: FileEntry[];
   hasPdf: boolean;
+  pdfVersion: string | null;
   compiledFile?: string | null;
 };
 
@@ -463,8 +468,9 @@ export const rawUrl = (id: string, path: string, query?: Record<string, string |
   return withShare(id, qs ? `${base}?${qs}` : base);
 };
 export const rawDownloadUrl = (id: string, path: string) => withShare(id, `${rawBase(id, path)}?download=1`);
-export const pdfUrl = (id: string, buildId: string, file?: string | null) =>
-  withShare(id, `${p(id)}/output.pdf?v=${buildId}${file ? `&file=${encodeURIComponent(file)}` : ''}`);
+/** The browser keeps this PDF: a new build has another version, so another address. */
+export const pdfUrl = (id: string, version: string, file?: string | null) =>
+  withShare(id, `${p(id)}/output.pdf?v=${version}${file ? `&file=${encodeURIComponent(file)}` : ''}`);
 export const pdfDownloadUrl = (id: string, file?: string | null) =>
   withShare(id, `${p(id)}/output.pdf?download=1${file ? `&file=${encodeURIComponent(file)}` : ''}`);
 export const zipUrl = (id: string) => withShare(id, `${p(id)}/download.zip`);

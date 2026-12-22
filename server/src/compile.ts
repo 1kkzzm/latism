@@ -9,6 +9,9 @@ import { flushProject } from './collab.js';
 import { parseLog, type LogEntry } from './logParser.js';
 import { buildDir, filesRoot, getProject, listFiles, resolveInProject, type Engine, type FileEntry } from './projects.js';
 import { texRunner, type TexRunner } from './sandbox.js';
+import {
+  copyPublishedPdf, ensureBuildFolder, jobsWithPdf, pdfVersion, publishPdf, publishedPdf, readBuildFile, writeBuildFile,
+} from './texOutput.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -19,9 +22,13 @@ export interface CompileEntry extends Omit<LogEntry, 'file'> {
 
 export interface CompileResult {
   status: 'success' | 'error' | 'timeout' | 'failure';
-  /** Whether a PDF is available to display (may exist even when there are errors). */
+  /** Whether a PDF is available to display: this build's, or the last good one when `stale`. */
   pdf: boolean;
-  /** Changes on every compile; used by clients to bust the PDF cache. */
+  /** This build made no PDF, so the one on display is from an earlier build. */
+  stale: boolean;
+  /** Names the exact PDF on display: the same version is always the same bytes. */
+  pdfVersion: string | null;
+  /** Changes on every compile. */
   buildId: string;
   durationMs: number;
   entries: CompileEntry[];
@@ -80,14 +87,24 @@ async function fileHash(p: string): Promise<string | null> {
   }
 }
 
+/** The same for a file TeX wrote. */
+async function builtHash(hostOut: string, p: string): Promise<string | null> {
+  const data = await readBuildFile(hostOut, p);
+  return data && sha256(data);
+}
+
+const builtText = async (hostOut: string, p: string) => {
+  const data = await readBuildFile(hostOut, p);
+  return data && new TextDecoder('utf-8').decode(data);
+};
+
 const shellEscapeFlag = (runner: TexRunner) => (runner.kind === 'docker' ? '-shell-restricted' : '-no-shell-escape');
 
 async function ensureEpstopdfConfig(runner: TexRunner, hostOut: string, runnerOut: string): Promise<void> {
   if (runner.kind !== 'docker') return;
   const cfgPath = path.join(hostOut, 'epstopdf.cfg');
   const content = `\\epstopdfsetup{outdir=${runnerOut}/}\n`;
-  const existing = await fs.readFile(cfgPath, 'utf8').catch(() => null);
-  if (existing !== content) await fs.writeFile(cfgPath, content, 'utf8');
+  if ((await builtText(hostOut, cfgPath)) !== content) await writeBuildFile(cfgPath, content);
 }
 
 async function latexmkArgs(
@@ -263,13 +280,16 @@ const FMT_LOAD_FAILED = /Fatal format file error|cannot open format/i;
 
 /**
  * Whether a TeX run that was given `-fmt` could not load it. The message differs between TeX Live and
- * MiKTeX, but either way TeX writes no new log, and the one left from the previous compile is stale.
+ * MiKTeX, but either way TeX writes no new log: the one there is still the one from before (`logBefore`).
  * `ranTex` is false when latexmk found everything up to date: no new log then is not a failure.
  */
-async function formatFailed(output: string, logPath: string, since: number, ranTex = true): Promise<boolean> {
+async function formatFailed(output: string, logPath: string, logBefore: number, ranTex = true): Promise<boolean> {
   if (FMT_LOAD_FAILED.test(output)) return true;
-  return ranTex && ((await fs.stat(logPath).catch(() => null))?.mtimeMs ?? 0) < since - 2000;
+  return ranTex && (await writtenAt(logPath)) === logBefore;
 }
+
+/** When a file was last written, 0 if there is none. */
+const writtenAt = async (file: string) => (await fs.lstat(file).catch(() => null))?.mtimeMs ?? 0;
 
 /** Forgets a format that TeX could not load, and never rebuilds it. `fmtBase` is the runner path without `.fmt`. */
 async function dropBrokenFormat(id: string, hostOut: string, fmtBase: string): Promise<void> {
@@ -361,7 +381,7 @@ async function buildPreambleFormat(
   const hostTmpFmt = path.join(hostOut, `${tmpName}.fmt`);
   const hostTmpLog = path.join(hostOut, `${tmpName}.log`);
   const runnerTmpTex = runner.kind === 'docker' ? `${runnerOut}/${tmpName}.tex` : hostTmpTex;
-  await fs.writeFile(hostTmpTex, preamble + FMT_SKIPPER, 'utf8');
+  await writeBuildFile(hostTmpTex, preamble + FMT_SKIPPER);
 
   const dumpArgs = [
     '-ini',
@@ -585,16 +605,23 @@ async function runCompile(id: string, quick: boolean, requestedFile: string | nu
   const targetFile = await resolveTargetDocument(id, files, meta.mainFile, requestedFile);
   const mainAbs = path.join(hostRoot, targetFile);
 
-  const base: Omit<CompileResult, 'status' | 'pdf' | 'durationMs' | 'entries' | 'log' | 'output'> = {
+  const jobName = jobNameFor(targetFile);
+
+  const base: Pick<CompileResult, 'buildId' | 'engine' | 'mainFile' | 'settled'> = {
     buildId: String(started),
     engine: meta.engine,
     mainFile: targetFile,
     settled: true,
   };
+  /** The PDF people see when this build does not make one. */
+  const onDisplay = async (): Promise<Pick<CompileResult, 'pdf' | 'stale' | 'pdfVersion'>> => {
+    const file = await publishedPdf(id, jobName);
+    return { pdf: file !== null, stale: file !== null, pdfVersion: file && (await pdfVersion(file)) };
+  };
 
   if (!existsSync(mainAbs)) {
     return {
-      ...base, status: 'failure', pdf: false, durationMs: 0, log: '', output: '',
+      ...base, ...(await onDisplay()), status: 'failure', durationMs: 0, log: '', output: '',
       entries: [{ level: 'error', message: `File "${targetFile}" not found`, file: null, line: null, content: '' }],
     };
   }
@@ -602,7 +629,7 @@ async function runCompile(id: string, quick: boolean, requestedFile: string | nu
   const { runner, problem } = await texRunner();
   if (!runner) {
     return {
-      ...base, status: 'failure', pdf: false, durationMs: 0, log: '', output: '',
+      ...base, ...(await onDisplay()), status: 'failure', durationMs: 0, log: '', output: '',
       entries: [{ level: 'error', message: `The TeX sandbox is not available: ${problem}.`, file: null, line: null, content: '' }],
     };
   }
@@ -610,26 +637,24 @@ async function runCompile(id: string, quick: boolean, requestedFile: string | nu
 
   // TeX writes .aux files for \include'd files next to them inside the output dir.
   const folders = files.filter((f) => f.type === 'folder');
-  await fs.mkdir(hostOut, { recursive: true });
+  await ensureBuildFolder(hostOut);
   await ensureEpstopdfConfig(runner, hostOut, out);
-  if (folders.length) {
-    await Promise.all(folders.map((f) => fs.mkdir(path.join(hostOut, f.path), { recursive: true })));
-  }
+  for (const f of folders) await ensureBuildFolder(hostOut, f.path);
 
   const fileList = files.filter((f) => f.type !== 'folder').map((f) => f.path).sort().join('\n');
   const [prevFileList, prevBibSig, currentBibSig] = await Promise.all([
-    fs.readFile(fileListMark(id), 'utf8').catch(() => null),
-    fs.readFile(bibSigMark(id), 'utf8').catch(() => null),
+    builtText(hostOut, fileListMark(id)),
+    builtText(hostOut, bibSigMark(id)),
     bibSignature(hostRoot, files),
   ]);
   const filesChanged = prevFileList !== fileList;
   const bibChanged = prevBibSig !== currentBibSig;
 
-  const jobName = jobNameFor(targetFile);
   const pdfPath = path.join(hostOut, `${jobName}.pdf`);
   const logPath = path.join(hostOut, `${jobName}.log`);
   const auxPath = path.join(hostOut, `${jobName}.aux`);
   const tocPath = path.join(hostOut, `${jobName}.toc`);
+  const logBefore = await writtenAt(logPath);
   const markPath = unsettledMark(id, jobName);
   const wasUnsettled = existsSync(markPath);
 
@@ -654,21 +679,21 @@ async function runCompile(id: string, quick: boolean, requestedFile: string | nu
   // and run one direct engine pass (using a cached `.fmt` preamble dump for pdfLaTeX when possible).
   const canDirectQuick = quick && existsSync(auxPath) && !filesChanged && !bibChanged;
   if (canDirectQuick) {
-    const [auxBefore, tocBefore] = await Promise.all([fileHash(auxPath), fileHash(tocPath)]);
+    const [auxBefore, tocBefore] = await Promise.all([builtHash(hostOut, auxPath), builtHash(hostOut, tocPath)]);
     const fmtBase = await ensurePreambleFormat(id, runner, meta.engine, hostRoot, hostOut, out, targetFile, env, files);
     let res = await runDirectPass(id, runner, meta.engine, out, jobName, targetFile, fmtBase, env);
     // Transparently retry without `-fmt` if the format failed to load (e.g. engine version mismatch).
-    if (fmtBase && !res.timedOut && (await formatFailed(res.output, logPath, started))) {
+    if (fmtBase && !res.timedOut && (await formatFailed(res.output, logPath, logBefore))) {
       await dropBrokenFormat(id, hostOut, fmtBase);
       res = await runDirectPass(id, runner, meta.engine, out, jobName, targetFile, null, env);
     }
     ({ code, output, timedOut } = res);
-    const [auxAfter, tocAfter, rawLog] = await Promise.all([
-      fileHash(auxPath),
-      fileHash(tocPath),
-      existsSync(logPath) ? fs.readFile(logPath) : Promise.resolve(null),
+    const [auxAfter, tocAfter, logText] = await Promise.all([
+      builtHash(hostOut, auxPath),
+      builtHash(hostOut, tocPath),
+      builtText(hostOut, logPath),
     ]);
-    const logPreview = rawLog ? new TextDecoder('utf-8').decode(rawLog) : '';
+    const logPreview = logText ?? '';
     const needsRerun =
       wasUnsettled ||
       auxBefore !== auxAfter ||
@@ -687,7 +712,7 @@ async function runCompile(id: string, quick: boolean, requestedFile: string | nu
       meta.engine === 'pdflatex' ? await builtPreambleFormat(id, runner, meta.engine, hostRoot, hostOut, out, targetFile, files) : null;
     let res = await runLatexmk(fmtBase);
     const ranTex = /^Running '(?:pdf|xe|lua)?latex/m.test(res.output);
-    if (fmtBase && !res.timedOut && (await formatFailed(res.output, logPath, started, ranTex))) {
+    if (fmtBase && !res.timedOut && (await formatFailed(res.output, logPath, logBefore, ranTex))) {
       await dropBrokenFormat(id, hostOut, fmtBase);
       res = await runLatexmk(null, true);
     }
@@ -705,7 +730,7 @@ async function runCompile(id: string, quick: boolean, requestedFile: string | nu
     }
   }
 
-  const log = existsSync(logPath) ? new TextDecoder('utf-8').decode(await fs.readFile(logPath)) : '';
+  const log = (await builtText(hostOut, logPath)) ?? '';
   const entries: CompileEntry[] = parseLog(log).map((e) => ({
     ...e,
     file: e.file ? runner.toRel(id, e.file.replace(/^"|"$/g, '')) : null,
@@ -719,22 +744,26 @@ async function runCompile(id: string, quick: boolean, requestedFile: string | nu
   }
 
   await Promise.all([
-    settled ? fs.rm(markPath, { force: true }) : fs.writeFile(markPath, ''),
-    fs.writeFile(fileListMark(id), fileList),
-    fs.writeFile(bibSigMark(id), currentBibSig),
+    settled ? fs.rm(markPath, { force: true }) : writeBuildFile(markPath, ''),
+    writeBuildFile(fileListMark(id), fileList),
+    writeBuildFile(bibSigMark(id), currentBibSig),
   ]);
 
   const hasErrors = entries.some((e) => e.level === 'error');
-  const pdf = existsSync(pdfPath);
-  if (pdf) {
+  const published = await publishPdf(id, jobName);
+  const display = await onDisplay();
+  // The log is the last TeX run's, also when latexmk found everything up to date and ran nothing.
+  const made = published === 'new' || (!timedOut && /^Output written on /m.test(log));
+  if (made) {
     lastCompiledFile.set(id, targetFile);
     clearSynctexCache(id);
   }
   return {
     ...base,
     settled,
-    status: timedOut ? 'timeout' : !pdf ? 'failure' : hasErrors ? 'error' : 'success',
-    pdf,
+    ...display,
+    stale: display.pdf && !made,
+    status: timedOut ? 'timeout' : !made ? 'failure' : hasErrors ? 'error' : 'success',
     durationMs: Date.now() - started,
     entries,
     log,
@@ -757,7 +786,7 @@ async function resolveTargetCandidates(id: string, targetFile?: string | null): 
     try {
       const rel = resolveInProject(id, targetFile).rel;
       push(rel);
-      if (!existsSync(path.join(buildDir(id), `${jobNameFor(rel)}.pdf`))) {
+      if (!(await publishedPdf(id, jobNameFor(rel)))) {
         const files = await listFiles(id);
         push(await resolveTargetDocument(id, files, meta.mainFile, rel));
       }
@@ -770,34 +799,21 @@ async function resolveTargetCandidates(id: string, targetFile?: string | null): 
   return candidates;
 }
 
-/** Finds the compiled PDF matching `targetFile`, falling back to mainFile or the newest PDF in build/. */
+/** Finds the compiled PDF matching `targetFile`, falling back to mainFile or the project's newest PDF. */
 export async function findOutputPdf(id: string, targetFile?: string | null): Promise<ResolvedPdf | null> {
-  const out = buildDir(id);
   const candidates = await resolveTargetCandidates(id, targetFile);
   for (const c of candidates) {
-    const p = path.join(out, `${jobNameFor(c)}.pdf`);
-    if (existsSync(p)) return { pdfPath: p, mainFile: c };
+    const pdfPath = await publishedPdf(id, jobNameFor(c));
+    if (pdfPath) return { pdfPath, mainFile: c };
   }
-  const names = await fs.readdir(out).catch(() => []);
-  const pdfs = names.filter(
-    (n) => n.toLowerCase().endsWith('.pdf') && !/-eps-converted-to\.pdf$/i.test(n) && !n.startsWith('latism_fmt_'),
-  );
-  if (!pdfs.length) return null;
-  const stats = await Promise.all(
-    pdfs.map(async (n) => {
-      const p = path.join(out, n);
-      const st = await fs.stat(p).catch(() => null);
-      return st ? { name: n, pdfPath: p, mtimeMs: st.mtimeMs } : null;
-    }),
-  );
-  const newest = stats
-    .filter((x): x is { name: string; pdfPath: string; mtimeMs: number } => x !== null)
-    .sort((a, b) => b.mtimeMs - a.mtimeMs)[0];
-  if (!newest) return null;
-  const stem = newest.name.slice(0, -4);
-  const files = await listFiles(id);
-  const matched = files.find((f) => f.type === 'file' && /\.tex$/i.test(f.path) && jobNameFor(f.path) === stem);
-  return { pdfPath: newest.pdfPath, mainFile: matched?.path ?? null };
+  for (const job of await jobsWithPdf(id)) {
+    const pdfPath = await publishedPdf(id, job);
+    if (!pdfPath) continue;
+    const files = await listFiles(id);
+    const matched = files.find((f) => f.type === 'file' && /\.tex$/i.test(f.path) && jobNameFor(f.path) === job);
+    return { pdfPath, mainFile: matched?.path ?? null };
+  }
+  return null;
 }
 
 export async function outputPdfPath(id: string, targetFile?: string | null): Promise<string | null> {
@@ -806,19 +822,13 @@ export async function outputPdfPath(id: string, targetFile?: string | null): Pro
 
 /** Copies an existing compiled PDF (and updates `lastCompiledFile`) when a `.tex` file or folder is renamed. */
 export async function renameCompiledArtifacts(id: string, fromRel: string, toRel: string): Promise<void> {
-  const out = buildDir(id);
-  const copyPdf = async (oldTex: string, newTex: string) => {
-    const srcPdf = path.join(out, `${jobNameFor(oldTex)}.pdf`);
-    const dstPdf = path.join(out, `${jobNameFor(newTex)}.pdf`);
-    if (existsSync(srcPdf) && srcPdf !== dstPdf) {
-      await fs.copyFile(srcPdf, dstPdf).catch(() => {});
-    }
-  };
+  const copyPdf = (oldTex: string, newTex: string) =>
+    copyPublishedPdf(id, jobNameFor(oldTex), jobNameFor(newTex)).catch(() => {});
   const last = lastCompiledFile.get(id);
   if (/\.tex$/i.test(fromRel) && /\.tex$/i.test(toRel)) {
     await copyPdf(fromRel, toRel);
     if (last === fromRel) lastCompiledFile.set(id, toRel);
-  } else if (!fromRel.includes('.') || !existsSync(path.join(out, `${jobNameFor(fromRel)}.pdf`))) {
+  } else if (!fromRel.includes('.') || !(await publishedPdf(id, jobNameFor(fromRel)))) {
     // Folder rename (renameEntry has already moved the directory to `toRel`).
     const files = await listFiles(id).catch(() => []);
     for (const f of files) {

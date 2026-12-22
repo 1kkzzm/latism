@@ -26,7 +26,8 @@ import {
   disconnectUser as disconnectEditor, editText, flushAll, flushProject, moveCollabState, replaceText,
 } from './collab.js';
 import { broadcast, closeChannel, createEventServer, disconnectShareViewers as disconnectShareEvents, disconnectUser as disconnectEvents } from './events.js';
-import { pdfManifest, pdfVersion, readChunk } from './pdfChunks.js';
+import { pdfManifest, readChunk } from './pdfChunks.js';
+import { jobsWithPdf, pdfVersion } from './texOutput.js';
 import { relinkAfterMove } from './relink.js';
 import { backlinksTo, searchProject } from './search.js';
 import { handleMcp } from './mcp.js';
@@ -56,8 +57,29 @@ import {
 } from './teams.js';
 
 const app = express();
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  next();
+});
 app.use(express.json({ limit: '5mb' }));
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES } });
+
+/** Uploads are held in memory until they are saved, so one request may not carry more than this in all. */
+const MAX_UPLOAD_TOTAL = 250 * 1024 * 1024;
+const uploadSize = (req: Request, _res: Response, next: NextFunction) => {
+  const tooBig = () => new HttpError(413, `That is too much at once (at most ${MAX_UPLOAD_TOTAL / 1024 / 1024} MB). Upload fewer files at a time.`);
+  if (Number(req.headers['content-length'] ?? 0) > MAX_UPLOAD_TOTAL) throw tooBig();
+  if (req.headers['content-length'] === undefined) {
+    // Sent without a length: count it as it comes in.
+    let bytes = 0;
+    req.on('data', (d: Buffer) => {
+      bytes += d.length;
+      if (bytes > MAX_UPLOAD_TOTAL) req.destroy(tooBig());
+    });
+  }
+  next();
+};
 
 const api = express.Router();
 
@@ -342,7 +364,7 @@ api.get('/projects', async (_req, res) => {
   const enriched = await Promise.all(
     visible.map(async (p) => ({
       ...p,
-      hasPdf: kindOf(p) === 'latex' ? (await findOutputPdf(p.id)) !== null : false,
+      hasPdf: kindOf(p) === 'latex' && (await jobsWithPdf(p.id)).length > 0,
     })),
   );
   res.json(enriched);
@@ -389,7 +411,7 @@ function uniqueRelPath(rawName: string, kind: ProjectKind, used: Set<string>): s
   }
 }
 
-api.post('/projects/import', upload.fields([{ name: 'file', maxCount: 1 }, { name: 'files', maxCount: 50 }]), async (req, res) => {
+api.post('/projects/import', uploadSize, upload.fields([{ name: 'file', maxCount: 1 }, { name: 'files', maxCount: 50 }]), async (req, res) => {
   if (!(await mayCreate(userOf(res)))) throw new HttpError(403, INVITE_ONLY);
   const uploaded = req.files as Record<string, Express.Multer.File[]> | undefined;
   const incoming = [...(uploaded?.files ?? []), ...(uploaded?.file ?? [])];
@@ -465,6 +487,7 @@ api.get('/projects/:id', async (req, res) => {
     role: roleOf(res),
     files: await listFiles(id(req)),
     hasPdf: foundPdf !== null,
+    pdfVersion: foundPdf && (await pdfVersion(foundPdf.pdfPath)),
     compiledFile: foundPdf?.mainFile ?? null,
   });
 });
@@ -860,7 +883,7 @@ api.post('/projects/:id/download-link', async (req, res) => {
   res.status(201).json({ url: `${siteOrigin(req)}/mcp/download/${token}`, name, bytes, expiresInMinutes: DOWNLOAD_LINK_MS / 60000 });
 });
 
-api.post('/projects/:id/upload', upload.array('files', 200), async (req, res) => {
+api.post('/projects/:id/upload', uploadSize, upload.array('files', 200), async (req, res) => {
   const dir = req.body?.dir ? normalizeRel(String(req.body.dir)) : '';
   const saved: string[] = [];
   for (const f of (req.files as Express.Multer.File[]) ?? []) {
@@ -972,8 +995,8 @@ api.post('/projects/:id/compile', async (req, res) => {
   const by = userOf(res).email ?? clientName(req);
   broadcast(id(req), { type: 'compiling', by, ...(requestedFile ? { mainFile: requestedFile } : {}), ...(clientId ? { clientId } : {}) });
   const result = await compileProject(id(req), { quick: req.body?.quick === true, file: requestedFile });
-  broadcast(id(req), { type: 'compiled', by, buildId: result.buildId, status: result.status, mainFile: result.mainFile, ...(clientId ? { clientId } : {}) });
-  if (result.pdf) void maybeAutoSnapshot(id(req), by);
+  broadcast(id(req), { type: 'compiled', by, buildId: result.buildId, pdfVersion: result.pdfVersion, status: result.status, mainFile: result.mainFile, ...(clientId ? { clientId } : {}) });
+  if (result.pdf && !result.stale) void maybeAutoSnapshot(id(req), by);
   res.json(result);
 });
 
@@ -1046,9 +1069,13 @@ api.get('/projects/:id/output.pdf', async (req, res) => {
   const target = typeof req.query.file === 'string' && req.query.file ? req.query.file : null;
   const found = await findOutputPdf(id(req), target);
   if (!found) throw new HttpError(404, 'No PDF yet, compile the project first');
-  res.setHeader('Cache-Control', 'no-store');
+  const version = await pdfVersion(found.pdfPath);
+  // An address that names the version it wants (v) can be kept: opening an unchanged project again then
+  // downloads nothing. Private, and never through a share link, which can be turned off.
+  const keep = version !== null && req.query.v === version && !res.locals.viaShareLink;
+  res.setHeader('Cache-Control', keep ? 'private, max-age=2592000, immutable' : 'no-store');
   // The viewer asks for pieces of one version of the PDF (pdf-manifest below); never mix in another one.
-  if (typeof req.query.pv === 'string' && req.query.pv !== (await pdfVersion(found.pdfPath))) {
+  if (typeof req.query.pv === 'string' && req.query.pv !== version) {
     throw new HttpError(412, 'The PDF has changed');
   }
   if (req.query.download) {
@@ -1058,7 +1085,7 @@ api.get('/projects/:id/output.pdf', async (req, res) => {
     const safeName = (rawName || 'document').replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').trim() || 'document';
     res.attachment(`${safeName}.pdf`);
   }
-  res.sendFile(found.pdfPath);
+  res.sendFile(found.pdfPath, { cacheControl: false });
 });
 
 // PDF caching (pdfChunks.ts): which large streams the current PDF has, and each of them by its hash.
@@ -1301,6 +1328,17 @@ if (existsSync(CLIENT_DIST)) {
   // Link previews need absolute URLs (og:image), so the page carries the address it was asked for.
   const page = await fs.readFile(path.join(CLIENT_DIST, 'index.html'), 'utf8');
   clientBuildVersion = createHash('sha1').update(page).digest('hex').slice(0, 12);
+  // Only the app's own scripts run, whatever ends up in a note or a file name, and no other site can frame
+  // the app. The page's one inline script (theme before first paint) is allowed by its hash; pdf.js needs WebAssembly.
+  const inline = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`);
+  const csp = [
+    `script-src 'self' 'wasm-unsafe-eval' ${inline.join(' ')}`,
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+  ].join('; ');
   app.get('/{*splat}', (req, res) => {
     // A missing hashed file (from an older release) must not come back as the HTML page.
     if (req.path.startsWith('/assets/')) return res.status(404).end();
@@ -1308,6 +1346,8 @@ if (existsSync(CLIENT_DIST)) {
     const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('Content-Security-Policy', csp);
+    if (!local) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     res.type('html').send(page.replaceAll('__ORIGIN__', `${local ? 'http' : 'https'}://${host}`));
   });
 }

@@ -8,6 +8,7 @@
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
+import { pdfVersion } from './texOutput.js';
 
 export interface PdfChunk {
   start: number;
@@ -55,11 +56,6 @@ export function findChunks(data: Buffer): PdfChunk[] {
   return out;
 }
 
-export async function pdfVersion(pdfPath: string): Promise<string | null> {
-  const st = await fs.stat(pdfPath).catch(() => null);
-  return st ? `${Math.floor(st.mtimeMs)}-${st.size}` : null;
-}
-
 /** Manifests of the PDFs read lately, by path and version. */
 const cache = new Map<string, PdfManifest>();
 
@@ -70,8 +66,8 @@ export async function pdfManifest(pdfPath: string): Promise<PdfManifest | null> 
   const known = cache.get(key);
   if (known) return known;
   const data = await fs.readFile(pdfPath).catch(() => null);
-  // Written again between the stat and the read: let the caller try later.
-  if (!data || `${version.split('-')[0]}-${data.length}` !== version) return null;
+  // Replaced by a new build between the two: let the caller try later.
+  if (!data || (await pdfVersion(pdfPath)) !== version) return null;
   const manifest: PdfManifest = { version, size: data.length, chunks: findChunks(data) };
   for (const k of cache.keys()) if (k.startsWith(`${pdfPath}\n`)) cache.delete(k);
   cache.set(key, manifest);

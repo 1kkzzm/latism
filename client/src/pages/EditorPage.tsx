@@ -95,8 +95,9 @@ export function EditorPage({ projectId }: { projectId: string }) {
 
   const [compiling, setCompiling] = useState<string | null>(null);
   const [result, setResult] = useState<CompileResult | null>(null);
-  const [buildId, setBuildId] = useState<string | null>(null);
-  const [hasPdf, setHasPdf] = useState(false);
+  /** Which PDF is on display (null: none yet). The same version again is the same file, so nothing reloads. */
+  const [pdfVersion, setPdfVersion] = useState<string | null>(null);
+  const hasPdf = pdfVersion !== null;
   const [rawPdfRev, setRawPdfRev] = useState(0);
   /** Which .tex document produced the PDF currently shown in the viewer. */
   const [compiledFile, setCompiledFile] = useState<string | null>(null);
@@ -231,8 +232,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
       if (!exists(activeFile)) setActiveFile(p.mainFile);
       if (p.hasPdf) {
         setCompiledFile(p.compiledFile ?? p.mainFile);
-        setHasPdf(true);
-        setBuildId(String(Date.now()));
+        setPdfVersion(p.pdfVersion ?? String(Date.now()));
       }
     });
     refreshSymbols();
@@ -308,14 +308,8 @@ export function EditorPage({ projectId }: { projectId: string }) {
         const r = await api.compile(projectId, displayName(user), quick, targetHint, user.clientId);
         setResult(r);
         setCompiledFile(r.mainFile);
-        if (r.pdf) {
-          setHasPdf(true);
-          setBuildId(r.buildId);
-        } else {
-          // Never leave an older PDF from a different .tex file on screen when this compile failed!
-          setHasPdf(false);
-          setBuildId(null);
-        }
+        // The server answers for the document it compiled: its new PDF, its last good one, or none.
+        setPdfVersion(r.pdf ? (r.pdfVersion ?? r.buildId) : null);
         if (r.status === 'failure' || r.status === 'timeout' || !r.pdf) {
           setShowLog(true);
           setPdfOpen(true);
@@ -440,8 +434,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
             const sameTarget = !compiledFileRef.current || !e.mainFile || e.mainFile === compiledFileRef.current;
             if (sameTarget && e.status !== 'failure') {
               if (e.mainFile) setCompiledFile(e.mainFile);
-              setHasPdf(true);
-              setBuildId(e.buildId);
+              setPdfVersion(e.pdfVersion ?? e.buildId);
               toast(`${e.by ? personName(e.by) : 'Someone'} recompiled ${e.mainFile ?? 'the document'}`);
             }
           }
@@ -1364,7 +1357,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
         >
           <div className="pdf-area">
             <PdfViewer
-              url={hasPdf && buildId ? pdfUrl(projectId, buildId, compiledFile) : null}
+              url={pdfVersion ? pdfUrl(projectId, pdfVersion, compiledFile) : null}
               highlight={highlight}
               onReverse={reverseSync}
               compiling={!!compiling}

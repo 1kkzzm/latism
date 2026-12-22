@@ -68,6 +68,8 @@ interface CompileEntry {
 interface CompileResult {
   status: 'success' | 'error' | 'timeout' | 'failure';
   pdf: boolean;
+  /** The PDF is from an earlier build: this one made none. */
+  stale?: boolean;
   durationMs: number;
   entries: CompileEntry[];
   log: string;
@@ -787,7 +789,7 @@ export function registerTools(server: McpServer, outer: LatismApi): void {
     success: 'success',
     error: 'finished with errors',
     timeout: 'timed out',
-    failure: 'failed, no PDF',
+    failure: 'failed, no new PDF',
   };
 
   register(
@@ -812,6 +814,7 @@ export function registerTools(server: McpServer, outer: LatismApi): void {
             ? `PDF: ${api.site}/api/projects/${p.id}/output.pdf${pdfQuery} (open it signed in to Latism, or in the editor: ${editorUrl(api.site, p)})`
             : 'No PDF was produced.',
         );
+        if (r.pdf && r.stale) out.push('That PDF is from the last build that worked: this one produced none.');
         const where = (e: CompileEntry) => (e.file ? `${e.file}${e.line ? `:${e.line}` : ''}: ` : '');
         for (const level of ['error', 'warning'] as const) {
           const list = r.entries.filter((e) => e.level === level);
