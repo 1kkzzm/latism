@@ -1,4 +1,7 @@
 import { useState, type ReactNode } from 'react';
+// Real TeX output (latex, then dvisvgm --no-fonts), so that the specimen looks as it does in a PDF.
+import equationUrl from '../assets/specimen-equation.svg';
+import theoremUrl from '../assets/specimen-theorem.svg';
 import { AppearanceToggle } from '../components/Marks';
 import { signInUrl } from '../session';
 
@@ -56,31 +59,7 @@ const SPECIMENS: Record<
     ),
     output: (
       <div className="specimen-eq-row">
-        <div className="specimen-eq-formula">
-          <span className="math-it">f&#770;</span>
-          <span>(</span>
-          <span className="math-it">&xi;</span>
-          <span>) = </span>
-          <span className="math-op">
-            <span className="math-int">&int;</span>
-            <span className="math-lim">
-              <sup>&infin;</sup>
-              <sub>&minus;&infin;</sub>
-            </span>
-          </span>
-          <span className="math-it">f</span>
-          <span>(</span>
-          <span className="math-it">x</span>
-          <span>)</span>
-          <span className="specimen-thin" />
-          <span className="math-it">e</span>
-          <sup>
-            &minus;2&pi;<span className="math-it">i x&xi;</span>
-          </sup>
-          <span className="specimen-thin" />
-          <span>d</span>
-          <span className="math-it">x</span>
-        </div>
+        <img className="specimen-eq-formula" src={equationUrl} width={176} height={33} alt="The Fourier transform of f, set by TeX" />
         <span className="specimen-eq-num">(1)</span>
       </div>
     ),
@@ -109,19 +88,7 @@ const SPECIMENS: Record<
       </>
     ),
     output: (
-      <div className="specimen-thm">
-        <p>
-          <strong>Theorem 1.1</strong> <span className="specimen-thm-note">(Parseval).</span>{' '}
-          <em>
-            If <span className="math-it">f</span> &isin; <span className="math-it">L</span>
-            <sup>2</sup>(&#8477;), then &#8214;<span className="math-it">f&#770;</span>&#8214;
-            <sub>2</sub> = &#8214;<span className="math-it">f</span>&#8214;<sub>2</sub>.
-          </em>
-        </p>
-        <span className="specimen-qed" aria-hidden="true">
-          &#9633;
-        </span>
-      </div>
+      <img src={theoremUrl} width={195} height={34} alt="Theorem 1.1 (Parseval). If f is in L²(ℝ), then f and its Fourier transform have the same L² norm." />
     ),
     meta: 'amsthm · SyncTeX ready',
   },
@@ -256,7 +223,6 @@ export function Landing() {
         </header>
 
         <div className="sheet-title">
-          <p className="sheet-kicker">Collaborative Typesetting &middot; CRDT &middot; MCP</p>
           <h1>Latism</h1>
           <p className="sheet-subtitle">Write LaTeX and linked notes together, in the browser</p>
           <a className="btn btn-primary sheet-signin" href={signInUrl()}>

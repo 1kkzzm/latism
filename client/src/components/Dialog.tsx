@@ -121,7 +121,7 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
     const token = {};
     modalStack.push(token);
     if (!el.contains(document.activeElement)) {
-      (el.querySelector<HTMLElement>(`.modal-body :is(${FOCUSABLE})`) ?? el.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+      (el.querySelector<HTMLElement>(`.modal-body :is(${FOCUSABLE})`) ?? el.querySelector<HTMLElement>(FOCUSABLE))?.focus({ preventScroll: true });
     }
     const onKey = (e: KeyboardEvent) => {
       if (modalStack[modalStack.length - 1] !== token) return;

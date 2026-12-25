@@ -81,7 +81,7 @@ function readPalette(el: HTMLElement): Palette {
     hub: color('--text', '#16181d'),
     node: color('--text-2', '#565a62'),
     leaf: color('--text-3', '#686c74'),
-    accent: color('--accent', '#2f4fb3'),
+    accent: color('--accent', '#2b479f'),
     edge: color('--line-strong', '#c4c6c0'),
     label: color('--text', '#16181d'),
     text2: color('--text-2', '#565a62'),

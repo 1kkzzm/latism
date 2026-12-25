@@ -306,12 +306,6 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
             <Icon name="plug" />
             <span className="btn-label">Connect AI</span>
           </button>
-          {canCreate && (
-            <button className="btn btn-primary" onClick={() => openNewWithTemplate(null)}>
-              <Icon name="plus" />
-              New {sec.noun}
-            </button>
-          )}
           <AccountMenu
             email={session.email}
             auth={session.auth}
@@ -320,17 +314,55 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
             onTeams={() => setTeamsOpen(true)}
             onGuide={() => setGuideOpen(true)}
           />
+          {canCreate && (
+            <button className="btn btn-primary" onClick={() => openNewWithTemplate(null)}>
+              <Icon name="plus" />
+              New {sec.noun}
+            </button>
+          )}
         </div>
       </header>
 
-      <nav className="section-tabs" aria-label="Sections">
-        {(Object.keys(SECTION) as ProjectKind[]).map((k) => (
-          <a key={k} className="section-tab" href={SECTION[k].route} aria-current={k === section ? 'page' : undefined}>
-            <span>{SECTION[k].tab}</span>
-            {projects !== null && <span className="section-tab-count tabular">{counts[k]}</span>}
-          </a>
-        ))}
-      </nav>
+      <div className="list-bar">
+        <nav className="section-tabs" aria-label="Sections">
+          {(Object.keys(SECTION) as ProjectKind[]).map((k) => (
+            <a key={k} className="section-tab" href={SECTION[k].route} aria-current={k === section ? 'page' : undefined}>
+              <span>{SECTION[k].tab}</span>
+              {projects !== null && <span className="section-tab-count tabular">{counts[k]}</span>}
+            </a>
+          ))}
+        </nav>
+        {(mine.length >= SEARCH_FROM || hasShared) && (
+          <div className="list-controls">
+            <label className="search">
+              <Icon name="search" className="search-icon" />
+              <input
+                className="text-input"
+                type="search"
+                aria-label={`Search ${sec.noun}s`}
+                placeholder={`Search ${sec.noun}s…`}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </label>
+            {hasShared && (
+              <div className="filter-pills" role="group" aria-label="Filter by ownership">
+                {(['all', 'mine', 'shared'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    className={`filter-pill ${activeOwnerFilter === f ? 'active' : ''}`}
+                    aria-pressed={activeOwnerFilter === f}
+                    onClick={() => setOwnerFilter(f)}
+                  >
+                    {f === 'all' ? 'All' : f === 'mine' ? 'Mine' : 'Shared with me'}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {texInfo === null && section === 'latex' && (
         <div className="banner banner-error" role="alert">
@@ -355,36 +387,6 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
       )}
 
       <main className="list-main">
-        {(mine.length >= SEARCH_FROM || hasShared) && (
-          <div className="list-controls">
-            <label className="search">
-              <Icon name="search" className="search-icon" />
-              <input
-                className="text-input"
-                type="search"
-                aria-label={`Search ${sec.noun}s`}
-                placeholder={`Search ${sec.noun}s…`}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </label>
-            {hasShared && (
-              <div className="filter-pills" role="group" aria-label="Filter by ownership">
-                {(['all', 'mine', 'shared'] as const).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    className={`filter-pill ${activeOwnerFilter === f ? 'active' : ''}`}
-                    onClick={() => setOwnerFilter(f)}
-                  >
-                    {f === 'all' ? 'All' : f === 'mine' ? 'Mine' : 'Shared with me'}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-
         {projects === null && <p className="muted">Loading…</p>}
 
         {projects && mine.length === 0 && canCreate && (

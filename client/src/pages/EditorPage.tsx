@@ -164,6 +164,8 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const narrow = useMedia('(max-width: 900px)');
   // Phones: the secondary top bar buttons go into one menu so the bar stays one row.
   const phone = useMedia('(max-width: 640px)');
+  /** Round badges of other people shown before the rest becomes a count. */
+  const maxFaces = phone ? 2 : 4;
   const appearance = useAppearance();
   const [view, setView] = useState<View>('source');
 
@@ -972,11 +974,16 @@ export function EditorPage({ projectId }: { projectId: string }) {
           <AgentChips agents={agents} />
           {others.length > 0 && (
             <div className="avatars" aria-label={`Also editing: ${others.map((u) => u.name).join(', ')}`}>
-              {others.map((u) => (
+              {others.slice(0, maxFaces).map((u) => (
                 <span key={u.email ? u.email.toLowerCase() : u.clientId} className="avatar" style={{ background: u.color }} title={`${u.name}${u.email ? ` (${u.email})` : ''}${u.file ? ` – in ${u.file}` : ''}`}>
                   {u.name.slice(0, 1).toUpperCase()}
                 </span>
               ))}
+              {others.length > maxFaces && (
+                <span className="avatar more" title={others.slice(maxFaces).map((u) => u.name).join(', ')}>
+                  +{others.length - maxFaces}
+                </span>
+              )}
             </div>
           )}
           {!connected && <span className="offline-note" role="status">Reconnecting…</span>}

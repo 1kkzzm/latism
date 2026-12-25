@@ -34,7 +34,6 @@ export function WelcomeNameModal({ email, onSaved }: { email: string; onSaved: (
   return (
     <div className="modal-backdrop welcome-backdrop">
       <div className="welcome-card" role="dialog" aria-modal="true" aria-labelledby="welcome-name-title">
-        <p className="welcome-kicker">Welcome to Latism</p>
         <h2 id="welcome-name-title" className="welcome-title">
           What should we call you?
         </h2>

@@ -78,7 +78,7 @@ export const ACCENT_PRESETS: readonly {
   lightHex: string;
   darkHex: string;
 }[] = [
-  { id: 'proof', label: 'Proof Blue', lightHex: '#2f4fb3', darkHex: '#93a8ff' },
+  { id: 'proof', label: 'Proof Blue', lightHex: '#2b479f', darkHex: '#93a8ff' },
   { id: 'emerald', label: 'Botanical', lightHex: '#1f6f54', darkHex: '#5fd1a5' },
   { id: 'burgundy', label: 'Claret', lightHex: '#9b2c43', darkHex: '#f08ca0' },
   { id: 'amber', label: 'Amber Ink', lightHex: '#9c5b14', darkHex: '#efb366' },
@@ -94,7 +94,7 @@ export const SURFACE_TONES: readonly { id: SurfaceTone; label: string }[] = [
 
 export const DEFAULT_SETTINGS: UserSettings = {
   accentPreset: 'proof',
-  customAccent: '#2f4fb3',
+  customAccent: '#2b479f',
   surface: 'editorial',
   editorFontSize: 14,
   editorLineHeight: 1.65,
