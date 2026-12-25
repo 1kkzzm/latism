@@ -6,7 +6,24 @@ export interface LocalUser {
   color: string;
 }
 
-export const USER_COLORS = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#0aa5a5', '#d6336c', '#7a6a00', '#1f77b4', '#9a6324'] as const;
+export const USER_COLORS = ['#e6194b', '#2b8736', '#4363d8', '#b65f21', '#911eb4', '#068484', '#d6336c', '#7a6a00', '#1f77b4', '#9a6324'] as const;
+
+/**
+ * The colour a person is shown in. White letters stand on it, so one that is too light is taken down,
+ * keeping its hue, until they read at 4.5:1. The colours above are unchanged by this.
+ */
+export function personColor(hex: string): string {
+  const rgb = [1, 3, 5].map((i) => {
+    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  const most = 1.05 / 4.5 - 0.05;
+  if (luminance <= most) return hex.toLowerCase();
+  const channel = (v: number) => Math.floor(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055));
+  return `#${rgb.map((v) => channel((v * most) / luminance).toString(16).padStart(2, '0')).join('')}`;
+}
+
 const KEY = 'latex-studio:user';
 
 function load(): LocalUser {

@@ -1,8 +1,9 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { rawDownloadUrl, type FileEntry } from '../api';
 import type { PresenceUser } from '../useProjectEvents';
 import { Icon, type IconName } from './Icon';
 import { Slug, type Severity } from './Marks';
+import { useMenuKeys } from './menuKeys';
 
 interface Node {
   name: string;
@@ -87,6 +88,10 @@ interface ContextState {
   entry: FileEntry | null;
 }
 
+/** The place of the focused row among the rows on screen. */
+const tabStopIndex = (tree: HTMLElement) =>
+  [...tree.querySelectorAll('[data-path]')].findIndex((row) => row.contains(document.activeElement));
+
 export const FileTree = memo(function FileTree(props: Props) {
   const tree = useMemo(() => buildTree(props.files), [props.files]);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -106,20 +111,6 @@ export const FileTree = memo(function FileTree(props: Props) {
           ? entry.path.slice(0, entry.path.lastIndexOf('/'))
           : '';
   const targetDir = dirOfEntry(selectedEntry);
-
-  useEffect(() => {
-    if (!ctxMenu) return;
-    const close = () => setCtxMenu(null);
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
-    window.addEventListener('pointerdown', close);
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('scroll', close, true);
-    return () => {
-      window.removeEventListener('pointerdown', close);
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('scroll', close, true);
-    };
-  }, [ctxMenu]);
 
   const toggle = (path: string) =>
     setCollapsed((s) => {
@@ -179,6 +170,47 @@ export const FileTree = memo(function FileTree(props: Props) {
     setFocused(path);
     treeRef.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`)?.focus();
   };
+
+  // When the row that has the focus goes (its file was deleted, here or by someone else), the row that
+  // takes its place gets it; otherwise the keyboard would be back at the top of the page.
+  const heldFocus = treeRef.current?.contains(document.activeElement) ? tabStopIndex(treeRef.current) : -1;
+  useLayoutEffect(() => {
+    if (heldFocus === -1 || treeRef.current?.contains(document.activeElement) || !visible.length) return;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    focusRow(visible[Math.min(heldFocus, visible.length - 1)].node.path);
+  }, [visible]);
+
+  const menuRef = useRef<HTMLDivElement>(null);
+  /** Where focus goes back to: the row the menu is for, else the tree's tab stop. */
+  const menuRow = () => {
+    const path = ctxMenu?.entry?.path ?? tabStop;
+    return path === null ? null : treeRef.current?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path)}"]`);
+  };
+  const closeMenu = () => setCtxMenu(null);
+  // Focusing must not scroll: any scroll closes the menu.
+  useMenuKeys(ctxMenu, {
+    menu: () => menuRef.current,
+    opener: menuRow,
+    close: closeMenu,
+    focus: { preventScroll: true },
+    // Only a pointer opens the menu on the empty area, where no ring is wanted on the first item.
+    openFocus: ctxMenu && !ctxMenu.entry ? ({ preventScroll: true, focusVisible: false } as FocusOptions) : undefined,
+  });
+  /** Before an item runs: a dialog gives focus back to what had it, and the item is about to be gone. */
+  const leaveMenu = () => {
+    menuRow()?.focus({ preventScroll: true });
+    closeMenu();
+  };
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const onScroll = () => {
+      if (menuRef.current?.contains(document.activeElement)) menuRow()?.focus({ preventScroll: true });
+      closeMenu();
+    };
+    window.addEventListener('scroll', onScroll, true);
+    return () => window.removeEventListener('scroll', onScroll, true);
+  }, [ctxMenu]);
 
   const activate = (node: Node) => {
     setSelected(node.path);
@@ -391,15 +423,22 @@ export const FileTree = memo(function FileTree(props: Props) {
         {!props.readOnly && <div className="tree-hint" onClick={() => setSelected(null)}>Drop files here to upload</div>}
       </div>
       {ctxMenu && (
-        <div className="ctx-menu" role="menu" style={{ left: ctxMenu.x, top: ctxMenu.y }} onPointerDown={(e) => e.stopPropagation()}>
+        <div
+          ref={menuRef}
+          className="ctx-menu"
+          role="menu"
+          aria-label={`Actions for ${ctxMenu.entry ? ctxMenu.entry.path.slice(ctxMenu.entry.path.lastIndexOf('/') + 1) : props.notes ? 'notes' : 'project files'}`}
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+        >
           {!props.readOnly && (
             <>
               <button
                 className="menu-item"
                 role="menuitem"
+                tabIndex={-1}
                 onClick={() => {
                   const dir = dirOfEntry(ctxMenu.entry);
-                  setCtxMenu(null);
+                  leaveMenu();
                   props.onCreate('file', dir);
                 }}
               >
@@ -411,9 +450,10 @@ export const FileTree = memo(function FileTree(props: Props) {
               <button
                 className="menu-item"
                 role="menuitem"
+                tabIndex={-1}
                 onClick={() => {
                   const dir = dirOfEntry(ctxMenu.entry);
-                  setCtxMenu(null);
+                  leaveMenu();
                   props.onCreate('folder', dir);
                 }}
               >
@@ -425,9 +465,10 @@ export const FileTree = memo(function FileTree(props: Props) {
               <button
                 className="menu-item"
                 role="menuitem"
+                tabIndex={-1}
                 onClick={() => {
                   const dir = dirOfEntry(ctxMenu.entry);
-                  setCtxMenu(null);
+                  leaveMenu();
                   triggerUpload(dir);
                 }}
               >
@@ -440,7 +481,7 @@ export const FileTree = memo(function FileTree(props: Props) {
             </>
           )}
           {ctxMenu.entry?.type === 'file' && (
-            <a className="menu-item" role="menuitem" href={rawDownloadUrl(props.projectId, ctxMenu.entry.path)} download onClick={() => setCtxMenu(null)}>
+            <a className="menu-item" role="menuitem" tabIndex={-1} href={rawDownloadUrl(props.projectId, ctxMenu.entry.path)} download onClick={leaveMenu}>
               <span className="menu-item-lead">
                 <Icon name="download" size={14} />
                 Download
@@ -452,9 +493,10 @@ export const FileTree = memo(function FileTree(props: Props) {
               <button
                 className="menu-item"
                 role="menuitem"
+                tabIndex={-1}
                 onClick={() => {
                   const p = ctxMenu.entry!.path;
-                  setCtxMenu(null);
+                  leaveMenu();
                   props.onRename(p);
                 }}
               >
@@ -468,9 +510,10 @@ export const FileTree = memo(function FileTree(props: Props) {
                 <button
                   className="menu-item"
                   role="menuitem"
+                tabIndex={-1}
                   onClick={() => {
                     const p = ctxMenu.entry!.path;
-                    setCtxMenu(null);
+                    leaveMenu();
                     props.onSetMain(p);
                   }}
                 >
@@ -483,9 +526,10 @@ export const FileTree = memo(function FileTree(props: Props) {
               <button
                 className="menu-item danger"
                 role="menuitem"
+                tabIndex={-1}
                 onClick={() => {
                   const p = ctxMenu.entry!.path;
-                  setCtxMenu(null);
+                  leaveMenu();
                   props.onDelete(p);
                 }}
               >

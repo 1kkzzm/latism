@@ -24,6 +24,7 @@ import { copyText, ShareByEmailDialog, ShareDialog } from '../components/Share';
 import { Slug, Wordmark, type Severity } from '../components/Marks';
 import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
 import { AgentChips } from '../components/AgentChips';
+import { People } from '../components/People';
 import { GitHubDialog } from '../components/GitHub';
 import { SettingsModal } from '../components/SettingsModal';
 import { ConnectAiDialog } from '../components/ConnectAi';
@@ -37,6 +38,9 @@ const MarkdownPane = lazy(() => import('../components/MarkdownPane').then((m) =>
 
 const ENGINE_LABEL: Record<Engine, string> = { pdflatex: 'pdfLaTeX', xelatex: 'XeLaTeX', lualatex: 'LuaLaTeX' };
 const AUTO_COMPILE_DELAY = 2000;
+/** How narrow and how wide the file panel can be dragged, in pixels. */
+const SIDEBAR_MIN = 160;
+const SIDEBAR_MAX = 500;
 
 function useStored<T>(key: string, initial: T): [T, (v: T, persist?: boolean) => void] {
   const [value, setValue] = useState<T>(() => {
@@ -164,8 +168,8 @@ export function EditorPage({ projectId }: { projectId: string }) {
   const narrow = useMedia('(max-width: 900px)');
   // Phones: the secondary top bar buttons go into one menu so the bar stays one row.
   const phone = useMedia('(max-width: 640px)');
-  /** Round badges of other people shown before the rest becomes a count. */
-  const maxFaces = phone ? 2 : 4;
+  /** The project's name needs the width more than the faces do. */
+  const tiny = useMedia('(max-width: 379px)');
   const appearance = useAppearance();
   const [view, setView] = useState<View>('source');
 
@@ -896,7 +900,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
   }
   if (!project) return <div className="center-page muted">Loading project…</div>;
 
-  const clampSidebar = (w: number) => Math.min(500, Math.max(160, w));
+  const clampSidebar = (w: number) => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, w));
   const onDragSidebar = (x: number) => setSidebarW(clampSidebar(x - body.current!.getBoundingClientRect().left), false);
   const onEndSidebar = () => setSidebarW(sidebarLatest.current, true);
 
@@ -918,7 +922,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
     <div className="editor-page">
       <header className="topbar">
         <div className="topbar-start">
-          <a className="brand" href="/" aria-label={isGuest ? 'Latism home' : 'All projects'} title={isGuest ? 'Latism home' : 'All projects'}>
+          <a className="brand" href="/" aria-label={isGuest ? 'Latism home' : 'Latism, all projects'} title={isGuest ? 'Latism home' : 'All projects'}>
             <Wordmark />
           </a>
           {!narrow && (
@@ -954,11 +958,13 @@ export function EditorPage({ projectId }: { projectId: string }) {
         </div>
 
         <div className="topbar-center">
-          {editable ? (
-            <button className="project-name" onClick={renameProject} title="Rename project">{project.name}</button>
-          ) : (
-            <span className="project-name static">{project.name}</span>
-          )}
+          <h1 className="topbar-title">
+            {editable ? (
+              <button className="project-name" onClick={renameProject} title="Rename project">{project.name}</button>
+            ) : (
+              <span className="project-name static">{project.name}</span>
+            )}
+          </h1>
           {!editable && (
             <span
               className="view-only-badge"
@@ -972,20 +978,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
 
         <div className="topbar-end">
           <AgentChips agents={agents} />
-          {others.length > 0 && (
-            <div className="avatars" aria-label={`Also editing: ${others.map((u) => u.name).join(', ')}`}>
-              {others.slice(0, maxFaces).map((u) => (
-                <span key={u.email ? u.email.toLowerCase() : u.clientId} className="avatar" style={{ background: u.color }} title={`${u.name}${u.email ? ` (${u.email})` : ''}${u.file ? ` – in ${u.file}` : ''}`}>
-                  {u.name.slice(0, 1).toUpperCase()}
-                </span>
-              ))}
-              {others.length > maxFaces && (
-                <span className="avatar more" title={others.slice(maxFaces).map((u) => u.name).join(', ')}>
-                  +{others.length - maxFaces}
-                </span>
-              )}
-            </div>
-          )}
+          <People className="avatars" label="Also editing" users={others} max={tiny ? 1 : phone ? 3 : 5} />
           {!connected && <span className="offline-note" role="status">Reconnecting…</span>}
           {!phone && !viaShare && (
             <button className="btn topbar-btn" onClick={() => setSnapshotsOpen(true)} title="Version history & snapshots">
@@ -1074,8 +1067,8 @@ export function EditorPage({ projectId }: { projectId: string }) {
         </nav>
       )}
 
-      <div className={`workspace ${narrow ? `narrow view-${view}` : ''}`} ref={body}>
-        <aside className="sidebar" style={narrow ? undefined : sidebarOpen ? { width: sidebarW } : { display: 'none' }} aria-label="Project files">
+      <main className={`workspace ${narrow ? `narrow view-${view}` : ''}`} ref={body}>
+        <section className="sidebar" style={narrow ? undefined : sidebarOpen ? { width: sidebarW } : { display: 'none' }} aria-label="Project files">
           <FileTree
             projectId={projectId}
             files={files}
@@ -1109,9 +1102,19 @@ export function EditorPage({ projectId }: { projectId: string }) {
               )}
             </div>
           )}
-        </aside>
-        {(narrow || sidebarOpen) && (
-          <Divider label="Resize file panel" onDrag={onDragSidebar} onDragEnd={onEndSidebar} onNudge={(dx) => setSidebarW(clampSidebar(sidebarW + dx))} />
+        </section>
+        {!narrow && sidebarOpen && (
+          <Divider
+            label="Resize file panel"
+            value={sidebarW}
+            min={SIDEBAR_MIN}
+            max={SIDEBAR_MAX}
+            valueText={`${Math.round(sidebarW)} pixels`}
+            onDrag={onDragSidebar}
+            onDragEnd={onEndSidebar}
+            onNudge={(dx) => setSidebarW(clampSidebar(sidebarW + dx))}
+            onSet={setSidebarW}
+          />
         )}
 
         <section
@@ -1267,7 +1270,19 @@ export function EditorPage({ projectId }: { projectId: string }) {
             </>
           )}
         </section>
-        {(narrow || pdfOpen) && <Divider label="Resize PDF panel" onDrag={onDragPdf} onDragEnd={onEndPdf} onNudge={onNudgePdf} />}
+        {!narrow && pdfOpen && (
+          <Divider
+            label="Resize PDF panel"
+            value={(1 - pdfRatio) * 100}
+            min={20}
+            max={80}
+            valueText={`Source ${Math.round((1 - pdfRatio) * 100)}%, PDF ${Math.round(pdfRatio * 100)}%`}
+            onDrag={onDragPdf}
+            onDragEnd={onEndPdf}
+            onNudge={onNudgePdf}
+            onSet={(v) => setPdfRatio(clampRatio(1 - v / 100))}
+          />
+        )}
 
         <section
           className="pdf-pane"
@@ -1295,7 +1310,7 @@ export function EditorPage({ projectId }: { projectId: string }) {
             )}
           </div>
         </section>
-      </div>
+      </main>
 
       {assistTarget && activeFile && (
         <AssistantDialog

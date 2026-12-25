@@ -33,7 +33,7 @@ import { extractPastedImages, extractPastedTableLatex } from '../editor/clipboar
 import { ensurePackages } from '../editor/templates';
 import { diffLines, hunksOf } from '../diff';
 import { useSettings } from '../settings';
-import { displayName, type LocalUser } from '../user';
+import { displayName, personColor, type LocalUser } from '../user';
 import { crumb } from '../clientLog';
 
 export type SyncStatus = 'connecting' | 'synced' | 'offline' | 'gone';
@@ -357,8 +357,8 @@ export const Editor = memo(function Editor(props: Props) {
 
     provider.awareness.setLocalStateField('user', {
       name: displayName(props.user),
-      color: props.user.color,
-      colorLight: props.user.color + '33',
+      color: personColor(props.user.color),
+      colorLight: personColor(props.user.color) + '33',
     });
 
     cb.current.onStatus('connecting');
@@ -421,6 +421,7 @@ export const Editor = memo(function Editor(props: Props) {
         lintGutter(),
         wrapComp.of(curSettings.editorWordWrap ? EditorView.lineWrapping : []),
         EditorState.readOnly.of(!!props.readOnly),
+        EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': `Source of ${props.filePath}` }),
         ...languageExtensions,
         latexCompletion(() => cb.current.symbols()),
         latexHover({

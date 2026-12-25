@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { getProjectShareToken, wsUrl } from './api';
-import { displayName, type LocalUser } from './user';
+import { displayName, personColor, type LocalUser } from './user';
 
 export interface PresenceUser {
   clientId: string;
@@ -79,7 +79,7 @@ export function useProjectEvents(
     type: 'hello',
     clientId: user.clientId,
     name: displayName(user),
-    color: user.color,
+    color: personColor(user.color),
     file: activeFile,
   });
 

@@ -3,6 +3,7 @@ import type { CompileEntry, CompileResult } from '../api';
 import { Icon } from './Icon';
 import { Slug } from './Marks';
 import { copyText } from './Share';
+import { useTabs } from './tabKeys';
 
 interface Props {
   result: CompileResult | null;
@@ -42,6 +43,7 @@ export function LogPanel({ result, entries: propEntries, onJump, onClose, onClea
   const [tab, setTab] = useState<'issues' | 'raw'>('issues');
   const [showTypesetting, setShowTypesetting] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const tabs = useTabs(['issues', 'raw'] as const, tab, setTab);
   const entries = propEntries ?? result?.entries ?? [];
   const copyWithBadge = async (id: string, text: string) => {
     await copyText(text);
@@ -60,23 +62,25 @@ export function LogPanel({ result, entries: propEntries, onJump, onClose, onClea
 
   return (
     <div className="log-panel" role="region" aria-label="Compile log">
-      <div className="panel-header" role="tablist">
-        <button role="tab" aria-selected={tab === 'issues'} className={`tab ${tab === 'issues' ? 'active' : ''}`} onClick={() => setTab('issues')}>
-          Errors & warnings
-          {counts.error > 0 && (
-            <span className="count count-error" aria-label={`${counts.error} errors`}>
-              <Slug level="error" />
-              {counts.error}
-            </span>
-          )}
-          {counts.warning > 0 && (
-            <span className="count" aria-label={`${counts.warning} warnings`}>
-              <Slug level="warning" />
-              {counts.warning}
-            </span>
-          )}
-        </button>
-        <button role="tab" aria-selected={tab === 'raw'} className={`tab ${tab === 'raw' ? 'active' : ''}`} onClick={() => setTab('raw')}>Raw log</button>
+      <div className="panel-header">
+        <div className="log-tabs" role="tablist" aria-label="Compile log">
+          <button {...tabs.tab('issues')} className={`tab ${tab === 'issues' ? 'active' : ''}`}>
+            Errors & warnings
+            {counts.error > 0 && (
+              <span className="count count-error" aria-label={`${counts.error} errors`}>
+                <Slug level="error" />
+                {counts.error}
+              </span>
+            )}
+            {counts.warning > 0 && (
+              <span className="count" aria-label={`${counts.warning} warnings`}>
+                <Slug level="warning" />
+                {counts.warning}
+              </span>
+            )}
+          </button>
+          <button {...tabs.tab('raw')} className={`tab ${tab === 'raw' ? 'active' : ''}`}>Raw log</button>
+        </div>
         <span className="spacer" />
         {result && <span className="muted small tabular">{(result.durationMs / 1000).toFixed(1)}s</span>}
         {tab === 'raw' && result && (
@@ -97,7 +101,8 @@ export function LogPanel({ result, entries: propEntries, onJump, onClose, onClea
           <Icon name="close" />
         </button>
       </div>
-      <div className="log-body" role="tabpanel">
+      {/* The raw log has nothing to focus, so the panel itself takes the focus to be scrolled. */}
+      <div className="log-body" {...tabs.panel} tabIndex={tab === 'raw' ? 0 : undefined}>
         {!result && entries.length === 0 && tab === 'issues' && (
           <div className="muted pad">No syntax errors detected. Compile to build the PDF and check full TeX output.</div>
         )}

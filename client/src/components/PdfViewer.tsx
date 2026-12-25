@@ -468,8 +468,11 @@ export const PdfViewer = memo(function PdfViewer({
             onChange={(e) => setFindText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') find.step(e.shiftKey ? -1 : 1);
-              else if (e.key === 'Escape') closeFind();
-              else return;
+              else if (e.key === 'Escape') {
+                closeFind();
+                // The box goes away: keep the keyboard in the viewer.
+                scroller.current?.focus({ preventScroll: true });
+              } else return;
               e.preventDefault();
             }}
           />
@@ -495,7 +498,10 @@ export const PdfViewer = memo(function PdfViewer({
       <div
         className={`pdf-scroll ${settled ? '' : 'resizing'} ${touchLayout ? 'own-pinch' : ''}`}
         ref={scroller}
-        tabIndex={-1}
+        // A tab stop only with something to scroll.
+        tabIndex={pdf ? 0 : -1}
+        role={pdf ? 'region' : undefined}
+        aria-label={pdf ? 'PDF pages' : undefined}
         onScroll={onScroll}
         onCopy={onCopy}
       >

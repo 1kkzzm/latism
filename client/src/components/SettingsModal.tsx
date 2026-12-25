@@ -18,12 +18,21 @@ import {
   updateSettings,
   useSettings,
 } from '../settings';
-import { USER_COLORS, setUserColor, setUserName, useUser } from '../user';
+import { USER_COLORS, personColor, setUserColor, setUserName, useUser } from '../user';
 import { Modal } from './Dialog';
 import { Icon } from './Icon';
 import { NoteDisplayFields } from './NoteDisplay';
+import { radioKeys, useTabs } from './tabKeys';
 
-type SettingsTab = 'profile' | 'appearance' | 'syntax' | 'editor' | 'notes';
+const TABS = [
+  ['profile', 'Profile'],
+  ['appearance', 'Theme'],
+  ['syntax', 'Syntax'],
+  ['editor', 'Editor & Suggestions'],
+  ['notes', 'Notes'],
+] as const;
+
+type SettingsTab = (typeof TABS)[number][0];
 
 export function SettingsModal({ onClose }: { onClose: () => void }) {
   const session = useSession();
@@ -33,6 +42,8 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   const settings = useSettings();
 
   const [tab, setTab] = useState<SettingsTab>('profile');
+  const tabs = useTabs(TABS.map(([id]) => id), tab, setTab);
+  const shownColor = personColor(user.color);
   const [nameDraft, setNameDraft] = useState(() => user.name || session.name || '');
   const [savingName, setSavingName] = useState(false);
   const [nameStatus, setNameStatus] = useState<string | null>(null);
@@ -90,30 +101,15 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Settings" onClose={onClose} wide>
       <div className="settings-tabs" role="tablist" aria-label="Settings sections">
-        {(
-          [
-            ['profile', 'Profile'],
-            ['appearance', 'Theme'],
-            ['syntax', 'Syntax'],
-            ['editor', 'Editor & Suggestions'],
-            ['notes', 'Notes'],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            className={`settings-tab ${tab === id ? 'active' : ''}`}
-            onClick={() => setTab(id)}
-          >
+        {TABS.map(([id, label]) => (
+          <button key={id} {...tabs.tab(id)} className={`settings-tab ${tab === id ? 'active' : ''}`}>
             {label}
           </button>
         ))}
       </div>
 
       {tab === 'profile' && (
-        <div className="settings-panel" role="tabpanel">
+        <div className="settings-panel" {...tabs.panel}>
           <form className="settings-block" onSubmit={(e) => void saveDisplayName(e)}>
             <label className="settings-label" htmlFor="settings-display-name">Display name</label>
             <p className="settings-desc">Shown on your dashboard, collaborators&rsquo; cursors, and activity.</p>
@@ -141,15 +137,16 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           <div className="settings-block">
             <span className="settings-label">Collaborator cursor color</span>
             <p className="settings-desc">Highlights your caret and badge for teammates editing with you.</p>
-            <div className="swatch-row" role="radiogroup" aria-label="Cursor color">
-              {USER_COLORS.map((hex) => {
-                const selected = user.color.toLowerCase() === hex.toLowerCase();
+            <div className="swatch-row" role="radiogroup" aria-label="Cursor color" onKeyDown={radioKeys}>
+              {USER_COLORS.map((hex, i) => {
+                const selected = shownColor === hex;
                 return (
                   <button
                     key={hex}
                     type="button"
                     role="radio"
                     aria-checked={selected}
+                    tabIndex={selected || (i === 0 && !USER_COLORS.some((c) => c === shownColor)) ? 0 : -1}
                     aria-label={`Color ${hex}`}
                     className={`swatch ${selected ? 'selected' : ''}`}
                     style={{ background: hex }}
@@ -165,7 +162,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       )}
 
       {tab === 'appearance' && (
-        <div className="settings-panel" role="tabpanel">
+        <div className="settings-panel" {...tabs.panel}>
           {isTouchDevice() && (
             <div className="settings-row">
               <div>
@@ -222,8 +219,8 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           <div className="settings-block">
             <span className="settings-label">Accent color</span>
             <p className="settings-desc">Re-tints primary buttons, links, and active tabs.</p>
-            <div className="swatch-row" role="radiogroup" aria-label="Accent color preset">
-              {ACCENT_PRESETS.map((p) => {
+            <div className="swatch-row" role="radiogroup" aria-label="Accent color preset" onKeyDown={radioKeys}>
+              {ACCENT_PRESETS.map((p, i) => {
                 const selected = settings.accentPreset === p.id;
                 const hex = appearance === 'dark' ? p.darkHex : p.lightHex;
                 return (
@@ -232,6 +229,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                     type="button"
                     role="radio"
                     aria-checked={selected}
+                    tabIndex={selected || (i === 0 && settings.accentPreset === 'custom') ? 0 : -1}
                     title={p.label}
                     aria-label={p.label}
                     className={`swatch ${selected ? 'selected' : ''}`}
@@ -307,7 +305,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       )}
 
       {tab === 'syntax' && (
-        <div className="settings-panel" role="tabpanel">
+        <div className="settings-panel" {...tabs.panel}>
           <div className="syn-preview-card syn-preview" aria-label="Syntax preview">
             <div className="syn-preview-head">
               <span>Live preview ({isDark ? 'Dark' : 'Light'})</span>
@@ -413,7 +411,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
           <div className="settings-block">
             <span className="settings-label">Palette preset</span>
             <p className="settings-desc">Applies curated colors for both LaTeX and Vault Markdown.</p>
-            <div className="syn-presets" role="radiogroup" aria-label="Syntax palette preset">
+            <div className="syn-presets" role="radiogroup" aria-label="Syntax palette preset" onKeyDown={radioKeys}>
               {SYNTAX_PRESETS.map((p) => {
                 const pal = p[appearance];
                 const selected = settings.syntaxPreset === p.id;
@@ -423,6 +421,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
                     type="button"
                     role="radio"
                     aria-checked={selected}
+                    tabIndex={selected ? 0 : -1}
                     className={`syn-preset ${selected ? 'active' : ''}`}
                     onClick={() => updateSettings({ syntaxPreset: p.id })}
                   >
@@ -532,7 +531,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       )}
 
       {tab === 'editor' && (
-        <div className="settings-panel" role="tabpanel">
+        <div className="settings-panel" {...tabs.panel}>
           <div className="settings-row">
             <div>
               <label className="settings-label" htmlFor="settings-font-size">Editor font size</label>
@@ -641,7 +640,7 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
       )}
 
       {tab === 'notes' && (
-        <div className="settings-panel" role="tabpanel">
+        <div className="settings-panel" {...tabs.panel}>
           <p className="settings-desc settings-notes-intro">
             How Markdown notes look in vaults and in the Markdown view of LaTeX projects. Only on this device.
           </p>

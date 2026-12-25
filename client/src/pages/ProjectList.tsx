@@ -315,9 +315,10 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
             onGuide={() => setGuideOpen(true)}
           />
           {canCreate && (
-            <button className="btn btn-primary" onClick={() => openNewWithTemplate(null)}>
+            <button className="btn btn-primary" onClick={() => openNewWithTemplate(null)} aria-label={`New ${sec.noun}`}>
               <Icon name="plus" />
-              New {sec.noun}
+              {/* The narrowest phones have room for "New" only. */}
+              <span>New<span className="btn-noun"> {sec.noun}</span></span>
             </button>
           )}
         </div>
@@ -333,7 +334,7 @@ export function ProjectList({ section = 'latex' }: { section?: ProjectKind }) {
           ))}
         </nav>
         {(mine.length >= SEARCH_FROM || hasShared) && (
-          <div className="list-controls">
+          <div className="list-controls" role="search">
             <label className="search">
               <Icon name="search" className="search-icon" />
               <input

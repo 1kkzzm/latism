@@ -730,7 +730,7 @@ const TEX_HIGHLIGHT_SPECS = [
   { tag: texTags.sectionText, color: 'var(--syn-heading)', fontWeight: '700' },
   { tag: texTags.refArg, color: 'var(--syn-ref)', fontWeight: '400' },
   { tag: texTags.optionKey, color: 'var(--syn-arg)' },
-  { tag: texTags.textArg, color: 'var(--syn-string)', backgroundColor: 'var(--syn-text-arg-bg)', borderRadius: '3px' },
+  { tag: texTags.textArg, color: 'var(--syn-string)', backgroundColor: 'var(--syn-text-arg-bg)', borderRadius: '2px' },
   { tag: texTags.boldText, color: 'var(--syn-bold)', fontWeight: '700' },
   { tag: texTags.italicText, color: 'var(--syn-italic)', fontStyle: 'italic' },
   { tag: texTags.mathDelim, color: 'var(--syn-math-delim)', fontWeight: 'var(--syn-brace-weight, 600)' },
@@ -745,7 +745,7 @@ const TEX_HIGHLIGHT_SPECS = [
   { tag: texTags.curly3, color: 'var(--syn-curly-3)', fontWeight: 'var(--syn-brace-weight, 600)' },
   { tag: texTags.bracket, color: 'var(--syn-bracket)', fontWeight: 'var(--syn-weight, 500)' },
   { tag: texTags.comment, color: 'var(--syn-comment)', fontStyle: 'italic' },
-  { tag: texTags.verbatim, color: 'var(--syn-string)', backgroundColor: 'var(--syn-code-bg)', borderRadius: '3px' },
+  { tag: texTags.verbatim, color: 'var(--syn-string)', backgroundColor: 'var(--syn-code-bg)', borderRadius: '2px' },
   { tag: texTags.invalid, color: 'var(--danger)', fontWeight: '600' },
 ];
 

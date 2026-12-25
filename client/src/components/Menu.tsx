@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon, type IconName } from './Icon';
+import { useMenuKeys } from './menuKeys';
 
 export interface MenuItem {
   label: string;
@@ -48,30 +49,18 @@ export function Menu({
     setAbove(list.bottom > window.innerHeight && from.top > list.height + 8);
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const list = () => [...root.current!.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])')];
-    (list().find((el) => el.getAttribute('aria-checked') === 'true') ?? list()[0])?.focus();
-    const onDown = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
-    const onKey = (e: KeyboardEvent) => {
-      const items = list();
-      const i = items.indexOf(document.activeElement as HTMLElement);
-      if (e.key === 'Escape') {
-        setOpen(false);
-        button.current?.focus();
-      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        const next = (i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-        items[next]?.focus();
-      } else if (e.key === 'Tab') setOpen(false);
-    };
-    document.addEventListener('pointerdown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
+  useMenuKeys(open, {
+    menu: () => listBox.current,
+    inside: () => root.current,
+    opener: () => button.current,
+    close: () => setOpen(false),
+  });
+
+  // The item is about to go, so focus returns to the button first, where a dialog the item opens can give it back.
+  const leave = () => {
+    button.current?.focus({ preventScroll: true });
+    setOpen(false);
+  };
 
   // Drop leading, trailing and doubled separators left by items that are switched off.
   const shown: (MenuItem | typeof MENU_SEPARATOR)[] = [];
@@ -124,11 +113,12 @@ export function Menu({
                 <button
                   key={item.label}
                   type="button"
+                  tabIndex={-1}
                   className={cls}
                   role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
                   aria-checked={item.checked}
                   onClick={() => {
-                    setOpen(false);
+                    leave();
                     item.onSelect!();
                   }}
                 >
@@ -137,7 +127,7 @@ export function Menu({
               );
             }
             return (
-              <a key={item.label} className={cls} role="menuitem" href={item.href} onClick={() => setOpen(false)}>
+              <a key={item.label} tabIndex={-1} className={cls} role="menuitem" href={item.href} onClick={leave}>
                 {body(item)}
               </a>
             );

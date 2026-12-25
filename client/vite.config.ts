@@ -36,8 +36,9 @@ export default defineConfig({
             },
             {
               name: 'workspace',
-              // App code both pages import (CodeMirror setup, file tree, search, ...).
-              test: /client\/src\/(editor\/(syntax|templates|clipboard)|components\/(AgentChips|Divider|FileTree|Menu|SearchDialog)|pdfThumb|useProjectEvents|wordCount)\./,
+              // App code both pages import (CodeMirror setup, file tree, search, ...). Nothing the project
+              // list needs belongs here (Menu does not): it would load all of CodeMirror with it.
+              test: /client\/src\/(editor\/(syntax|templates|clipboard)|components\/(AgentChips|Divider|FileTree|People|SearchDialog)|pdfThumb|useProjectEvents|wordCount)\./,
               includeDependenciesRecursively: false,
             },
           ],

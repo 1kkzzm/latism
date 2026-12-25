@@ -9,6 +9,7 @@ colors:
   selected: "#ebecf3"
   hairline: "#e3e4df"
   hairline-strong: "#cbcdc7"
+  field-line: "#8b8c8e"
   ink: "#16181d"
   ink-2: "#565a62"
   ink-3: "#686c74"
@@ -25,7 +26,7 @@ colors:
   page-edge: "#d8d9d4"
   pdf-page: "#ffffff"
   syn-math: "#0f6b62"
-  syn-comment: "#757980"
+  syn-comment: "#606674"
   dark-paper: "#0f1115"
   dark-surface: "#15181d"
   dark-hairline: "#23272e"
@@ -40,6 +41,11 @@ typography:
     fontWeight: 400
     lineHeight: 1
     letterSpacing: "-0.015em"
+  display-phone:
+    fontFamily: "'Latin Modern Roman', 'Times New Roman', serif"
+    fontSize: "32px"
+    fontWeight: 400
+    lineHeight: 1
   headline:
     fontFamily: "'Latin Modern Roman', 'Times New Roman', serif"
     fontSize: "22px"
@@ -76,6 +82,7 @@ rounded:
   sm: "4px"
   md: "5px"
   lg: "8px"
+  pill: "999px"
 spacing:
   xs: "4px"
   sm: "8px"
@@ -183,7 +190,8 @@ A near-monochrome paper-and-ink palette with a single proof-blue accent; colour 
 - **Paper** (`paper`): the app ground, sidebars, pane toolbars, panel headers.
 - **Sheet White** (`surface`): editor pane, inputs, buttons, menus, modals.
 - **Tinted Paper** (`surface-2`, `hover`, `selected`): inline code, row hover, selected tree row.
-- **Hairline** (`hairline`) and **Strong Hairline** (`hairline-strong`): every divider and pane split; control borders use the strong rule.
+- **Hairline** (`hairline`) and **Strong Hairline** (`hairline-strong`): every divider and pane split; button borders use the strong rule.
+- **Field Line** (`field-line`, `--field-line`): the edge of anything you type or choose in. It is mixed from the ink and the sheet, at least 3:1 on every paper, because the edge is all that says "this is a field".
 - **Ink** (`ink`): body text, and the colour of every slug and failure mark. Secondary text is `ink-2`; placeholders, carets and tertiary hints are `ink-3`.
 - **Bar** (`--shell*`): the top bar and the vault ribbon. In light they are the paper itself; in dark they are one step darker than it.
 - **Proof Ground** (`pdf-ground`, `page-edge`, `pdf-page`): the grey desk the PDF sits on, the edge of images and the landing sheet, and the always-white page. Dark ground is `dark-pdf-ground`.
@@ -192,13 +200,16 @@ A near-monochrome paper-and-ink palette with a single proof-blue accent; colour 
 ### Functional (not state)
 - **Danger** (`danger`, `danger-soft`): destructive actions only (Delete buttons, danger row actions, the error banner, a lost-sync note). It never marks a compile problem.
 - **Warning** (`warning-text`, `warning-soft`): the sync-status note and search matches.
-- **Syntax** (`syn-math` for math and numbers, `syn-comment` italic for comments; commands take proof blue, environments and arguments stay ink). Driven by `--syn-*` variables so both appearances re-tint without touching the highlighter.
+- **Syntax**: four palettes in `editor/syntaxThemes.ts`, written to `--syn-*` variables, so both appearances re-tint without touching the highlighter; `styles.css` repeats the first one for the moment before the script runs. `syn-math` belongs to the landing sheet. Line numbers are `ink-3`.
+- **Presenting and finding**: the laser dot, the pen colours and the marks on found words in a PDF are drawn over someone's slides, not over the interface, so they are bright on purpose and are not tokens.
 - **File-type chips** (`--file-tex`, `--file-bib`, `--file-img`, `--file-pdf`, `--file-sty`, `--file-other` in `styles.css`): small solid tags in the tree. Collaborator colours come from user data. These are identity colours.
 
 ### Named Rules
 **The One Accent Rule.** Proof blue is the only chromatic accent in the chrome. If a second hue appears on a control, it is either a file-type chip, a collaborator mark, or a destructive action.
 
 **The Ink State Rule.** Success, warnings, errors and typesetting notes are all drawn in ink. A green "compiled" badge or a red error dot breaks the world.
+
+**The Readable Source Rule.** Every colour of every syntax palette reads at 4.5:1 or more on every paper, on the current line, and on the tints behind math and code. Blocks of code sit on `--code-ground` (4% ink in the sheet) for that reason. Check a new colour against the sepia paper first: it is the hardest.
 
 **The White Proof Rule.** PDF pages are pure white in both appearances; only the ground around them darkens.
 
@@ -222,7 +233,7 @@ A near-monochrome paper-and-ink palette with a single proof-blue accent; colour 
 - **Code** (400, 14px, 1.65): the source editor; 12px for paths, log context and raw log.
 
 ### Named Rules
-**The Four Sizes Rule.** UI type uses 12, 14, 16 and 22px only, plus 18px for the name of a document and the list-page wordmark. The scale is one step above the contract's 11/13/15/20 because Source Sans 3 at 13px read too small for hours-long sessions; do not drop back.
+**The Four Sizes Rule.** UI type uses 12, 14, 16 and 22px only, plus 18px for the name of a document and 44/32px for the wordmark and the title of the landing sheet. A note and its source are the user's to size; what is set inside them follows in em. The scale is one step above the contract's 11/13/15/20 because Source Sans 3 at 13px read too small for hours-long sessions; do not drop back.
 
 **The Light Type Rule.** Weight 600 is for the one thing to press and for headings inside dialogs. A row of bold buttons makes every one of them shout; use 400 and let position and ink carry the order.
 
@@ -236,7 +247,7 @@ The project list is a single centred column (max 1040px, 72px from the top) head
 
 Spacing runs on a 4px base (4, 8, 12, 16, 24, with 48 for page tops); control heights are 28 (small, icon), 32 (top bar), 34 (default) and 36 (fields). Under a finger (`pointer: coarse`) every control is at least 40px, whatever the width of the screen.
 
-Responsive: under 760px, top-bar button labels collapse to icons. When the workspace is narrow it shows one pane at a time behind a Files / Source / PDF switch, with Compile in the same row. Under 640px the bar's rarer actions move into its ⋯ menu, the project list drops the compiler column, and the vault's ribbon becomes a bottom bar.
+Responsive: under 760px, top-bar button labels collapse to icons. When the workspace is narrow it shows one pane at a time behind a Files / Source / PDF switch, with Compile in the same row. Under 640px the bar's rarer actions move into its ⋯ menu, the project list drops the compiler column, and the vault's ribbon becomes a bottom bar, with Settings in the note's ⋯ menu. Every page works down to 320px without scrolling sideways; under 380px the New button drops its noun.
 
 ## Elevation & Depth
 
@@ -251,7 +262,7 @@ Flat. Structure is drawn with one-pixel hairlines and tonal shifts between paper
 
 ## Shapes
 
-Nearly square. Small controls use a 4px radius, buttons and fields 5px, menus and modals 8px; inline code, kbd and file chips 2px. Slugs are hard rectangles with no radius. Circles are kept for people: avatars and presence dots. Icons are one stroke set on a 24px grid at 1.75 stroke (`src/components/Icon.tsx`), filled only for the Compile play triangle.
+Nearly square. Small controls use a 4px radius, buttons and fields 5px, menus and modals 8px; inline code, kbd and file chips 2px. Pills (999px) are the scrollbar, the mark of an AI at work, and the bars that float over a presentation. Slugs are hard rectangles with no radius. Circles are kept for people: avatars and presence dots. Icons are one stroke set on a 24px grid at 1.75 stroke (`src/components/Icon.tsx`), filled only for the Compile play triangle.
 
 ## Components
 
@@ -266,20 +277,23 @@ Flat, quiet, and decisive only once. Three levels:
 - **Compile:** a split button, Compile and a ▾ with the compiler, compiling while typing, and clearing the cache. There is one on screen at a time: in the PDF toolbar, or beside the pane switch when narrow.
 - **Small:** 28px, 12px text (14px in the bars); the active state is the accent tint with accent text. The danger variant colours only the text, with a danger-soft hover.
 - **Icon / row actions:** borderless 28px, `ink-2` glyph (`ink-3` in list rows) that darkens on hover.
-- **Focus:** a 2px proof-blue outline with 1px offset everywhere.
+- **Focus:** a 2px proof-blue outline with 1px offset everywhere, drawn inside rows and menu items. A tint alone is never the focus mark.
 
 ### Inputs / Fields
-- **Style:** 36px, sheet white, strong hairline, 5px radius, proof-blue caret. The search field of the project list is only a ruled line.
+- **Style:** 36px, sheet white, a `field-line` border that turns `ink-2` under the pointer, 5px radius, proof-blue caret. The search field of the project list and the page number of the PDF are only a ruled line.
 - **Focus:** border and a 1px ring both turn proof blue; no glow.
 - **Labels:** small-caps Latin Modern, lowercased, `ink-2`.
 
 ### Navigation
-- **Top bar:** 52px, on paper, with a hairline below. Left to right: wordmark, the Files, PDF and search buttons, the project name (Latin Modern 18px, tinted on hover when renamable); then the others' avatars (four, or two on a phone, and a count of the rest), History, Connect AI, Share, and a ⋯ menu with everything used less often. A lost connection is said in words ("Reconnecting…"); a working one is not mentioned.
-- **Tabs (log panel, settings):** `ink-2` text, ink with a 2px ink underline when active; no fill.
+- **Top bar:** 52px, on paper, with a hairline below. Left to right: wordmark, the Files, PDF and search buttons, the project name (Latin Modern 18px, tinted on hover when renamable); then the others' avatars (five circles at most, three on a phone, one below 380px, the last one a count when there are more; six and two in the vault), History, Connect AI, Share, and a ⋯ menu with everything used less often. A lost connection is said in words ("Reconnecting…"); a working one is not mentioned.
+- **Tabs (log panel, settings):** `ink-2` text, ink with a 2px ink underline when active; no fill. One tab stop; arrows, Home and End choose.
+- **Landmarks:** a page has one `main` and one `h1`: the wordmark, the project name, or the note.
+- **Dividers:** arrows move them by 20px, 80 with Shift; Home and End go to the narrowest and the widest. They say their width.
 - **Tree and outline:** 28px rows; hover tint, selected `selected`, the open file in accent tint with accent text. File types are 30px solid chips with paper-coloured abbreviations.
 
 ### Menus and Modals
 - **On touch:** Safari on iPhone and iPad has no long-press context menu, so whatever a context menu offers also has a ⋯ button there (file tree rows).
+- **Keyboard:** menus and context menus share `components/menuKeys.ts`: focus goes in, arrows, Home and End move, Escape and Tab close it and give focus back. Escape closes only what is on top.
 - **Menu:** sheet white, hairline, 8px, popover shadow, 6px inset, 224px minimum; 400 items with an `ink-3` icon and a 12px hint on the right; enters with a 6px rise over 0.16s on `cubic-bezier(0.16, 1, 0.3, 1)`.
 - **Modal:** 460px (720px wide variant), serif 22px heading that stays in view when the dialog scrolls, 28px side padding (20px on a phone), right-aligned actions, 40% ink scrim without blur. Reduced motion swaps the rise for a fade.
 
@@ -308,7 +322,7 @@ Ruled lines, as in a log file: 10px vertical padding, a hairline below, slug and
 - **Don't** colour compile state: no red errors, amber warnings or green success. Success is ink.
 - **Don't** introduce a second accent hue in the chrome.
 - **Don't** add shadows, gradients, bevels or blur to panes, cards, rows or buttons; only popovers and PDF pages lift.
-- **Don't** add type sizes outside 12 / 14 / 16 / 22 (and 18 for document names, 44/32px for the list wordmark).
+- **Don't** add type sizes outside 12 / 14 / 16 / 22 (and 18 for document names, 44/32px for the wordmark and the landing title).
 - **Don't** put a small label above a heading, or a coloured bar on one side of a box.
 - **Don't** set controls in Latin Modern, or source in anything but JetBrains Mono.
 - **Don't** darken or invert the rendered PDF in dark mode.

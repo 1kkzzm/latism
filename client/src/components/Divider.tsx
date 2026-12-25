@@ -7,11 +7,22 @@ export function Divider({
   onDrag,
   onDragEnd,
   onNudge,
+  onSet,
+  value,
+  min,
+  max,
+  valueText,
 }: {
   label: string;
   onDrag: (clientX: number) => void;
   onDragEnd?: () => void;
   onNudge: (dx: number) => void;
+  /** Home and End: set the width outright. */
+  onSet?: (value: number) => void;
+  value: number;
+  min: number;
+  max: number;
+  valueText?: string;
 }) {
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -55,6 +66,11 @@ export function Divider({
     el.addEventListener('lostpointercapture', end);
   };
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (onSet && (e.key === 'Home' || e.key === 'End')) {
+      e.preventDefault();
+      onSet(e.key === 'Home' ? min : max);
+      return;
+    }
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
     onNudge((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 80 : 20));
@@ -65,6 +81,10 @@ export function Divider({
       role="separator"
       aria-orientation="vertical"
       aria-label={label}
+      aria-valuenow={Math.round(value)}
+      aria-valuemin={Math.round(min)}
+      aria-valuemax={Math.round(max)}
+      aria-valuetext={valueText}
       tabIndex={0}
       onPointerDown={onPointerDown}
       onKeyDown={onKeyDown}

@@ -11,6 +11,8 @@ import { SearchDialog } from '../components/SearchDialog';
 import { copyText, ShareByEmailDialog, ShareDialog } from '../components/Share';
 import { useProjectEvents, type ProjectEvent } from '../useProjectEvents';
 import { AgentChips } from '../components/AgentChips';
+import { People } from '../components/People';
+import { radioKeys } from '../components/tabKeys';
 import { GitHubDialog } from '../components/GitHub';
 import { SettingsModal } from '../components/SettingsModal';
 import { ConnectAiDialog } from '../components/ConnectAi';
@@ -82,6 +84,11 @@ interface Toast {
   kind: 'info' | 'error';
   action?: { label: string; href: string };
 }
+
+/** How narrow and how wide the side panels can be dragged, in pixels. */
+const LEFT_MIN = 180;
+const RIGHT_MIN = 190;
+const PANEL_MAX = 440;
 
 const SYNC_TEXT: Record<SyncStatus, string | null> = {
   // The note itself says "Loading…".
@@ -860,11 +867,11 @@ export function VaultPage({ projectId }: { projectId: string }) {
   const toggleLeft = () => (phone ? setLeftFloat(!leftFloat) : setLeftPref(!leftPref));
   const toggleRight = () => (narrow ? setRightFloat(!rightFloat) : setRightPref(!rightPref));
 
-  const clampLeft = (w: number) => Math.min(440, Math.max(180, w));
+  const clampLeft = (w: number) => Math.min(PANEL_MAX, Math.max(LEFT_MIN, w));
   const onDragLeft = (x: number) => setLeftW(clampLeft(x - vaultRoot.current!.getBoundingClientRect().left - 46), false);
   const onEndLeft = () => setLeftW(leftLatest.current, true);
 
-  const clampRight = (w: number) => Math.min(440, Math.max(190, w));
+  const clampRight = (w: number) => Math.min(PANEL_MAX, Math.max(RIGHT_MIN, w));
   const onDragRight = (x: number) => setRightW(clampRight(vaultRoot.current!.getBoundingClientRect().right - x), false);
   const onEndRight = () => setRightW(rightLatest.current, true);
 
@@ -897,20 +904,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
           </button>
         </div>
         <span className="spacer" />
-        {others.length > 0 && (
-          <div className="ribbon-people" aria-label={`Also here: ${others.map((u) => u.name).join(', ')}`}>
-            {others.map((u) => (
-              <span
-                key={u.email ? u.email.toLowerCase() : u.clientId}
-                className="avatar"
-                style={{ background: u.color }}
-                title={`${u.name}${u.email ? ` (${u.email})` : ''}${u.file ? ` – in ${noteName(u.file)}` : ''}`}
-              >
-                {u.name.slice(0, 1).toUpperCase()}
-              </span>
-            ))}
-          </div>
-        )}
+        <People className="ribbon-people" label="Also here" users={others} max={phone ? 2 : 6} />
         {!connected && <span className="conn-dot" role="status" aria-label="Reconnecting" title="Reconnecting…" />}
         <div className="ribbon-group">
           <button
@@ -934,380 +928,404 @@ export function VaultPage({ projectId }: { projectId: string }) {
               <Icon name="plug" size={18} />
             </button>
           )}
-          <button className="ribbon-btn" onClick={() => setSettingsOpen(true)} aria-label="Settings" data-tip="Settings">
-            <Icon name="settings" size={18} />
-          </button>
+          {/* On a phone the bar has no room to spare: Settings is in the ⋯ menu. */}
+          {!phone && (
+            <button className="ribbon-btn" onClick={() => setSettingsOpen(true)} aria-label="Settings" data-tip="Settings">
+              <Icon name="settings" size={18} />
+            </button>
+          )}
         </div>
       </nav>
 
-      {leftOpen && (
-        <>
-          <aside
-            className={`vault-side ${phone ? 'floating' : 'resized'}`}
-            style={phone ? undefined : { width: leftW }}
-            aria-label="Notes"
-          >
-            <FileTree
-              projectId={projectId}
-              notes
-              title={project.name}
-              files={files}
-              mainFile=""
-              activeFile={active}
-              presence={others}
-              onOpen={(p) => openNote(p)}
-              onCreate={createEntry}
-              onUpload={upload}
-              onRename={rename}
-              onMove={handleMoveToDir}
-              onDelete={remove}
-              onSetMain={noopSetMain}
-              readOnly={!editable}
-            />
-          </aside>
-          {!phone && (
-            <Divider label="Resize notes sidebar" onDrag={onDragLeft} onDragEnd={onEndLeft} onNudge={(dx) => setLeftW(clampLeft(leftW + dx))} />
-          )}
-        </>
-      )}
-
-      <main className="vault-main">
-        <div className="view-header">
-          <button className="icon-btn" onClick={toggleLeft} aria-label={leftOpen ? 'Hide notes' : 'Show notes'} aria-pressed={leftOpen} title={leftOpen ? 'Hide notes' : 'Show notes'}>
-            <Icon name="panelLeft" />
-          </button>
-          <button className="icon-btn vault-nav" onClick={goBack} disabled={!history.back.length} aria-label="Back" title="Back">
-            <Icon name="arrowLeft" />
-          </button>
-          <button className="icon-btn vault-nav" onClick={goForward} disabled={!history.forward.length} aria-label="Forward" title="Forward">
-            <Icon name="arrowRight" />
-          </button>
-          {graphOpen ? (
-            <div className="view-title">
-              <span className="crumb-note">Graph view</span>
-            </div>
-          ) : (
-            <div className="view-title" title={active ?? undefined}>
-              {crumbs.map((c, i) => (
-                <span key={i} className="crumb">{c}<span className="crumb-sep" aria-hidden="true">/</span></span>
-              ))}
-              {active && <span className="crumb-note">{noteName(active)}</span>}
-            </div>
-          )}
-          {syncText && <span className={`sync-status ${syncStatus === 'gone' ? 'gone' : ''}`}>{syncText}</span>}
-          <AgentChips agents={agents} />
-          {!editable && (
-            <span
-              className="view-only-note"
-              title={viaShare ? 'Viewing via a shared read-only link' : 'The owner shared this vault with you read-only'}
+      <main className="vault-body">
+        {leftOpen && (
+          <>
+            <section
+              className={`vault-side ${phone ? 'floating' : 'resized'}`}
+              style={phone ? undefined : { width: leftW }}
+              aria-label="Notes"
             >
-              <Icon name="eye" size={14} />
-              <span className="view-only-label">View only</span>
-            </span>
-          )}
-          {graphOpen && (
-            <button className="btn-small graph-close" onClick={() => setGraphOpen(false)} title="Back to the note (Ctrl+G)">
-              <Icon name="close" size={14} />
-              <span className="vault-share-label">Close graph</span>
-            </button>
-          )}
-          {isActiveNote && !graphOpen && (
-            <>
-              <NoteDisplayControl />
-              {phone ? (
-                <button
-                  className="icon-btn"
-                  onClick={() => setMode(mode === 'edit' ? 'read' : 'edit')}
-                  aria-label={mode === 'edit' ? 'Reading view' : editable ? 'Edit' : 'Live preview'}
-                  title={mode === 'edit' ? 'Reading view' : editable ? 'Edit' : 'Live preview'}
-                >
-                  <Icon name={mode === 'edit' ? 'book' : 'pencil'} />
-                </button>
-              ) : (
-                <div className="md-mode-group vault-mode" role="group" aria-label="Note view">
-                  <button
-                    type="button"
-                    className={mode === 'edit' ? 'active' : undefined}
-                    aria-pressed={mode === 'edit'}
-                    onClick={() => setMode('edit')}
-                    title={editable ? 'Edit with live preview (Ctrl+E)' : 'Live preview (Ctrl+E)'}
-                  >
-                    <Icon name="pencil" size={14} />
-                    <span className="vault-mode-label">{editable ? 'Edit' : 'Live'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={mode === 'read' ? 'active' : undefined}
-                    aria-pressed={mode === 'read'}
-                    onClick={() => setMode('read')}
-                    title="Reading view (Ctrl+E)"
-                  >
-                    <Icon name="book" size={14} />
-                    <span className="vault-mode-label">Read</span>
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-          {canCopy && (
-            <button className="btn-small vault-share" disabled={copying} onClick={() => void makeCopy()} title="Copy this vault into your own vaults">
-              <Icon name="copy" size={14} />
-              <span className="vault-share-label">{copying ? 'Copying…' : 'Make a copy'}</span>
-            </button>
-          )}
-          {isGuest ? (
-            <a className="btn-small btn-primary" href={signInUrl()}>Sign in</a>
-          ) : viaShare ? (
-            <button className="btn-small vault-share" onClick={() => void copyText(location.href).then(() => toast('Link copied'))} title="Copy share link">
-              <Icon name="link" size={14} />
-              <span className="vault-share-label">Copy link</span>
-            </button>
-          ) : !phone && (
-            <button className="btn-small vault-share" onClick={() => setShareOpen(true)} title="Share this vault">
-              <Icon name="share" size={14} />
-              <span className="vault-share-label">Share</span>
-            </button>
-          )}
-          <Menu
-            className="icon-btn"
-            buttonLabel="More actions"
-            title="More actions"
-            label={<Icon name="more" size={18} />}
-            listClassName="vault-menu"
-            items={[
-              isActiveNote && editable && { label: 'Rename note', icon: 'pencil', onSelect: () => void rename(active!) },
-              (isActiveNote || isActivePdf) && {
-                label: isActivePdf ? 'Download PDF' : 'Download note',
-                hint: isActivePdf ? '.pdf' : '.md',
-                icon: 'download',
-                href: rawDownloadUrl(projectId, active!),
-              },
-              isActiveNote && {
-                label: printing ? 'Preparing PDF…' : 'Export to PDF',
-                hint: '.pdf',
-                icon: 'pdf',
-                disabled: printing,
-                onSelect: () => setPdfOpen(true),
-              },
-              isActiveNote && (session.canCreate ?? true) && {
-                label: exporting ? 'Exporting…' : 'Export to LaTeX',
-                hint: 'New project',
-                icon: 'fileTex',
-                disabled: exporting,
-                onSelect: () => void exportToLatex(),
-              },
-              (isActiveNote || isActivePdf) && editable && { label: 'Delete', icon: 'trash', danger: true, onSelect: () => void remove(active!) },
-              MENU_SEPARATOR,
-              phone && !isGuest && !viaShare && { label: 'Share', icon: 'share', onSelect: () => setShareOpen(true) },
-              !viaShare && { label: 'Version history', icon: 'history', onSelect: () => setSnapshotsOpen(true) },
-              editable && { label: 'GitHub sync', icon: 'github', onSelect: () => setGithubOpen(true) },
-              { label: 'Download vault', hint: '.zip', icon: 'download', href: zipUrl(projectId) },
-              MENU_SEPARATOR,
-              {
-                label: appearance === 'dark' ? 'Light mode' : 'Dark mode',
-                icon: appearance === 'dark' ? 'sun' : 'moon',
-                onSelect: () => setAppearance(appearance === 'dark' ? 'light' : 'dark'),
-              },
-            ]}
-          />
-          <button className="icon-btn" onClick={toggleRight} aria-label={rightOpen ? 'Hide links and outline' : 'Show links and outline'} aria-pressed={rightOpen} title={rightOpen ? 'Hide links and outline' : 'Show links and outline'}>
-            <Icon name="panelRight" />
-          </button>
-        </div>
-
-        <div
-          className={`note-scroll ${isActivePdf ? 'note-scroll-pdf' : ''}`}
-          hidden={graphOpen}
-          ref={scroller}
-          onPointerDown={() => {
-            if (leftFloat) setLeftFloat(false);
-            if (rightFloat) setRightFloat(false);
-          }}
-        >
-          {isActiveNote ? (
-            <div
-              className="note-column"
-              onMouseDown={(e) => {
-                if (e.target === e.currentTarget && mode === 'edit' && editable) {
-                  e.preventDefault();
-                  editor.current?.focus('end');
-                }
-              }}
-            >
-              <InlineTitle
-                key={active}
-                name={noteName(active!)}
-                editable={editable}
-                select={titleFocus === active}
-                onSelected={() => setTitleFocus(null)}
-                onCommit={renameFromTitle}
-                onEnter={(renamed) => {
-                  if (mode !== 'edit') return;
-                  if (renamed) focusOnSync.current = true;
-                  else editor.current?.focus('start');
-                }}
+              <FileTree
+                projectId={projectId}
+                notes
+                title={project.name}
+                files={files}
+                mainFile=""
+                activeFile={active}
+                presence={others}
+                onOpen={(p) => openNote(p)}
+                onCreate={createEntry}
+                onUpload={upload}
+                onRename={rename}
+                onMove={handleMoveToDir}
+                onDelete={remove}
+                onSetMain={noopSetMain}
+                readOnly={!editable}
               />
-              <div hidden={mode !== 'edit'}>
-                <NoteEditor
-                  key={`${active}:${editorNonce}`}
-                  projectId={projectId}
-                  path={active!}
-                  user={user}
-                  readOnly={!editable}
-                  files={() => pathsRef.current}
-                  filesVersion={filesVersion}
-                  preview={preview}
-                  onOpenLink={followLink}
-                  onText={handleNoteText}
-                  onCursorLine={setCursorLine}
-                  onStatus={handleNoteStatus}
-                  jump={jump}
-                  handle={editor}
-                  onPasteImages={editable ? pasteImages : undefined}
-                />
+            </section>
+            {!phone && (
+              <Divider
+                label="Resize notes sidebar"
+                value={leftW}
+                min={LEFT_MIN}
+                max={PANEL_MAX}
+                valueText={`${Math.round(leftW)} pixels`}
+                onDrag={onDragLeft}
+                onDragEnd={onEndLeft}
+                onNudge={(dx) => setLeftW(clampLeft(leftW + dx))}
+                onSet={setLeftW}
+              />
+            )}
+          </>
+        )}
+
+        <section className="vault-main" aria-label={graphOpen ? 'Graph' : 'Note'}>
+          <div className="view-header">
+            <button className="icon-btn" onClick={toggleLeft} aria-label={leftOpen ? 'Hide notes' : 'Show notes'} aria-pressed={leftOpen} title={leftOpen ? 'Hide notes' : 'Show notes'}>
+              <Icon name="panelLeft" />
+            </button>
+            <button className="icon-btn vault-nav" onClick={goBack} disabled={!history.back.length} aria-label="Back" title="Back">
+              <Icon name="arrowLeft" />
+            </button>
+            <button className="icon-btn vault-nav" onClick={goForward} disabled={!history.forward.length} aria-label="Forward" title="Forward">
+              <Icon name="arrowRight" />
+            </button>
+            {graphOpen ? (
+              <h1 className="view-title">Graph view</h1>
+            ) : (
+              <div className="view-title" title={active ?? undefined}>
+                {crumbs.map((c, i) => (
+                  <span key={i} className="crumb">{c}<span className="crumb-sep" aria-hidden="true">/</span></span>
+                ))}
+                {active && <span className="crumb-note">{noteName(active)}</span>}
               </div>
-              {mode === 'read' && (
-                <article
-                  ref={readingRef}
-                  className="note-reading"
-                  onClick={onReadingClick}
-                  dangerouslySetInnerHTML={{ __html: html }}
+            )}
+            {syncText && <span className={`sync-status ${syncStatus === 'gone' ? 'gone' : ''}`}>{syncText}</span>}
+            <AgentChips agents={agents} />
+            {!editable && (
+              <span
+                className="view-only-note"
+                title={viaShare ? 'Viewing via a shared read-only link' : 'The owner shared this vault with you read-only'}
+              >
+                <Icon name="eye" size={14} />
+                <span className="view-only-label">View only</span>
+              </span>
+            )}
+            {graphOpen && (
+              <button className="btn-small graph-close" onClick={() => setGraphOpen(false)} title="Back to the note (Ctrl+G)">
+                <Icon name="close" size={14} />
+                <span className="vault-share-label">Close graph</span>
+              </button>
+            )}
+            {isActiveNote && !graphOpen && (
+              <>
+                <NoteDisplayControl />
+                {phone ? (
+                  <button
+                    className="icon-btn"
+                    onClick={() => setMode(mode === 'edit' ? 'read' : 'edit')}
+                    aria-label={mode === 'edit' ? 'Reading view' : editable ? 'Edit' : 'Live preview'}
+                    title={mode === 'edit' ? 'Reading view' : editable ? 'Edit' : 'Live preview'}
+                  >
+                    <Icon name={mode === 'edit' ? 'book' : 'pencil'} />
+                  </button>
+                ) : (
+                  <div className="md-mode-group vault-mode" role="group" aria-label="Note view">
+                    <button
+                      type="button"
+                      className={mode === 'edit' ? 'active' : undefined}
+                      aria-pressed={mode === 'edit'}
+                      onClick={() => setMode('edit')}
+                      title={editable ? 'Edit with live preview (Ctrl+E)' : 'Live preview (Ctrl+E)'}
+                    >
+                      <Icon name="pencil" size={14} />
+                      <span className="vault-mode-label">{editable ? 'Edit' : 'Live'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={mode === 'read' ? 'active' : undefined}
+                      aria-pressed={mode === 'read'}
+                      onClick={() => setMode('read')}
+                      title="Reading view (Ctrl+E)"
+                    >
+                      <Icon name="book" size={14} />
+                      <span className="vault-mode-label">Read</span>
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+            {canCopy && (
+              <button className="btn-small vault-share" disabled={copying} onClick={() => void makeCopy()} title="Copy this vault into your own vaults">
+                <Icon name="copy" size={14} />
+                <span className="vault-share-label">{copying ? 'Copying…' : 'Make a copy'}</span>
+              </button>
+            )}
+            {isGuest ? (
+              <a className="btn-small btn-primary" href={signInUrl()}>Sign in</a>
+            ) : viaShare ? (
+              <button className="btn-small vault-share" onClick={() => void copyText(location.href).then(() => toast('Link copied'))} title="Copy share link">
+                <Icon name="link" size={14} />
+                <span className="vault-share-label">Copy link</span>
+              </button>
+            ) : !phone && (
+              <button className="btn-small vault-share" onClick={() => setShareOpen(true)} title="Share this vault">
+                <Icon name="share" size={14} />
+                <span className="vault-share-label">Share</span>
+              </button>
+            )}
+            <Menu
+              className="icon-btn"
+              buttonLabel="More actions"
+              title="More actions"
+              label={<Icon name="more" size={18} />}
+              listClassName="vault-menu"
+              items={[
+                isActiveNote && editable && { label: 'Rename note', icon: 'pencil', onSelect: () => void rename(active!) },
+                (isActiveNote || isActivePdf) && {
+                  label: isActivePdf ? 'Download PDF' : 'Download note',
+                  hint: isActivePdf ? '.pdf' : '.md',
+                  icon: 'download',
+                  href: rawDownloadUrl(projectId, active!),
+                },
+                isActiveNote && {
+                  label: printing ? 'Preparing PDF…' : 'Export to PDF',
+                  hint: '.pdf',
+                  icon: 'pdf',
+                  disabled: printing,
+                  onSelect: () => setPdfOpen(true),
+                },
+                isActiveNote && (session.canCreate ?? true) && {
+                  label: exporting ? 'Exporting…' : 'Export to LaTeX',
+                  hint: 'New project',
+                  icon: 'fileTex',
+                  disabled: exporting,
+                  onSelect: () => void exportToLatex(),
+                },
+                (isActiveNote || isActivePdf) && editable && { label: 'Delete', icon: 'trash', danger: true, onSelect: () => void remove(active!) },
+                MENU_SEPARATOR,
+                phone && !isGuest && !viaShare && { label: 'Share', icon: 'share', onSelect: () => setShareOpen(true) },
+                !viaShare && { label: 'Version history', icon: 'history', onSelect: () => setSnapshotsOpen(true) },
+                editable && { label: 'GitHub sync', icon: 'github', onSelect: () => setGithubOpen(true) },
+                { label: 'Download vault', hint: '.zip', icon: 'download', href: zipUrl(projectId) },
+                MENU_SEPARATOR,
+                {
+                  label: appearance === 'dark' ? 'Light mode' : 'Dark mode',
+                  icon: appearance === 'dark' ? 'sun' : 'moon',
+                  onSelect: () => setAppearance(appearance === 'dark' ? 'light' : 'dark'),
+                },
+                phone && { label: 'Settings', icon: 'settings', onSelect: () => setSettingsOpen(true) },
+              ]}
+            />
+            <button className="icon-btn" onClick={toggleRight} aria-label={rightOpen ? 'Hide links and outline' : 'Show links and outline'} aria-pressed={rightOpen} title={rightOpen ? 'Hide links and outline' : 'Show links and outline'}>
+              <Icon name="panelRight" />
+            </button>
+          </div>
+
+          <div
+            className={`note-scroll ${isActivePdf ? 'note-scroll-pdf' : ''}`}
+            hidden={graphOpen}
+            ref={scroller}
+            onPointerDown={() => {
+              if (leftFloat) setLeftFloat(false);
+              if (rightFloat) setRightFloat(false);
+            }}
+          >
+            {isActiveNote ? (
+              <div
+                className="note-column"
+                onMouseDown={(e) => {
+                  if (e.target === e.currentTarget && mode === 'edit' && editable) {
+                    e.preventDefault();
+                    editor.current?.focus('end');
+                  }
+                }}
+              >
+                <InlineTitle
+                  key={active}
+                  name={noteName(active!)}
+                  editable={editable}
+                  select={titleFocus === active}
+                  onSelected={() => setTitleFocus(null)}
+                  onCommit={renameFromTitle}
+                  onEnter={(renamed) => {
+                    if (mode !== 'edit') return;
+                    if (renamed) focusOnSync.current = true;
+                    else editor.current?.focus('start');
+                  }}
                 />
-              )}
-            </div>
-          ) : isActivePdf ? (
-            <Suspense fallback={<div className="note-empty muted">Loading PDF viewer…</div>}>
-              <PdfViewer
-                key={active}
-                url={rawUrl(projectId, active!, { s: activeFileSize ?? 0, r: rawPdfRev })}
-                zoomStorageKey="latism:vault-pdf-zoom"
-                initialPage={pdfPageJump}
-                toolbarStart={
-                  <>
-                    <a
-                      className="btn-small"
-                      href={rawUrl(projectId, active!)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title="Open PDF in new tab"
-                    >
-                      <Icon name="externalLink" size={14} />
-                      Open
-                    </a>
-                    <a
-                      className="btn-small"
-                      href={rawDownloadUrl(projectId, active!)}
-                      download={active!.split('/').pop()}
-                      title="Download PDF"
-                    >
-                      <Icon name="download" size={14} />
-                      Download
-                    </a>
-                  </>
-                }
+                <div hidden={mode !== 'edit'}>
+                  <NoteEditor
+                    key={`${active}:${editorNonce}`}
+                    projectId={projectId}
+                    path={active!}
+                    user={user}
+                    readOnly={!editable}
+                    files={() => pathsRef.current}
+                    filesVersion={filesVersion}
+                    preview={preview}
+                    onOpenLink={followLink}
+                    onText={handleNoteText}
+                    onCursorLine={setCursorLine}
+                    onStatus={handleNoteStatus}
+                    jump={jump}
+                    handle={editor}
+                    onPasteImages={editable ? pasteImages : undefined}
+                  />
+                </div>
+                {mode === 'read' && (
+                  <article
+                    ref={readingRef}
+                    className="note-reading"
+                    onClick={onReadingClick}
+                    dangerouslySetInnerHTML={{ __html: html }}
+                  />
+                )}
+              </div>
+            ) : isActivePdf ? (
+              <Suspense fallback={<div className="note-empty muted">Loading PDF viewer…</div>}>
+                <PdfViewer
+                  key={active}
+                  url={rawUrl(projectId, active!, { s: activeFileSize ?? 0, r: rawPdfRev })}
+                  zoomStorageKey="latism:vault-pdf-zoom"
+                  initialPage={pdfPageJump}
+                  toolbarStart={
+                    <>
+                      <a
+                        className="btn-small"
+                        href={rawUrl(projectId, active!)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Open PDF in new tab"
+                      >
+                        <Icon name="externalLink" size={14} />
+                        Open
+                      </a>
+                      <a
+                        className="btn-small"
+                        href={rawDownloadUrl(projectId, active!)}
+                        download={active!.split('/').pop()}
+                        title="Download PDF"
+                      >
+                        <Icon name="download" size={14} />
+                        Download
+                      </a>
+                    </>
+                  }
+                />
+              </Suspense>
+            ) : active && fileSet.has(active) && isImage(active) ? (
+              <div className="note-file">
+                <img src={rawUrl(projectId, active)} alt={noteName(active)} />
+              </div>
+            ) : active && fileSet.has(active) ? (
+              <div className="note-empty">
+                <p className="note-empty-title">{noteName(active)}</p>
+                <a className="btn" href={rawUrl(projectId, active)} target="_blank" rel="noopener noreferrer">Open the file</a>
+              </div>
+            ) : (
+              <div className="note-empty">
+                <p className="note-empty-title">No note open</p>
+                <p className="muted">
+                  Pick a note from the list, press <kbd>Ctrl</kbd>+<kbd>O</kbd> to jump by name, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> to search text.
+                </p>
+                {editable && (
+                  <button className="btn btn-primary" onClick={() => void newNote('')}>
+                    <Icon name="plus" />
+                    New note
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          {graphOpen && (
+            <Suspense fallback={<div className="note-empty muted">Loading graph…</div>}>
+              <GraphView
+                notes={notes}
+                links={links}
+                resolve={resolver}
+                active={isActiveNote ? active : null}
+                onOpen={(p) => openNote(p)}
+                onOpenMissing={(name) => followLink({ target: name, heading: null, wiki: true })}
               />
             </Suspense>
-          ) : active && fileSet.has(active) && isImage(active) ? (
-            <div className="note-file">
-              <img src={rawUrl(projectId, active)} alt={noteName(active)} />
-            </div>
-          ) : active && fileSet.has(active) ? (
-            <div className="note-empty">
-              <p className="note-empty-title">{noteName(active)}</p>
-              <a className="btn" href={rawUrl(projectId, active)} target="_blank" rel="noopener noreferrer">Open the file</a>
-            </div>
-          ) : (
-            <div className="note-empty">
-              <p className="note-empty-title">No note open</p>
-              <p className="muted">
-                Pick a note from the list, press <kbd>Ctrl</kbd>+<kbd>O</kbd> to jump by name, or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> to search text.
-              </p>
-              {editable && (
-                <button className="btn btn-primary" onClick={() => void newNote('')}>
-                  <Icon name="plus" />
-                  New note
-                </button>
-              )}
+          )}
+          {isActiveNote && !graphOpen && (
+            <div className="vault-status" aria-label="Note statistics">
+              <span className="tabular">{noteStats.words.toLocaleString()} {noteStats.words === 1 ? 'word' : 'words'}</span>
+              <span className="tabular">{noteStats.chars.toLocaleString()} characters</span>
+              <span className="tabular vault-status-extra">~{noteStats.minutes} min read</span>
             </div>
           )}
-        </div>
-        {graphOpen && (
-          <Suspense fallback={<div className="note-empty muted">Loading graph…</div>}>
-            <GraphView
-              notes={notes}
-              links={links}
-              resolve={resolver}
-              active={isActiveNote ? active : null}
-              onOpen={(p) => openNote(p)}
-              onOpenMissing={(name) => followLink({ target: name, heading: null, wiki: true })}
-            />
-          </Suspense>
-        )}
-        {isActiveNote && !graphOpen && (
-          <div className="vault-status" aria-label="Note statistics">
-            <span className="tabular">{noteStats.words.toLocaleString()} {noteStats.words === 1 ? 'word' : 'words'}</span>
-            <span className="tabular">{noteStats.chars.toLocaleString()} characters</span>
-            <span className="tabular vault-status-extra">~{noteStats.minutes} min read</span>
-          </div>
+        </section>
+
+        {rightOpen && (
+          <>
+            {!narrow && (
+              <Divider
+                label="Resize backlinks panel"
+                value={rightW}
+                min={RIGHT_MIN}
+                max={PANEL_MAX}
+                valueText={`${Math.round(rightW)} pixels`}
+                onDrag={onDragRight}
+                onDragEnd={onEndRight}
+                onNudge={(dx) => setRightW(clampRight(rightW - dx))}
+                onSet={setRightW}
+              />
+            )}
+            <section
+              className={`vault-panel ${narrow ? 'floating' : 'resized'}`}
+              style={narrow ? undefined : { width: rightW }}
+              aria-label="Links and outline"
+            >
+              <section className="panel-section">
+                <h2 className="panel-header">
+                  <span>Backlinks</span>
+                  {backlinks.length > 0 && <span className="panel-count tabular">{backlinks.reduce((n, b) => n + b.items.length, 0)}</span>}
+                </h2>
+                <div className="panel-scroll">
+                  {!active && <p className="panel-empty">No file open.</p>}
+                  {active && backlinks.length === 0 && <p className="panel-empty">No notes link here yet.</p>}
+                  {backlinks.map((b) => (
+                    <div key={b.source} className="backlink">
+                      <button className="backlink-note" onClick={() => openNote(b.source)}>{noteName(b.source)}</button>
+                      {b.items.map((l, i) => (
+                        <button
+                          key={i}
+                          className="backlink-line"
+                          onClick={() => openNote(b.source, null, l.line)}
+                          title={`Line ${l.line}`}
+                        >
+                          {plainSnippet(l.text)}
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              </section>
+              <section className="panel-section">
+                <h2 className="panel-header">Outline</h2>
+                <nav className="panel-scroll" aria-label="Note outline">
+                  {!isActiveNote && <p className="panel-empty">{isActivePdf ? 'Outline is available for notes.' : 'No note open.'}</p>}
+                  {isActiveNote && headings.length === 0 && <p className="panel-empty">No headings in this note.</p>}
+                  {headings.map((h, i) => (
+                    <button
+                      key={`${h.line}-${i}`}
+                      className={`outline-item ${i === currentHeading && mode === 'edit' ? 'active' : ''}`}
+                      style={{ paddingLeft: 12 + (h.level - minLevel) * 14 }}
+                      onClick={() => jumpTo(h.line)}
+                      title={h.text}
+                    >
+                      {h.text}
+                    </button>
+                  ))}
+                </nav>
+              </section>
+            </section>
+          </>
         )}
       </main>
-
-      {rightOpen && (
-        <>
-          {!narrow && (
-            <Divider label="Resize backlinks panel" onDrag={onDragRight} onDragEnd={onEndRight} onNudge={(dx) => setRightW(clampRight(rightW - dx))} />
-          )}
-          <aside
-            className={`vault-panel ${narrow ? 'floating' : 'resized'}`}
-            style={narrow ? undefined : { width: rightW }}
-            aria-label="Links and outline"
-          >
-            <section className="panel-section">
-              <h2 className="panel-header">
-                <span>Backlinks</span>
-                {backlinks.length > 0 && <span className="panel-count tabular">{backlinks.reduce((n, b) => n + b.items.length, 0)}</span>}
-              </h2>
-              <div className="panel-scroll">
-                {!active && <p className="panel-empty">No file open.</p>}
-                {active && backlinks.length === 0 && <p className="panel-empty">No notes link here yet.</p>}
-                {backlinks.map((b) => (
-                  <div key={b.source} className="backlink">
-                    <button className="backlink-note" onClick={() => openNote(b.source)}>{noteName(b.source)}</button>
-                    {b.items.map((l, i) => (
-                      <button
-                        key={i}
-                        className="backlink-line"
-                        onClick={() => openNote(b.source, null, l.line)}
-                        title={`Line ${l.line}`}
-                      >
-                        {plainSnippet(l.text)}
-                      </button>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            </section>
-            <section className="panel-section">
-              <h2 className="panel-header">Outline</h2>
-              <nav className="panel-scroll" aria-label="Note outline">
-                {!isActiveNote && <p className="panel-empty">{isActivePdf ? 'Outline is available for notes.' : 'No note open.'}</p>}
-                {isActiveNote && headings.length === 0 && <p className="panel-empty">No headings in this note.</p>}
-                {headings.map((h, i) => (
-                  <button
-                    key={`${h.line}-${i}`}
-                    className={`outline-item ${i === currentHeading && mode === 'edit' ? 'active' : ''}`}
-                    style={{ paddingLeft: 12 + (h.level - minLevel) * 14 }}
-                    onClick={() => jumpTo(h.line)}
-                    title={h.text}
-                  >
-                    {h.text}
-                  </button>
-                ))}
-              </nav>
-            </section>
-          </aside>
-        </>
-      )}
 
       {switcher && (
         <QuickSwitcher
@@ -1499,13 +1517,14 @@ function ExportPdfDialog({ onExport, onClose }: { onExport: (view: PrintView) =>
   );
   return (
     <Modal title="Export to PDF" onClose={onClose}>
-      <div className="seg-group print-views" role="radiogroup" aria-label="Page width">
+      <div className="seg-group print-views" role="radiogroup" aria-label="Page width" onKeyDown={radioKeys}>
         {PRINT_VIEWS.map((v) => (
           <button
             key={v.id}
             type="button"
             role="radio"
             aria-checked={view === v.id}
+            tabIndex={view === v.id ? 0 : -1}
             className={`seg-btn ${view === v.id ? 'active' : ''}`}
             onClick={() => setView(v.id)}
           >

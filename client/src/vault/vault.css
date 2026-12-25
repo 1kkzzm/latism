@@ -115,6 +115,8 @@
 .ribbon .ribbon-help.beckon-on::after { opacity: 1; transform: translate(0, -50%); transition-delay: 0.6s; }
 
 /* ------------------------------------------------------------ side panels */
+/* The landmark around the panels and the note; the layout is the row it sits in. */
+.vault-body { display: contents; }
 .vault-side { display: flex; flex-direction: column; width: 250px; flex-shrink: 0; min-width: 0; background: var(--paper); border-right: 1px solid var(--line); }
 .vault-side.resized { border-right: none; }
 /* The vault's name heads the list in the document voice, not as a small-caps label. */
@@ -144,7 +146,7 @@
 /* ------------------------------------------------------------ note pane */
 .vault-main { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; background: var(--surface); }
 .view-header { display: flex; align-items: center; gap: 4px; height: 40px; flex-shrink: 0; padding: 0 8px; border-bottom: 1px solid var(--line); background: var(--paper); }
-.view-title { flex: 1; min-width: 60px; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; color: var(--text); }
+.view-title { flex: 1; min-width: 60px; margin: 0; padding: 0 8px; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; color: var(--text); }
 .crumb { color: var(--text-2); }
 .crumb-sep { margin: 0 6px; color: var(--text-3); }
 .view-header .sync-status { max-width: 40%; }
@@ -206,7 +208,10 @@
 .note-editor .cm-tooltip-autocomplete > ul > li[aria-selected] { background: var(--accent); color: var(--on-accent); }
 .note-editor .cm-completionDetail { margin-left: 10px; font-style: normal; font-size: 12px; opacity: 0.75; }
 .note-editor .cm-panels { background: var(--paper); color: var(--text); border-color: var(--line); font-family: var(--font); }
-.note-editor .cm-panels input, .note-editor .cm-panels button { font: inherit; font-size: 12px; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 3px; }
+.note-editor .cm-panels input, .note-editor .cm-panels button { font: inherit; font-size: 12px; color: var(--text); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
+.note-editor .cm-panels input { border-color: var(--field-line); }
+.note-editor .cm-panels input:hover { border-color: var(--text-2); }
+.note-editor .cm-panels input:focus { border-color: var(--accent); }
 .note-editor .cm-searchMatch { background: var(--warning-soft); outline: 1px solid var(--warning-text); }
 
 .cm-md-h { font-weight: 700; line-height: 1.3; color: var(--syn-heading); }
@@ -218,8 +223,8 @@
 .cm-md-em { font-style: italic; color: var(--syn-italic); }
 .cm-md-strong { font-weight: 700; color: var(--syn-bold); }
 .cm-md-strike { text-decoration: line-through; color: var(--text-2); }
-.cm-md-code { font-family: var(--mono); font-size: 0.85em; padding: 1px 4px; border-radius: 3px; background: var(--syn-code-bg); color: var(--syn-string); }
-.note-editor .cm-line.cm-md-codeblock { padding: 0 14px; font-family: var(--mono); font-size: 0.82em; line-height: 1.6; background: var(--surface-2); }
+.cm-md-code { font-family: var(--mono); font-size: 0.85em; padding: 1px 4px; border-radius: 2px; background: var(--syn-code-bg); color: var(--syn-string); }
+.note-editor .cm-line.cm-md-codeblock { padding: 0 14px; font-family: var(--mono); font-size: 0.82em; line-height: 1.6; background: var(--code-ground); }
 .note-editor .cm-line.cm-md-codeblock.first { padding-top: 6px; border-radius: var(--radius) var(--radius) 0 0; }
 .note-editor .cm-line.cm-md-codeblock.last { padding-bottom: 6px; border-radius: 0 0 var(--radius) var(--radius); }
 .note-editor .cm-line.cm-md-codeblock.first.last { border-radius: var(--radius); }
@@ -233,17 +238,17 @@
 .cm-md-link, .cm-wikilink { color: var(--accent-text); text-decoration: underline 1px; text-decoration-color: color-mix(in srgb, var(--accent-text) 45%, transparent); text-underline-offset: 3px; cursor: pointer; }
 .cm-md-link:hover, .cm-wikilink:hover { text-decoration-color: currentColor; }
 .cm-wikilink.unresolved { color: var(--text-2); text-decoration-style: dotted; text-decoration-color: var(--text-3); }
-.cm-wikilink-src { font-family: var(--mono); font-size: 0.9em; background: var(--surface-2); border-radius: 3px; padding: 1px 3px; }
+.cm-wikilink-src { font-family: var(--mono); font-size: 0.9em; background: var(--surface-2); border-radius: 2px; padding: 1px 3px; }
 .cm-md-img { display: block; max-width: 100%; margin: 8px 0; box-shadow: 0 0 0 1px var(--page-edge); }
 .cm-md-pdf { margin: 10px 0; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); overflow: hidden; }
-.cm-md-pdf-bar { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--line); background: var(--paper); font-family: var(--font); font-size: 13px; }
-.cm-md-pdf-badge { padding: 1px 6px; border-radius: 3px; font-size: 11px; font-weight: 700; letter-spacing: 0.03em; color: var(--paper); background: var(--file-pdf); flex-shrink: 0; }
+.cm-md-pdf-bar { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--line); background: var(--paper); font-family: var(--font); font-size: 14px; }
+.cm-md-pdf-badge { padding: 1px 6px; border-radius: 2px; font-size: 12px; font-weight: 700; letter-spacing: 0.03em; color: var(--paper); background: var(--file-pdf); flex-shrink: 0; }
 .cm-md-pdf-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text); }
 .cm-md-pdf-meta { font-size: 12px; color: var(--text-2); white-space: nowrap; }
 .cm-md-pdf-open { padding: 3px 9px; border: 1px solid var(--btn-border); border-radius: var(--radius-sm); background: var(--btn-bg); font: inherit; font-size: 12px; font-weight: 600; color: var(--accent-text); text-decoration: none; cursor: pointer; flex-shrink: 0; }
 .cm-md-pdf-open:hover { background: var(--hover); border-color: var(--btn-border-hover); }
 .cm-md-pdf-body { display: flex; justify-content: center; padding: 14px; background: var(--pdf-ground); overflow-x: auto; }
-.cm-md-pdf-status { padding: 18px 8px; font-family: var(--font); font-size: 13px; color: var(--text-2); }
+.cm-md-pdf-status { padding: 18px 8px; font-family: var(--font); font-size: 14px; color: var(--text-2); }
 .cm-md-pdf-canvas { display: block; background: #fff; box-shadow: 0 0 0 1px var(--page-edge); border-radius: 2px; }
 .cm-md-table { padding: 4px 0 8px; overflow-x: auto; cursor: text; }
 .cm-md-table table { border-collapse: collapse; font-size: 0.94em; }
@@ -251,7 +256,7 @@
 .cm-md-table th { border-bottom-color: var(--text); font-weight: 700; }
 .cm-md-table td:empty::after { content: '\00a0'; }
 .cm-md-math-block { display: block; padding: 6px 0; overflow-x: auto; text-align: center; }
-.cm-md-mathsrc { font-family: var(--mono); font-size: 0.88em; background: var(--syn-math-bg); border-radius: 3px; padding: 1px 4px; font-style: normal; text-decoration: none; }
+.cm-md-mathsrc { font-family: var(--mono); font-size: 0.88em; background: var(--syn-math-bg); border-radius: 2px; padding: 1px 4px; font-style: normal; text-decoration: none; }
 .note-editor .cm-line.cm-md-mathsrc { background: var(--syn-math-bg); box-shadow: inset 2px 0 0 color-mix(in srgb, var(--syn-math-delim) 55%, transparent); padding: 1px 10px; border-radius: 0; }
 
 .cm-md-mermaid,
@@ -278,7 +283,7 @@
   background: var(--paper);
   color: var(--text-2);
   font-family: var(--font);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   opacity: 0;
   pointer-events: none;
@@ -302,7 +307,7 @@
   padding: 16px 12px;
   text-align: center;
   font-family: var(--font);
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text-2);
 }
 .mermaid-error {
@@ -321,7 +326,7 @@
   border-radius: 0;
   background: var(--surface-2);
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.55;
   overflow-x: auto;
 }
@@ -345,8 +350,8 @@
 .note-reading em { color: var(--syn-italic); }
 .note-reading .mermaid-diagram :is(strong, em) { color: inherit; }
 .note-reading del, .note-reading s { color: var(--text-2); }
-.note-reading code { font-family: var(--mono); font-size: 0.85em; padding: 1px 4px; border-radius: 3px; background: var(--syn-code-bg); color: var(--syn-string); }
-.note-reading pre { padding: 8px 14px; overflow-x: auto; border-radius: var(--radius); background: var(--surface-2); font-family: var(--mono); font-size: 0.82em; line-height: 1.6; }
+.note-reading code { font-family: var(--mono); font-size: 0.85em; padding: 1px 4px; border-radius: 2px; background: var(--syn-code-bg); color: var(--syn-string); }
+.note-reading pre { padding: 8px 14px; overflow-x: auto; border-radius: var(--radius); background: var(--code-ground); font-family: var(--mono); font-size: 0.82em; line-height: 1.6; }
 .note-reading pre code { padding: 0; border-radius: 0; background: none; color: inherit; font-size: inherit; }
 .note-reading blockquote { padding-left: 1.5em; color: var(--text-2); }
 .note-reading ul, .note-reading ol { padding-left: 1.5em; }
@@ -358,7 +363,7 @@
 .note-reading img { max-width: 100%; height: auto; box-shadow: 0 0 0 1px var(--page-edge); }
 .note-reading a.pdf-embed-card { display: flex; align-items: center; gap: 10px; margin: 0 0 0.9em; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--paper); color: var(--text); text-decoration: none; font-family: var(--font); font-size: 14px; transition: border-color 0.14s, background 0.14s; }
 .note-reading a.pdf-embed-card:hover { background: var(--hover); border-color: var(--accent); text-decoration: none; }
-.note-reading .pdf-embed-badge { padding: 2px 6px; border-radius: 3px; font-size: 11px; font-weight: 700; letter-spacing: 0.03em; color: var(--paper); background: var(--file-pdf); flex-shrink: 0; }
+.note-reading .pdf-embed-badge { padding: 2px 6px; border-radius: 2px; font-size: 12px; font-weight: 700; letter-spacing: 0.03em; color: var(--paper); background: var(--file-pdf); flex-shrink: 0; }
 .note-reading .pdf-embed-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .note-reading .pdf-embed-meta { font-size: 12px; color: var(--text-2); white-space: nowrap; }
 .note-reading .pdf-embed-action { font-size: 12px; font-weight: 600; color: var(--accent-text); flex-shrink: 0; }
@@ -522,7 +527,7 @@
 
 @media (max-width: 640px) {
   .note-column { padding: 28px 18px 30vh; }
-  .inline-title { font-size: 28px; }
+  .inline-title { font-size: calc(var(--note-font-size, 17px) * 1.65); }
   .view-header .icon-btn { width: 34px; height: 34px; }
   .vault-side .tree-row { height: 40px; }
   .view-only-label, .vault-mode-label, .vault-share-label, .vault-status-extra { display: none; }
@@ -629,4 +634,11 @@
   .view-header .icon-btn { width: 40px; height: 40px; }
   .view-header .btn-small, .view-header .vault-mode { height: 40px; }
   .view-header .vault-mode button { height: 34px; min-width: 44px; justify-content: center; }
+}
+
+/* The narrowest phones: the bar still shows every button, Connect AI last, with others in the vault. */
+@media (max-width: 359px) {
+  .ribbon, .ribbon-group { gap: 0; }
+  .ribbon-home, .ribbon-btn { width: 36px; }
+  .ribbon .conn-dot { margin: 0 2px; }
 }

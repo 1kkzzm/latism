@@ -16,7 +16,7 @@ import { latexCodeLanguages, noteHighlight } from '../editor/syntax';
 import { noteTemplates, slashTemplates } from '../editor/templates';
 import { recordUsage, usageBoost } from '../editor/usage';
 import { extractPastedImages } from '../editor/clipboard';
-import { displayName, type LocalUser } from '../user';
+import { displayName, personColor, type LocalUser } from '../user';
 import { isImage, isNote, isPdf, noteName } from './links';
 import { livePreview, refreshPreview, type LinkClick, type LivePreviewOptions } from './livePreview';
 import { crumb } from '../clientLog';
@@ -113,8 +113,8 @@ export const NoteEditor = memo(function NoteEditor(props: Props) {
     const undoManager = new Y.UndoManager(ytext);
     provider.awareness.setLocalStateField('user', {
       name: displayName(props.user),
-      color: props.user.color,
-      colorLight: props.user.color + '33',
+      color: personColor(props.user.color),
+      colorLight: personColor(props.user.color) + '33',
     });
 
     cb.current.onStatus('connecting');
@@ -195,7 +195,7 @@ export const NoteEditor = memo(function NoteEditor(props: Props) {
         closeBrackets(),
         EditorView.lineWrapping,
         EditorState.readOnly.of(props.readOnly),
-        EditorView.contentAttributes.of({ 'aria-label': `Note ${noteName(props.path)}`, spellcheck: 'true' }),
+        EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': `Note ${noteName(props.path)}`, spellcheck: 'true' }),
         markdown({ base: markdownLanguage, codeLanguages: [...latexCodeLanguages, ...languages] }),
         syntaxHighlighting(noteHighlight),
         livePreview(

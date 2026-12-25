@@ -216,43 +216,34 @@ export function SnapshotsDialog({ projectId, editable, by, onRestored, onClose }
         </p>
       ) : (
         <div className="snap-layout">
-          <div className="snap-list" role="listbox" aria-label="Saved snapshots">
+          <ul className="snap-list" aria-label="Saved snapshots">
             {list.map((s) => (
-              <div
-                key={s.id}
-                role="option"
-                aria-selected={s.id === selectedId}
-                tabIndex={0}
-                className={`snap-item ${s.id === selectedId ? 'selected' : ''}`}
-                onClick={() => setSelectedId(s.id)}
-                onKeyDown={(e) => e.key === 'Enter' && setSelectedId(s.id)}
-              >
-                <div className="snap-item-top">
-                  <span className="snap-label">{s.label}</span>
-                  {s.auto && <span className="badge">Auto</span>}
-                </div>
-                <div className="snap-item-meta muted small">
-                  <span title={new Date(s.createdAt).toLocaleString()}>{when(s.createdAt)}</span>
-                  {s.by && <span> · {s.by}</span>}
-                  <span> · {s.fileCount} {s.fileCount === 1 ? 'file' : 'files'}</span>
-                </div>
+              <li key={s.id} className={`snap-item ${s.id === selectedId ? 'selected' : ''}`}>
+                <button type="button" className="snap-pick" aria-current={s.id === selectedId || undefined} onClick={() => setSelectedId(s.id)}>
+                  <span className="snap-item-top">
+                    <span className="snap-label">{s.label}</span>
+                    {s.auto && <span className="badge">Auto</span>}
+                  </span>
+                  <span className="snap-item-meta muted small">
+                    <span title={new Date(s.createdAt).toLocaleString()}>{when(s.createdAt)}</span>
+                    {s.by && <span> · {s.by}</span>}
+                    <span> · {s.fileCount} {s.fileCount === 1 ? 'file' : 'files'}</span>
+                  </span>
+                </button>
                 {editable && (
                   <button
                     type="button"
                     className="icon-btn snap-del"
                     aria-label={`Delete snapshot ${s.label}`}
                     title="Delete snapshot"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void remove(s);
-                    }}
+                    onClick={() => void remove(s)}
                   >
                     <Icon name="trash" size={14} />
                   </button>
                 )}
-              </div>
+              </li>
             ))}
-          </div>
+          </ul>
 
           <div className="snap-detail">
             {detail ? (

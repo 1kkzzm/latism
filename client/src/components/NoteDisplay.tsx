@@ -22,6 +22,8 @@ import {
   type UserSettings,
 } from '../settings';
 import { Icon } from './Icon';
+import { takeKey, useKeyLayer } from './menuKeys';
+import { radioKeys } from './tabKeys';
 
 function widthPx(s: UserSettings): number {
   if (s.markdownWidth === 'full') return MARKDOWN_WIDTH_MAX;
@@ -50,16 +52,17 @@ export function NoteDisplayFields({ compact = false }: { compact?: boolean }) {
   const [customName, setCustomName] = useState(settings.noteCustomFont);
   const customInput = useRef<HTMLInputElement>(null);
 
-  const pickCustom = () => {
+  const pickCustom = (e: React.MouseEvent) => {
     updateSettings({ noteFont: 'custom' });
-    requestAnimationFrame(() => customInput.current?.focus());
+    // With the keyboard the box is the next Tab away, and arrows may be on their way past.
+    if (e.detail) requestAnimationFrame(() => customInput.current?.focus());
   };
 
   return (
     <div className={`nd-fields ${compact ? 'compact' : ''}`}>
       <div className="nd-row nd-row-stack">
         <span className="nd-label" id={`${ids}-font`}>Font</span>
-        <div className="nd-fonts" role="radiogroup" aria-labelledby={`${ids}-font`}>
+        <div className="nd-fonts" role="radiogroup" aria-labelledby={`${ids}-font`} onKeyDown={radioKeys}>
           {NOTE_FONTS.map((f) => {
             const on = settings.noteFont === f.id;
             return (
@@ -68,6 +71,7 @@ export function NoteDisplayFields({ compact = false }: { compact?: boolean }) {
                 type="button"
                 role="radio"
                 aria-checked={on}
+                tabIndex={on ? 0 : -1}
                 className={`nd-font ${on ? 'active' : ''}`}
                 onClick={() => updateSettings({ noteFont: f.id })}
               >
@@ -83,6 +87,7 @@ export function NoteDisplayFields({ compact = false }: { compact?: boolean }) {
             type="button"
             role="radio"
             aria-checked={settings.noteFont === 'custom'}
+            tabIndex={settings.noteFont === 'custom' ? 0 : -1}
             className={`nd-font ${settings.noteFont === 'custom' ? 'active' : ''}`}
             onClick={pickCustom}
             title="A font installed on this device"
@@ -235,40 +240,48 @@ export function NoteDisplayControl({ variant = 'icon' }: { variant?: 'icon' | 't
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const byKeyboard = useRef(false);
+  const focusChoice = () => root.current?.querySelector<HTMLElement>('.nd-popover [aria-checked="true"]')?.focus({ preventScroll: true });
+
+  useKeyLayer(open, (e) => {
+    if (e.key !== 'Escape') return;
+    takeKey(e);
+    setOpen(false);
+    button.current?.focus();
+  });
 
   useEffect(() => {
     if (!open) return;
+    // Opened by keyboard: go into the popover. A mouse or finger leaves focus where it was.
+    if (byKeyboard.current) focusChoice();
     const onDown = (e: PointerEvent) => {
       if (!root.current?.contains(e.target as Node)) setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setOpen(false);
-        button.current?.focus();
-      }
-    };
     document.addEventListener('pointerdown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
+    return () => document.removeEventListener('pointerdown', onDown);
   }, [open]);
 
   const customized = isCustomized(settings);
 
   return (
-    <div className="nd-wrap" ref={root}>
+    <div
+      className="nd-wrap"
+      ref={root}
+      // Tabbing out of the popover closes it.
+      onBlur={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}
+    >
       <button
         ref={button}
         type="button"
         className={variant === 'icon' ? 'icon-btn' : `btn-small nd-btn ${open ? 'active' : ''}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-pressed={variant === 'icon' ? open : undefined}
         aria-label="Text display: font, size and width"
         title="Text display: font, size and width"
-        onClick={() => setOpen((v) => !v)}
+        onClick={(e) => {
+          byKeyboard.current = e.detail === 0;
+          setOpen((v) => !v);
+        }}
       >
         <Icon name="type" size={variant === 'icon' ? 17 : 14} />
         {variant === 'toolbar' && <span className="nd-btn-label">Display</span>}
@@ -278,7 +291,15 @@ export function NoteDisplayControl({ variant = 'icon' }: { variant?: 'icon' | 't
           <div className="nd-head">
             <span>Text display</span>
             {customized && (
-              <button type="button" className="link-btn nd-reset" onClick={() => resetNoteDisplay()}>
+              <button
+                type="button"
+                className="link-btn nd-reset"
+                onClick={(e) => {
+                  resetNoteDisplay();
+                  // This button goes away with the change it undoes.
+                  if (e.detail === 0) requestAnimationFrame(focusChoice);
+                }}
+              >
                 Reset
               </button>
             )}
