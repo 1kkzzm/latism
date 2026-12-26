@@ -195,7 +195,8 @@
 .note-editor .cm-scroller { overflow: visible; font-family: var(--note-font, var(--serif)); font-size: var(--note-font-size, 17px); line-height: var(--note-line-height, 1.6); }
 .note-editor .cm-line { text-align: var(--note-align, left); }
 .note-editor .cm-line.cm-md-h, .note-editor .cm-line.cm-md-codeblock, .note-editor .cm-line.cm-md-mathsrc { text-align: left; }
-.note-editor .cm-content { padding: 0; caret-color: var(--accent); }
+/* min-width: a wide block scrolls inside itself; it must not widen the whole note past the screen. */
+.note-editor .cm-content { min-width: 0; padding: 0; caret-color: var(--accent); }
 .note-editor .cm-line { padding: 0; }
 .note-editor .cm-cursor { border-left: 2px solid var(--accent); }
 .note-editor .cm-matchingBracket { background: var(--accent-soft); color: inherit; outline: 1px solid var(--accent); border-radius: 2px; }
