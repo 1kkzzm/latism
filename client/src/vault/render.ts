@@ -3,6 +3,7 @@ import DOMPurify from 'dompurify';
 import katex from 'katex';
 import hljs from 'highlight.js/lib/common';
 import 'katex/dist/katex.min.css';
+import { calloutPlugin } from './callouts';
 import { isImage, isPdf, linkLabel, noteName, parsePdfPageHeading, parseWikilink, resolveRelative } from './links';
 
 /**
@@ -152,6 +153,7 @@ function createParser(ctx: RenderContext): MarkdownIt {
   md.inline.ruler.after('escape', 'math_inline', mathInlineRule);
   md.block.ruler.before('fence', 'math_block', mathBlockRule, { alt: ['paragraph', 'reference', 'blockquote', 'list'] });
   md.core.ruler.after('inline', 'task_list', taskListRule);
+  md.use(calloutPlugin);
 
   md.renderer.rules.math = (tokens, idx) => {
     const t = tokens[idx];

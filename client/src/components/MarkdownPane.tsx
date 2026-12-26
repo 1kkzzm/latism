@@ -132,7 +132,7 @@ export const MarkdownPane = memo(function MarkdownPane({
 
   useEffect(() => {
     if (mode !== 'read' || !jump) return;
-    const root = scroller.current?.querySelector<HTMLElement>('.note-reading');
+    const root = scroller.current?.querySelector<HTMLElement>('article.note-reading');
     if (!root) return;
     const el =
       root.querySelector<HTMLElement>(`[data-line="${jump.line}"]`) ??

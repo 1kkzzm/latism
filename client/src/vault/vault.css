@@ -331,6 +331,46 @@
   overflow-x: auto;
 }
 
+/* ------------------------------------------------------------ callouts (callouts.ts) */
+/* Obsidian's colours: --tint is its own, for the ground; --ink is the same hue, darkened where needed to read at 4.5:1 on every paper. */
+[data-color='blue'] { --tint: 8, 109, 221; --ink: #0765ce; }
+[data-color='cyan'] { --tint: 0, 191, 188; --ink: #007876; }
+[data-color='green'] { --tint: 8, 185, 78; --ink: #057c34; }
+[data-color='orange'] { --tint: 236, 117, 0; --ink: #a85300; }
+[data-color='red'] { --tint: 233, 49, 71; --ink: #c62a3c; }
+[data-color='purple'] { --tint: 120, 82, 238; --ink: #704cdd; }
+[data-color='gray'] { --tint: 158, 158, 158; --ink: #6b6b6b; }
+:root[data-theme='dark'] [data-color='blue'] { --tint: 2, 122, 255; --ink: #208aff; }
+:root[data-theme='dark'] [data-color='cyan'] { --tint: 83, 223, 221; --ink: #53dfdd; }
+:root[data-theme='dark'] [data-color='green'] { --tint: 68, 207, 110; --ink: #44cf6e; }
+:root[data-theme='dark'] [data-color='orange'] { --tint: 233, 151, 63; --ink: #e9973f; }
+:root[data-theme='dark'] [data-color='red'] { --tint: 251, 70, 76; --ink: #fb4a50; }
+:root[data-theme='dark'] [data-color='purple'] { --tint: 168, 130, 255; --ink: #a882ff; }
+:root[data-theme='dark'] [data-color='gray'] { --ink: #9e9e9e; }
+.callout { margin: 0 0 0.9em; padding: 12px 12px 12px 24px; border-radius: var(--radius-sm); background: rgba(var(--tint), 0.1); color: var(--text); overflow: hidden; }
+.callout-title { display: flex; align-items: flex-start; gap: 6px; font-weight: 700; line-height: 1.3; color: var(--ink); list-style: none; }
+.callout-title::-webkit-details-marker { display: none; }
+.callout-name { min-width: 0; }
+.callout .callout-name :is(strong, em, code, a) { color: inherit; }
+.callout-icon, .callout-fold { flex-shrink: 0; width: 18px; height: 1.3em; }
+.callout-fold { cursor: pointer; transition: transform 0.12s var(--ease-out); }
+summary.callout-title { cursor: pointer; }
+details.callout:not([open]) > .callout-title > .callout-fold { transform: rotate(-90deg); }
+.callout-body { margin-top: 0.6em; }
+.callout-body > :last-child { margin-bottom: 0; }
+/* Drawn in the editor. Its text wraps like a page, not like source, and a click goes to that source. */
+.note-editor .cm-md-callout { padding: 4px 0; white-space: normal; cursor: text; }
+.cm-md-callout > .callout { margin: 0; }
+.cm-md-callout summary.callout-title { cursor: text; }
+/* Being edited: the source keeps the ground of the callout. */
+.note-editor .cm-line.cm-md-callout-src { padding-left: 24px; padding-right: 12px; background: rgba(var(--tint), 0.1); color: var(--text); }
+.note-editor .cm-line.cm-md-callout-src.first { padding-top: 12px; border-radius: var(--radius-sm) var(--radius-sm) 0 0; font-weight: 700; }
+.note-editor .cm-line.cm-md-callout-src.last { padding-bottom: 12px; border-radius: 0 0 var(--radius-sm) var(--radius-sm); }
+.note-editor .cm-line.cm-md-callout-src.first.last { border-radius: var(--radius-sm); }
+/* Quotes are set in italics; a callout is not. */
+.note-editor .cm-md-callout-src span:not(.cm-md-em, .cm-md-em *) { font-style: normal; }
+.note-editor .cm-md-callout-src :is(.cm-md-callout-tag, .cm-md-callout-tag *) { color: var(--ink); background: none; }
+
 /* ------------------------------------------------------------ the note: reading */
 .note-reading { font-family: var(--note-font, var(--serif)); font-size: var(--note-font-size, 17px); line-height: var(--note-line-height, 1.6); color: var(--text); overflow-wrap: break-word; }
 .note-reading > :first-child { margin-top: 0; }
@@ -589,6 +629,8 @@
   .print-note .note-reading tr { break-inside: avoid; }
   .print-note .note-reading pre { overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .print-note .math-block, .print-note .mermaid-diagram { overflow: visible; }
+  .print-note .callout { break-inside: avoid; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .print-note .callout-fold { display: none; }
   .print-note .tikz-block, .print-note .mermaid-block, .print-note .math-block, .print-note img { break-inside: avoid; }
   .print-note .note-reading h1, .print-note .note-reading h2, .print-note .note-reading h3,
   .print-note .note-reading h4, .print-note .note-reading h5, .print-note .note-reading h6 { break-after: avoid; }

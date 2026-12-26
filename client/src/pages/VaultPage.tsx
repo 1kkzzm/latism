@@ -296,7 +296,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
         setJump({ line, nonce: Date.now() });
         return;
       }
-      const root = scroller.current?.querySelector<HTMLElement>('.note-reading');
+      const root = scroller.current?.querySelector<HTMLElement>('article.note-reading');
       if (!root) return;
       const el =
         root.querySelector<HTMLElement>(`[data-line="${line}"]`) ??
@@ -752,6 +752,8 @@ export function VaultPage({ projectId }: { projectId: string }) {
     const article = document.createElement('article');
     article.className = 'note-reading';
     article.innerHTML = fn(text, { path: note, resolve, files: fileSet, assetUrl: (p) => rawUrl(projectId, p) });
+    // Nobody can unfold a callout on paper.
+    article.querySelectorAll('details').forEach((d) => (d.open = true));
     sheet.append(heading, article);
     document.body.appendChild(sheet);
     const restore = () => {

@@ -1,17 +1,19 @@
-import { EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state';
-import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
+import { EditorState, Prec, StateEffect, StateField, type Extension, type Range } from '@codemirror/state';
+import { Decoration, EditorView, WidgetType, keymap, type DecorationSet } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
 import katex from 'katex';
 import { tokenizeLatexMath, tokenizeWikilink } from '../editor/syntax';
+import { parseCallout } from './callouts';
 import { isImage, isPdf, linkLabel, noteName, parsePdfPageHeading, parseWikilink } from './links';
 import {
   currentMermaidTheme,
   formatMermaidError,
   getCachedMermaidSvg,
+  hydrateMermaidBlocks,
   renderMermaidSvg,
   type MermaidTheme,
 } from './mermaid';
-import { cachedTikzSvg, renderTikzSvg, tikzErrorText, tikzImage } from './tikz';
+import { cachedTikzSvg, hydrateTikzBlocks, renderTikzSvg, tikzErrorText, tikzImage } from './tikz';
 import { crumbOnce } from '../clientLog';
 import { renderPdfPageToCanvas } from '../pdfThumb';
 
@@ -28,6 +30,8 @@ export interface LivePreviewOptions {
   assetUrl: (path: string) => string;
   relativeAsset: (href: string) => string | null;
   render: (markdown: string) => string;
+  /** Changes when `render` would draw the same text differently: it has finished loading, or the files links point to changed. */
+  renderVersion?: () => number;
   /** The vault, for drawing ```tikz blocks on the server; without it they stay code. */
   projectId?: () => string | null;
 }
@@ -158,11 +162,11 @@ class MathWidget extends WidgetType {
 }
 
 class TableWidget extends WidgetType {
-  constructor(readonly source: string, readonly render: (markdown: string) => string) {
+  constructor(readonly source: string, readonly render: (markdown: string) => string, readonly version: number) {
     super();
   }
   eq(other: TableWidget) {
-    return other.source === this.source;
+    return other.source === this.source && other.version === this.version;
   }
   toDOM() {
     crumbOnce('draw table');
@@ -170,6 +174,46 @@ class TableWidget extends WidgetType {
     el.className = 'cm-md-table';
     el.innerHTML = this.render(this.source);
     return el;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
+/** A callout ("> [!tip] Title") as the reading view shows it. Clicking it goes to its source. */
+class CalloutWidget extends WidgetType {
+  constructor(
+    readonly source: string,
+    readonly render: (markdown: string) => string,
+    readonly version: number,
+    readonly projectId: string | null,
+    readonly theme: MermaidTheme,
+  ) {
+    super();
+  }
+  eq(other: CalloutWidget) {
+    return other.source === this.source && other.version === this.version && other.projectId === this.projectId && other.theme === this.theme;
+  }
+  toDOM(view: EditorView) {
+    crumbOnce('draw callout');
+    const el = document.createElement('div');
+    el.className = 'cm-md-callout note-reading';
+    el.innerHTML = this.render(this.source);
+    // Folding and images that load change its height. Neither event bubbles.
+    for (const type of ['toggle', 'load']) el.addEventListener(type, () => view.requestMeasure(), true);
+    const ac = new AbortController();
+    mermaidAborts.set(el, ac);
+    const drawn = () => !ac.signal.aborted && view.requestMeasure();
+    // Diagrams are drawn into elements that are on the page already.
+    requestAnimationFrame(() => {
+      void hydrateMermaidBlocks(el, this.theme, ac.signal).then(drawn);
+      if (this.projectId) void hydrateTikzBlocks(el, this.projectId, ac.signal).then(drawn);
+    });
+    return el;
+  }
+  destroy(dom: HTMLElement) {
+    mermaidAborts.get(dom)?.abort();
+    mermaidAborts.delete(dom);
   }
   ignoreEvent() {
     return false;
@@ -418,6 +462,17 @@ const INLINE_DISPLAY_MATH = /(?<!\\)\$\$((?:\\.|[^$\n]|\$(?!\$))+?)(?<!\\)\$\$/g
 const INLINE_MATH = /(?<![\\$])\$(?!\s|\$)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g;
 const WIKILINK = /(!?)\[\[([^[\]\n]+)\]\]/g;
 
+/** The callout a quote starting at `from` is, with where its "[!type]" stands; null for an ordinary quote or one inside another. */
+function calloutAt(doc: EditorState['doc'], from: number) {
+  const line = doc.lineAt(from);
+  if (line.text.slice(0, from - line.from).trim()) return null;
+  const mark = /^>[ \t]*/.exec(line.text.slice(from - line.from));
+  if (!mark) return null;
+  const tagFrom = from + mark[0].length;
+  const callout = parseCallout(line.text.slice(tagFrom - line.from));
+  return callout && { color: callout.color, tagFrom, tagTo: tagFrom + callout.tagLength };
+}
+
 /**
  * Builds decorations within `[rangeFrom, rangeTo]`. When `collectBlocks` is true (full build), also
  * records multi-line blocks so subsequent cursor moves can update incrementally in O(1).
@@ -489,6 +544,24 @@ function buildRange(
         }
         return false;
       }
+      if (node.name === 'Blockquote') {
+        const callout = calloutAt(doc, node.from);
+        if (!callout) return;
+        const sl = doc.lineAt(node.from).number;
+        const el = doc.lineAt(node.to).number;
+        const from = doc.line(sl).from;
+        const to = doc.line(el).to;
+        if (blocksOut && el > sl) blocksOut.push({ from, to, startLine: sl, endLine: el });
+        if (from < rangeFrom || to > rangeTo || isActive(from, to)) return;
+        // In a list item the quote is indented; on its own that would make it code.
+        const indent = node.from - from;
+        const source = doc.sliceString(from, to).split('\n').map((l) => l.slice(Math.min(indent, l.length - l.trimStart().length))).join('\n');
+        replaced.push({ from, to });
+        code.push({ from, to });
+        const widget = new CalloutWidget(source, opts.render, opts.renderVersion?.() ?? 0, opts.projectId?.() ?? null, currentMermaidTheme());
+        out.push(Decoration.replace({ widget, block: true }).range(from, to));
+        return false;
+      }
       if (node.name === 'Table') {
         const sl = doc.lineAt(node.from).number;
         const el = doc.lineAt(node.to).number;
@@ -498,7 +571,8 @@ function buildRange(
         if (from >= rangeFrom && to <= rangeTo && !isActive(from, to)) {
           replaced.push({ from, to });
           code.push({ from, to });
-          out.push(Decoration.replace({ widget: new TableWidget(doc.sliceString(from, to), opts.render), block: true }).range(from, to));
+          const widget = new TableWidget(doc.sliceString(from, to), opts.render, opts.renderVersion?.() ?? 0);
+          out.push(Decoration.replace({ widget, block: true }).range(from, to));
         }
         return false;
       }
@@ -776,19 +850,20 @@ function buildRange(
         }
         case 'Blockquote': {
           const firstLineNum = doc.lineAt(from).number;
+          const lastLineNum = doc.lineAt(to).number;
           const first = Math.max(firstLineNum, firstLine);
-          const last = Math.min(doc.lineAt(to).number, lastLine);
-          for (let n = first; n <= last; n++) out.push(Decoration.line({ class: 'cm-md-quote' }).range(doc.line(n).from));
-          if (firstLineNum >= firstLine && firstLineNum <= lastLine) {
-            const line = doc.line(firstLineNum);
-            const m = /^(\s*>\s*)(\[![A-Za-z]+\])/.exec(line.text);
-            if (m) {
-              const cFrom = line.from + m[1].length;
-              const cTo = cFrom + m[2].length;
-              if (cFrom >= rangeFrom && cTo <= rangeTo) {
-                out.push(Decoration.mark({ class: 'cm-md-callout-tag' }).range(cFrom, cTo));
-              }
-            }
+          const last = Math.min(lastLineNum, lastLine);
+          // While a callout is being edited its lines keep its colour.
+          const callout = calloutAt(doc, from);
+          for (let n = first; n <= last; n++) {
+            const cls = ['cm-md-quote', callout && 'cm-md-callout-src', callout && n === firstLineNum && 'first', callout && n === lastLineNum && 'last']
+              .filter(Boolean)
+              .join(' ');
+            const attributes = callout ? { 'data-color': callout.color } : undefined;
+            out.push(Decoration.line({ class: cls, attributes }).range(doc.line(n).from));
+          }
+          if (callout && callout.tagFrom >= rangeFrom && callout.tagTo <= rangeTo) {
+            out.push(Decoration.mark({ class: 'cm-md-callout-tag' }).range(callout.tagFrom, callout.tagTo));
           }
           return;
         }
@@ -970,6 +1045,13 @@ export function livePreview(opts: LivePreviewOptions, onOpen: (link: LinkClick) 
   const clicks = EditorView.domEventHandlers({
     mousedown(e) {
       if (e.button !== 0) return false;
+      // In a drawn callout, links and the fold arrow do their own thing; a click anywhere else edits it.
+      const inCallout = (e.target as Element).closest<HTMLElement>('.cm-md-callout :is(a[href], .callout-fold)');
+      if (inCallout) {
+        const { note, heading } = inCallout.dataset;
+        if (note !== undefined) onOpen({ target: note, heading: heading ?? null, wiki: true });
+        return true;
+      }
       const el = (e.target as HTMLElement).closest<HTMLElement>('[data-wikilink], [data-href]');
       if (!el) return false;
       const rendered = el.classList.contains('cm-wikilink') || el.classList.contains('cm-md-link');
@@ -979,9 +1061,50 @@ export function livePreview(opts: LivePreviewOptions, onOpen: (link: LinkClick) 
       else onOpen({ target: el.dataset.href ?? '', heading: null, wiki: false });
       return true;
     },
+    click(e) {
+      // Opened on mousedown already; its href is only "#".
+      if ((e.target as Element).closest('.cm-md-callout a[data-note]')) e.preventDefault();
+      return false;
+    },
   });
 
-  return [focused, EditorView.focusChangeEffect.of((_state, focus) => setFocus.of(focus)), field, clicks];
+  const arrows = Prec.high(
+    keymap.of([
+      { key: 'ArrowDown', run: stepIntoCallout(1) },
+      { key: 'ArrowUp', run: stepIntoCallout(-1) },
+    ]),
+  );
+
+  return [focused, EditorView.focusChangeEffect.of((_state, focus) => setFocus.of(focus)), field, clicks, arrows];
+}
+
+/** The up and down arrows step over a drawn block; this makes them walk into a callout, as into any other text. */
+function stepIntoCallout(dir: 1 | -1) {
+  return (view: EditorView): boolean => {
+    const { state } = view;
+    const { main, ranges } = state.selection;
+    if (ranges.length > 1 || !main.empty) return false;
+    const line = state.doc.lineAt(main.head);
+    const n = line.number + dir;
+    if (n < 1 || n > state.doc.lines) return false;
+    // A long line takes several rows: the cursor leaves it only from the last one (or the first).
+    const moved = view.moveVertically(main, dir > 0).head;
+    if (moved >= line.from && moved <= line.to && moved !== main.head) return false;
+    const next = state.doc.line(n);
+    let enters = false;
+    syntaxTree(state).iterate({
+      from: next.from,
+      to: next.to,
+      enter: (node) => {
+        if (node.name !== 'Blockquote' || !calloutAt(state.doc, node.from)) return;
+        if (node.to < line.from || node.from > line.to) enters = true;
+        return false;
+      },
+    });
+    if (!enters) return false;
+    view.dispatch({ selection: { anchor: next.from + Math.min(main.head - line.from, next.length) }, scrollIntoView: true, userEvent: 'select' });
+    return true;
+  };
 }
 
 export function refreshPreview(view: EditorView) {

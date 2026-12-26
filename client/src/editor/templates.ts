@@ -94,7 +94,7 @@ const today = () => {
 export const noteTemplates = (): Template[] => [
   { label: 'Task list', detail: 'checklist', body: '- [ ] ${}\n- [ ] \n' },
   { label: 'Table', body: '| ${Column} | Column | Column |\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n' },
-  { label: 'Callout', detail: 'note box', body: '> **${Note}:** ${}\n' },
+  { label: 'Callout', detail: 'note, tip, warning…', body: '> [!${note}] ${Title}\n> ${}\n' },
   { label: 'Equation', detail: 'math block', body: '$$\n${}\n$$\n' },
   { label: 'Aligned equations', body: '$$\n\\begin{aligned}\n${a} &= ${b} \\\\\n &= ${c}\n\\end{aligned}\n$$\n' },
   { label: 'Code block', body: '```${python}\n${}\n```\n' },
