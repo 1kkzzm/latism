@@ -28,6 +28,7 @@ import {
 import { broadcast, closeChannel, createEventServer, disconnectShareViewers as disconnectShareEvents, disconnectUser as disconnectEvents } from './events.js';
 import { pdfManifest, readChunk, readRest } from './pdfChunks.js';
 import { jobsWithPdf, pdfVersion } from './texOutput.js';
+import { linkCard, previewFor, sharedProject, withPreview } from './linkPreview.js';
 import { relinkAfterMove } from './relink.js';
 import { backlinksTo, searchProject } from './search.js';
 import { handleMcp } from './mcp.js';
@@ -1318,6 +1319,17 @@ app.get('/mcp/download/:token', async (req, res) => {
   res.sendFile(abs, { dotfiles: 'allow' });
 });
 
+// The picture in a share link's preview (linkPreview.ts). Outside /api: chat apps fetch it, and the share token is the credential.
+app.get('/preview/:name', async (req, res) => {
+  const projectId = /^([a-z0-9]{12})\.jpg$/.exec(String(req.params.name))?.[1];
+  const meta = projectId ? await sharedProject(projectId, cleanShareToken(req.query.share)) : null;
+  if (!meta) throw new HttpError(404, 'Not found');
+  const image = await linkCard(meta);
+  if (!image) return res.redirect('/og.png');
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.type('jpeg').send(image);
+});
+
 app.all('/mcp', handleMcp);
 
 app.use('/api', api);
@@ -1355,7 +1367,7 @@ if (existsSync(CLIENT_DIST)) {
     "form-action 'self'",
     "frame-ancestors 'self'",
   ].join('; ');
-  app.get('/{*splat}', (req, res) => {
+  app.get('/{*splat}', async (req, res) => {
     // A missing hashed file (from an older release) must not come back as the HTML page.
     if (req.path.startsWith('/assets/')) return res.status(404).end();
     const host = /^[a-z0-9.-]+(:\d+)?$/i.test(req.get('host') ?? '') ? req.get('host')! : 'localhost';
@@ -1364,7 +1376,12 @@ if (existsSync(CLIENT_DIST)) {
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('Content-Security-Policy', csp);
     if (!local) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
-    res.type('html').send(page.replaceAll('__ORIGIN__', `${local ? 'http' : 'https'}://${host}`));
+    const origin = `${local ? 'http' : 'https'}://${host}`;
+    const html = page.replaceAll('__ORIGIN__', origin);
+    // A link to a project or vault says what it opens.
+    const opens = /^\/(project|vault)\/([a-z0-9]{12})\/?$/.exec(req.path);
+    const preview = opens && (await previewFor(origin, opens[1] as 'project' | 'vault', opens[2], cleanShareToken(req.query.share)).catch(() => null));
+    res.type('html').send(preview ? withPreview(html, preview) : html);
   });
 }
 

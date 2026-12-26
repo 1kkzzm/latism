@@ -89,7 +89,7 @@ async function replaceFile(tmp: string, target: string): Promise<void> {
 const tmpBeside = (file: string) => path.join(path.dirname(file), `.${randomBytes(9).toString('hex')}.tmp`);
 
 /** Writes a file of the build folder without following a link left at its name. */
-export async function writeBuildFile(file: string, data: string): Promise<void> {
+export async function writeBuildFile(file: string, data: string | Buffer): Promise<void> {
   const tmp = tmpBeside(file);
   await fs.writeFile(tmp, data, { flag: 'wx' });
   await replaceFile(tmp, file);
