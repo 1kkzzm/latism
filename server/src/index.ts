@@ -34,7 +34,7 @@ import { backlinksTo, searchProject } from './search.js';
 import { handleMcp } from './mcp.js';
 import { githubRoutes } from './github.js';
 import { convertNoteToLatex } from './markdownToLatex.js';
-import { renderTikz } from './tikz.js';
+import { noteHasText, renderTikz } from './tikz.js';
 import {
   createSnapshot, deleteSnapshot, diffSnapshotFile, inspectSnapshot, listSnapshots, maybeAutoSnapshot, restoreSnapshot,
 } from './snapshots.js';
@@ -175,7 +175,8 @@ if (AUTH_MODE === 'google') {
 }
 
 // Every API call needs a signed-in user (always true when sign-in is off),
-// except read-only project requests carrying a share token (checked per project below).
+// except read-only project requests carrying a share token (checked per project below). Drawing a
+// note's TikZ picture is one of them, though its source makes it a POST.
 api.use(async (req, res, next) => {
   const user = await authenticate(req);
   if (user) {
@@ -186,7 +187,10 @@ api.use(async (req, res, next) => {
   if (AUTH_MODE === 'google' && req.method === 'GET' && req.path === '/oauth/authorize') {
     return res.redirect(`/api/login?next=${encodeURIComponent(req.originalUrl)}`);
   }
-  if ((req.method === 'GET' || req.method === 'HEAD') && /^\/projects\/[a-z0-9]{12}(?:\/|$)/.test(req.path) && extractShareToken(req)) {
+  const reads =
+    ((req.method === 'GET' || req.method === 'HEAD') && /^\/projects\/[a-z0-9]{12}(?:\/|$)/.test(req.path)) ||
+    (req.method === 'POST' && /^\/projects\/[a-z0-9]{12}\/tikz$/.test(req.path));
+  if (reads && extractShareToken(req)) {
     res.locals.user = { email: null, admin: false };
     res.locals.unauthenticated = true;
     return next();
@@ -951,13 +955,12 @@ api.get('/projects/:id/links', async (req, res) => {
 });
 
 async function noteContains(projectId: string, text: string): Promise<boolean> {
-  const needle = text.replace(/\r\n?/g, '\n').trim();
-  if (!needle) return false;
+  if (!text.trim()) return false;
   flushProject(projectId);
   for (const f of await listFiles(projectId)) {
     if (f.type !== 'file' || !/\.(md|markdown)$/i.test(f.path)) continue;
     const body = await fs.readFile(resolveInProject(projectId, f.path).abs, 'utf8').catch(() => '');
-    if (body.replace(/\r\n?/g, '\n').includes(needle)) return true;
+    if (noteHasText(body, text)) return true;
   }
   return false;
 }

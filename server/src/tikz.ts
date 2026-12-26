@@ -71,7 +71,21 @@ function firstError(log: string): string {
   return at ? `${msg} At: ${at.replace(/^l\.\d+\s*/, '').trim()}` : msg;
 }
 
+/**
+ * Whether a note holds this text. A block in a callout, a quote or a list has ">" marks or spaces
+ * before each line that the block itself does not, so the start of a line does not count.
+ */
+export function noteHasText(note: string, text: string): boolean {
+  const bare = (s: string) => s.replace(/\r\n?/g, '\n').replace(/^[ \t>]+/gm, '').trim();
+  const wanted = bare(text);
+  return wanted !== '' && bare(note).includes(wanted);
+}
+
 const running = new Map<string, Promise<string>>();
+/** Blocks TeX could not draw, and why: the same source fails the same way, so it is not run again for every viewer. */
+const failures = new Map<string, { error: HttpError; until: number }>();
+const FAILURE_MS = 5 * 60_000;
+const FAILURES_MAX = 1000;
 
 /** SVG for a TikZ block, black drawn as currentColor. Throws HttpError 422 with TeX's error. */
 export function renderTikz(id: string, source: string): Promise<string> {
@@ -80,9 +94,19 @@ export function renderTikz(id: string, source: string): Promise<string> {
   const tex = documentFor(source);
   const hash = createHash('sha256').update(tex).digest('hex').slice(0, 24);
   const key = `${id}:${hash}`;
+  const failure = failures.get(key);
+  if (failure && failure.until > Date.now()) return Promise.reject(failure.error);
   let job = running.get(key);
   if (!job) {
-    job = draw(id, hash, tex).finally(() => running.delete(key));
+    job = draw(id, hash, tex)
+      .catch((err) => {
+        if (err instanceof HttpError && err.status === 422) {
+          if (failures.size >= FAILURES_MAX) failures.delete(failures.keys().next().value!);
+          failures.set(key, { error: err, until: Date.now() + FAILURE_MS });
+        }
+        throw err;
+      })
+      .finally(() => running.delete(key));
     running.set(key, job);
   }
   return job;
