@@ -136,6 +136,9 @@ export function resolveRelative(href: string, from: string): string | null {
   return parts.length ? parts.join('/') : null;
 }
 
+/** The text without the marks of its highlights, for outlines, snippets and counts. */
+export const stripHighlights = (text: string) => text.replace(/(?<!=)==(?=[^\s=])((?:(?!==)[^])*[^\s=])==(?!=)/g, '$1');
+
 export interface Heading {
   level: number;
   text: string;
@@ -155,7 +158,7 @@ export function headingsOf(text: string): Heading[] {
     }
     if (fence) return;
     const m = /^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
-    if (m) out.push({ level: m[1].length, text: m[2].replace(/[*_`]|\[\[|\]\]/g, ''), line: i + 1 });
+    if (m) out.push({ level: m[1].length, text: stripHighlights(m[2]).replace(/[*_`]|\[\[|\]\]/g, ''), line: i + 1 });
   });
   return out;
 }

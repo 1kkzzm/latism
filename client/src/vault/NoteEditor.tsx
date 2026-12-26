@@ -17,6 +17,8 @@ import { noteTemplates, slashTemplates } from '../editor/templates';
 import { recordUsage, usageBoost } from '../editor/usage';
 import { extractPastedImages } from '../editor/clipboard';
 import { displayName, personColor, type LocalUser } from '../user';
+import { clearHighlightAt, planHighlight } from './highlight';
+import { noteSyntax } from './inlineSyntax';
 import { isImage, isNote, isPdf, noteName } from './links';
 import { livePreview, refreshPreview, type LinkClick, type LivePreviewOptions } from './livePreview';
 import { crumb } from '../clientLog';
@@ -25,6 +27,7 @@ export type SyncStatus = 'connecting' | 'synced' | 'offline' | 'gone';
 
 export interface NoteEditorHandle {
   focus(where?: 'start' | 'end'): void;
+  view: EditorView;
 }
 
 /** Wraps or unwraps the selection in symmetric Markdown markers (`**`, `*`, `~~`, `` ` ``). */
@@ -56,6 +59,17 @@ function wrapMarkdown(mark: string) {
     view.dispatch(view.state.update(changes, { scrollIntoView: true, userEvent: 'input' }));
     return true;
   };
+}
+
+/** Highlights the selection, or clears a highlight it is in. */
+function toggleHighlight(view: EditorView): boolean {
+  if (view.state.readOnly) return false;
+  const { main } = view.state.selection;
+  const text = view.state.doc.toString();
+  const changes = main.empty ? clearHighlightAt(text, main.head) : (planHighlight(text, [main])?.changes ?? []);
+  if (changes) view.dispatch({ changes, userEvent: 'input' });
+  else view.dispatch({ changes: { from: main.head, insert: '====' }, selection: { anchor: main.head + 2 }, userEvent: 'input' });
+  return true;
 }
 
 /** Inserts `[selected](url)` and selects `url`. */
@@ -196,7 +210,7 @@ export const NoteEditor = memo(function NoteEditor(props: Props) {
         EditorView.lineWrapping,
         EditorState.readOnly.of(props.readOnly),
         EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': `Note ${noteName(props.path)}`, spellcheck: 'true' }),
-        markdown({ base: markdownLanguage, codeLanguages: [...latexCodeLanguages, ...languages] }),
+        markdown({ base: markdownLanguage, codeLanguages: [...latexCodeLanguages, ...languages], extensions: noteSyntax }),
         syntaxHighlighting(noteHighlight),
         livePreview(
           {
@@ -234,6 +248,7 @@ export const NoteEditor = memo(function NoteEditor(props: Props) {
           { key: 'Mod-b', run: wrapMarkdown('**') },
           { key: 'Mod-i', run: wrapMarkdown('*') },
           { key: 'Mod-Shift-x', run: wrapMarkdown('~~') },
+          { key: 'Mod-Shift-h', run: toggleHighlight },
           { key: 'Mod-k', run: insertMarkdownLink },
           ...yUndoManagerKeymap,
           ...closeBracketsKeymap,
@@ -267,6 +282,7 @@ export const NoteEditor = memo(function NoteEditor(props: Props) {
         if (where) view.dispatch({ selection: { anchor: where === 'start' ? 0 : view.state.doc.length }, scrollIntoView: true });
         view.focus();
       },
+      view,
     };
 
     return () => {

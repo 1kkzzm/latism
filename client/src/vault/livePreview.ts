@@ -4,6 +4,7 @@ import { syntaxTree } from '@codemirror/language';
 import katex from 'katex';
 import { tokenizeLatexMath, tokenizeWikilink } from '../editor/syntax';
 import { parseCallout } from './callouts';
+import { INLINE_DISPLAY_MATH, INLINE_MATH, WIKILINK } from './inlineSyntax';
 import { isImage, isPdf, linkLabel, noteName, parsePdfPageHeading, parseWikilink } from './links';
 import {
   currentMermaidTheme,
@@ -458,10 +459,6 @@ interface PreviewState {
   blocks: MultiBlock[];
 }
 
-const INLINE_DISPLAY_MATH = /(?<!\\)\$\$((?:\\.|[^$\n]|\$(?!\$))+?)(?<!\\)\$\$/g;
-const INLINE_MATH = /(?<![\\$])\$(?!\s|\$)((?:\\.|[^$\\\n])+?)(?<!\s)\$(?!\d)/g;
-const WIKILINK = /(!?)\[\[([^[\]\n]+)\]\]/g;
-
 /** The callout a quote starting at `from` is, with where its "[!type]" stands; null for an ordinary quote or one inside another. */
 function calloutAt(doc: EditorState['doc'], from: number) {
   const line = doc.lineAt(from);
@@ -769,6 +766,15 @@ function buildRange(
   }
   taken.sort((a, b) => a.from - b.from);
 
+  /** Line by line, so that a cursor move that draws one line again keeps the rest. */
+  const style = (cls: string, from: number, to: number) => {
+    for (let n = Math.max(firstLine, doc.lineAt(from).number); n <= lastLine && doc.line(n).from < to; n++) {
+      const line = doc.line(n);
+      const [a, b] = [Math.max(from, line.from), Math.min(to, line.to)];
+      if (a < b) out.push(Decoration.mark({ class: cls }).range(a, b));
+    }
+  };
+
   tree.iterate({
     from: rangeFrom,
     to: rangeTo,
@@ -796,14 +802,18 @@ function buildRange(
           return;
         }
         case 'Emphasis':
-          if (from >= rangeFrom && to <= rangeTo) out.push(Decoration.mark({ class: 'cm-md-em' }).range(from, to));
+          style('cm-md-em', from, to);
           return;
         case 'StrongEmphasis':
-          if (from >= rangeFrom && to <= rangeTo) out.push(Decoration.mark({ class: 'cm-md-strong' }).range(from, to));
+          style('cm-md-strong', from, to);
           return;
         case 'Strikethrough':
-          if (from >= rangeFrom && to <= rangeTo) out.push(Decoration.mark({ class: 'cm-md-strike' }).range(from, to));
+          style('cm-md-strike', from, to);
           return;
+        case 'Highlight':
+          style('cm-md-highlight', from, to);
+          return;
+        case 'HighlightMark':
         case 'EmphasisMark':
         case 'StrikethroughMark':
           if (from >= rangeFrom && to <= rangeTo) {

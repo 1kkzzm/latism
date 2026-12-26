@@ -4,6 +4,7 @@ import katex from 'katex';
 import hljs from 'highlight.js/lib/common';
 import 'katex/dist/katex.min.css';
 import { calloutPlugin } from './callouts';
+import { highlightPlugin } from './inlineSyntax';
 import { isImage, isPdf, linkLabel, noteName, parsePdfPageHeading, parseWikilink, resolveRelative } from './links';
 
 /**
@@ -134,6 +135,31 @@ function taskListRule(state: StateCore) {
   }
 }
 
+/**
+ * Every block of text says which lines it comes from (data-src="3-4"), so that text selected in the
+ * reading view can be found in the note.
+ */
+function sourceLinesRule(state: StateCore) {
+  const { tokens } = state;
+  let row: [number, number] | null = null;
+  for (let i = 1; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token.type === 'tr_open') row = token.map;
+    if (token.type !== 'inline' || !token.children) continue;
+    const cell = /^t[hd]_open$/.test(tokens[i - 1].type);
+    const map = cell ? row : token.map;
+    if (!map) continue;
+    const lines = `${map[0] + 1}-${map[1]}`;
+    // The paragraph of a tight list item has no tag of its own: the item has it, or else a <span>.
+    const holder = tokens[i - 1].hidden ? tokens[i - 2] : tokens[i - 1];
+    if (cell || /^(?:paragraph|heading|list_item)_open$/.test(holder?.type ?? '')) holder.attrSet('data-src', lines);
+    else if (tokens[i - 1].hidden) {
+      const tag = (content: string) => Object.assign(new state.Token('html_inline', '', 0), { content });
+      token.children = [tag(`<span data-src="${lines}">`), ...token.children, tag('</span>')];
+    }
+  }
+}
+
 function createParser(ctx: RenderContext): MarkdownIt {
   const md = markdownit({
     html: false,
@@ -153,7 +179,9 @@ function createParser(ctx: RenderContext): MarkdownIt {
   md.inline.ruler.after('escape', 'math_inline', mathInlineRule);
   md.block.ruler.before('fence', 'math_block', mathBlockRule, { alt: ['paragraph', 'reference', 'blockquote', 'list'] });
   md.core.ruler.after('inline', 'task_list', taskListRule);
+  md.core.ruler.after('task_list', 'source_lines', sourceLinesRule);
   md.use(calloutPlugin);
+  md.use(highlightPlugin);
 
   md.renderer.rules.math = (tokens, idx) => {
     const t = tokens[idx];
@@ -208,6 +236,8 @@ function createParser(ctx: RenderContext): MarkdownIt {
   const linkOpen = md.renderer.rules.link_open ?? ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options));
   md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
     const token = tokens[idx];
+    // An address written as it is, not a link with a text of its own.
+    if (token.info === 'auto') token.attrSet('data-auto', '');
     const href = String(token.attrGet('href') ?? '');
     const rel = resolveRelative(href, ctx.path);
     if (rel && (ctx.files.has(rel) || ctx.files.has(`${rel}.md`))) {

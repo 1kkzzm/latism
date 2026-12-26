@@ -19,6 +19,8 @@ export interface ExportToLatexResult {
 }
 
 const VIETNAMESE_RE = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
+/** ==highlight==, as the vault reads it: exactly two "=", with text on their inner side. */
+const HIGHLIGHT_RE = /(?<!=)==(?=[^\s=])((?:(?!==)[^])*[^\s=])==(?!=)/g;
 const PDF_IMAGE_RE = /\.(png|jpe?g|pdf)$/i;
 
 function stripFrontmatter(md: string): string {
@@ -80,6 +82,7 @@ export async function convertNoteToLatex(input: ExportToLatexInput): Promise<Exp
 
   let usesListings = false;
   let usesUlem = false;
+  let usesHighlight = false;
   const tikzPreamble = new Set<string>();
   const assets: { path: string; data: Buffer }[] = [];
   const copiedByVaultPath = new Map<string, string>();
@@ -140,7 +143,13 @@ export async function convertNoteToLatex(input: ExportToLatexInput): Promise<Exp
     const EM_E = '\0EE\0';
     const DEL_S = '\0DS\0';
     const DEL_E = '\0DE\0';
+    const MARK_S = '\0MS\0';
+    const MARK_E = '\0ME\0';
 
+    s = s.replace(HIGHLIGHT_RE, (_m, inner: string) => {
+      usesHighlight = true;
+      return `${MARK_S}${inner}${MARK_E}`;
+    });
     s = s.replace(/\*\*([^*\n]+?)\*\*/g, `${BOLD_S}$1${BOLD_E}`);
     s = s.replace(/~~([^~\n]+?)~~/g, (_m, inner: string) => {
       usesUlem = true;
@@ -156,6 +165,8 @@ export async function convertNoteToLatex(input: ExportToLatexInput): Promise<Exp
       .replaceAll(EM_E, '}')
       .replaceAll(DEL_S, '\\sout{')
       .replaceAll(DEL_E, '}')
+      .replaceAll(MARK_S, '\\notemark{')
+      .replaceAll(MARK_E, '}')
       .replace(/\0LATEX(\d+)\0/g, (_m, idx: string) => protectedTokens[Number(idx)] ?? '');
 
     return s;
@@ -277,7 +288,8 @@ export async function convertNoteToLatex(input: ExportToLatexInput): Promise<Exp
     const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(trimmed);
     if (heading) {
       const level = heading[1].length;
-      const titleText = convertInline(heading[2]);
+      // Titles go into the bookmarks too, where a colour cannot.
+      const titleText = convertInline(heading[2].replace(HIGHLIGHT_RE, '$1'));
       const cmd = level === 1 ? 'section' : level === 2 ? 'subsection' : level === 3 ? 'subsubsection' : 'paragraph';
       body.push(`\\${cmd}{${titleText}}`, '');
       i++;
@@ -326,13 +338,13 @@ export async function convertNoteToLatex(input: ExportToLatexInput): Promise<Exp
         const q = lines[i].trim().replace(/^>\s?/, '');
         if (/^\[![A-Z]+\]/i.test(q)) {
           const cleanCallout = q.replace(/^\[!([A-Z]+)\]\s*/i, '**$1:** ');
-          quoteLines.push(convertInline(cleanCallout));
+          quoteLines.push(cleanCallout);
         } else {
-          quoteLines.push(convertInline(q));
+          quoteLines.push(q);
         }
         i++;
       }
-      body.push('\\begin{quote}', quoteLines.join('\n'), '\\end{quote}', '');
+      body.push('\\begin{quote}', convertInline(quoteLines.join('\n')), '\\end{quote}', '');
       continue;
     }
 
@@ -384,10 +396,11 @@ export async function convertNoteToLatex(input: ExportToLatexInput): Promise<Exp
       ) {
         break;
       }
-      para.push(convertInline(lines[i].trim()));
+      para.push(lines[i].trim());
       i++;
     }
-    if (para.length) body.push(para.join('\n'), '');
+    // As one text: a highlight may run over several lines.
+    if (para.length) body.push(convertInline(para.join('\n')), '');
   }
 
   const preamble = [
@@ -399,8 +412,15 @@ export async function convertNoteToLatex(input: ExportToLatexInput): Promise<Exp
     '\\usepackage{amsmath,amssymb}',
     '\\usepackage{booktabs}',
     '\\usepackage{graphicx}',
-    ...(usesUlem ? ['\\usepackage[normalem]{ulem}'] : []),
+    ...(usesUlem || usesHighlight ? ['\\usepackage[normalem]{ulem}'] : []),
     ...tikzPreamble,
+    ...(usesHighlight
+      ? [
+          '\\usepackage{xcolor}',
+          '% Highlighted text that still breaks across lines.',
+          '\\DeclareRobustCommand{\\notemark}{\\bgroup\\markoverwith{\\textcolor{yellow!55}{\\rule[-0.6ex]{2pt}{2.6ex}}}\\ULon}',
+        ]
+      : []),
     ...(usesListings
       ? ['\\usepackage{listings}', '\\lstset{basicstyle=\\ttfamily\\small,breaklines=true,frame=single}']
       : []),

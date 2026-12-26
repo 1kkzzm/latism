@@ -372,6 +372,17 @@ details.callout:not([open]) > .callout-title > .callout-fold { transform: rotate
 .note-editor .cm-md-callout-src span:not(.cm-md-em, .cm-md-em *) { font-style: normal; }
 .note-editor .cm-md-callout-src :is(.cm-md-callout-tag, .cm-md-callout-tag *) { color: var(--ink); background: none; }
 
+/* ------------------------------------------------------------ highlights (highlight.ts) */
+/* Obsidian's yellow, see-through so that a selection shows under it. Text on it is ink, whatever colour it has elsewhere: only links keep theirs, at 4.5:1. */
+:root { --highlight: rgba(255, 208, 0, 0.4); }
+:root[data-theme='dark'] { --highlight: rgba(255, 208, 0, 0.25); }
+.note-editor .cm-md-highlight, :is(.note-reading, .cm-md-table) mark { background: var(--highlight); color: var(--text); }
+.note-editor .cm-md-highlight span:not(.cm-md-link, .cm-wikilink:not(.unresolved), .cm-md-link *, .cm-wikilink:not(.unresolved) *),
+.note-reading mark :is(strong, em, s, del, code, a.unresolved) { color: inherit; }
+.note-editor .cm-md-highlight .cm-md-code, .note-reading mark code { background: none; }
+:is(.cm-md-link, .cm-wikilink) .cm-md-highlight, .note-reading a mark { color: inherit; }
+.btn-small.highlight-button { position: absolute; z-index: 6; transform: translateX(-50%); white-space: nowrap; box-shadow: var(--shadow-pop); animation: fade 0.12s ease-out; }
+
 /* ------------------------------------------------------------ the note: reading */
 .note-reading { font-family: var(--note-font, var(--serif)); font-size: var(--note-font-size, 17px); line-height: var(--note-line-height, 1.6); color: var(--text); overflow-wrap: break-word; }
 .note-reading > :first-child { margin-top: 0; }
@@ -589,7 +600,7 @@ details.callout:not([open]) > .callout-title > .callout-fold { transform: rotate
   .beckon-dot { display: none; }
   .beckon-ring { animation: none; opacity: 0.85; transform: none; }
   .ribbon-help.beckon-on { animation: none; background: color-mix(in srgb, var(--shell-accent) 30%, transparent); color: var(--shell-text); }
-  .graph-view, .graph-card { animation: none; }
+  .graph-view, .graph-card, .btn-small.highlight-button { animation: none; }
 }
 
 /* ------------------------------------------------------------ vault guide */
@@ -632,6 +643,7 @@ details.callout:not([open]) > .callout-title > .callout-fold { transform: rotate
   .print-note .math-block, .print-note .mermaid-diagram { overflow: visible; }
   .print-note .callout { break-inside: avoid; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .print-note .callout-fold { display: none; }
+  .print-note mark { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .print-note .tikz-block, .print-note .mermaid-block, .print-note .math-block, .print-note img { break-inside: avoid; }
   .print-note .note-reading h1, .print-note .note-reading h2, .print-note .note-reading h3,
   .print-note .note-reading h4, .print-note .note-reading h5, .print-note .note-reading h6 { break-after: avoid; }
@@ -677,6 +689,7 @@ details.callout:not([open]) > .callout-title > .callout-fold { transform: rotate
   .view-header .icon-btn { width: 40px; height: 40px; }
   .view-header .btn-small, .view-header .vault-mode { height: 40px; }
   .view-header .vault-mode button { height: 34px; min-width: 44px; justify-content: center; }
+  .btn-small.highlight-button { height: 40px; padding: 0 14px; font-size: 14px; }
 }
 
 /* The narrowest phones: the bar still shows every button, Connect AI last, with others in the vault. */

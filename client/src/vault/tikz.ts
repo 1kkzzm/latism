@@ -54,7 +54,8 @@ export async function hydrateTikzBlocks(container: HTMLElement, projectId: strin
       const srcEl = block.querySelector<HTMLElement>('.tikz-source');
       const source = block.dataset.tikzSrc ?? srcEl?.textContent ?? '';
       block.dataset.tikzSrc = source;
-      if (!source.trim()) return;
+      const color = getComputedStyle(block).color;
+      if (!source.trim() || block.dataset.tikzColor === color) return;
       const show = (el: HTMLElement, sourceVisible: boolean) => {
         block.querySelectorAll(':scope > .mermaid-status, :scope > .mermaid-error, :scope > .mermaid-diagram').forEach((e) => e.remove());
         block.insertBefore(el, srcEl);
@@ -71,8 +72,9 @@ export async function hydrateTikzBlocks(container: HTMLElement, projectId: strin
         if (signal?.aborted || !block.isConnected) return;
         const diagram = document.createElement('div');
         diagram.className = 'mermaid-diagram';
-        diagram.appendChild(tikzImage(svg, getComputedStyle(block).color));
+        diagram.appendChild(tikzImage(svg, color));
         show(diagram, false);
+        block.dataset.tikzColor = color;
       } catch (err) {
         if (signal?.aborted || !block.isConnected) return;
         const errEl = document.createElement('div');

@@ -1,3 +1,5 @@
+import { stripHighlights } from './vault/links';
+
 /** Lightweight Unicode-aware word counters for LaTeX documents and Markdown notes. */
 
 const WORD_RE = /\p{L}[\p{L}\p{M}\p{N}'’-]*|\p{N}+(?:[.,]\p{N}+)*/gu;
@@ -51,6 +53,7 @@ export function countMarkdownWords(source: string): { words: number; chars: numb
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/`([^`]*)`/g, '$1')
     .replace(/[#>*_~|-]+/g, ' ');
+  text = stripHighlights(text);
 
   const words = countUnicodeWords(text);
   const chars = text.replace(/\s+/g, ' ').trim().length;

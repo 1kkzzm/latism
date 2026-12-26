@@ -35,6 +35,7 @@ const SECTIONS: { title: string; rows: [ReactNode, ReactNode][] }[] = [
     rows: [
       [<><K>Ctrl</K>+<K>B</K> / <K>I</K></>, 'Bold, italic.'],
       [<><K>Ctrl</K>+<K>Shift</K>+<K>X</K></>, 'Strikethrough.'],
+      [<><K>Ctrl</K>+<K>Shift</K>+<K>H</K></>, 'Highlight. Or select text, also while reading, and press Highlight.'],
       [<><K>Ctrl</K>+<K>K</K></>, 'Link to a web page.'],
       [<><code>$x^2$</code> <code>$$…$$</code></>, 'Inline and display math.'],
       [<>Tt</>, 'Font, size, spacing and page width, in the note header.'],

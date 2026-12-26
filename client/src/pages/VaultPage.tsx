@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../router';
 import { api, canEdit, canManage, rawDownloadUrl, rawUrl, zipUrl, type FileEntry, type NoteLink, type ProjectMeta } from '../api';
 import { setAppearance, useAppearance } from '../appearance';
@@ -24,14 +24,17 @@ import { MARKDOWN_WIDTH_MAX, useSettings } from '../settings';
 import { crumb } from '../clientLog';
 import { signInUrl, useSession } from '../session';
 import { useUser } from '../user';
+import { HighlightButton } from '../vault/HighlightButton';
 import { NoteEditor, type NoteEditorHandle, type SyncStatus } from '../vault/NoteEditor';
 import { QuickSwitcher } from '../vault/QuickSwitcher';
 import { VaultGuide } from '../vault/VaultGuide';
 import type { LinkClick } from '../vault/livePreview';
 import { hydrateMermaidBlocks } from '../vault/mermaid';
+import { drawReading } from '../vault/reading';
 import { hydrateTikzBlocks } from '../vault/tikz';
 import {
   buildLinkResolver, dirOf, headingsOf, isImage, isNote, isPdf, newNotePath, noteName, parsePdfPageHeading, resolveRelative,
+  stripHighlights,
 } from '../vault/links';
 import type { RenderContext } from '../vault/render';
 import 'katex/dist/katex.min.css';
@@ -802,6 +805,10 @@ export function VaultPage({ projectId }: { projectId: string }) {
     return fn(text, { path: active, resolve, files: fileSet, assetUrl: (p) => rawUrl(projectId, p) });
   }, [mode, active, text, textFor, resolve, fileSet, projectId, renderReady]);
 
+  useLayoutEffect(() => {
+    if (readingRef.current) drawReading(readingRef.current, html);
+  }, [mode, html, active]);
+
   useEffect(() => {
     if (mode !== 'read' || !html || !readingRef.current) return;
     const ac = new AbortController();
@@ -1175,12 +1182,16 @@ export function VaultPage({ projectId }: { projectId: string }) {
                     onPasteImages={editable ? pasteImages : undefined}
                   />
                 </div>
-                {mode === 'read' && (
-                  <article
-                    ref={readingRef}
-                    className="note-reading"
-                    onClick={onReadingClick}
-                    dangerouslySetInnerHTML={{ __html: html }}
+                {mode === 'read' && <article ref={readingRef} className="note-reading" onClick={onReadingClick} />}
+                {editable && (
+                  <HighlightButton
+                    key={active}
+                    scroller={scroller}
+                    editor={editor}
+                    article={readingRef}
+                    reading={mode === 'read'}
+                    text={text}
+                    onHighlight={handleNoteText}
                   />
                 )}
               </div>
@@ -1418,7 +1429,7 @@ export function VaultPage({ projectId }: { projectId: string }) {
 }
 
 function plainSnippet(line: string): string {
-  return line
+  return stripHighlights(line)
     .replace(/!?\[\[([^\]|#]*)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]/g, (_m, target: string, alias?: string) => alias || target)
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/^\s*(#{1,6}\s+|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+|>\s?)/, '')

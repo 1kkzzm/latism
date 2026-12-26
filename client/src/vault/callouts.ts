@@ -121,7 +121,7 @@ function calloutRule(state: StateCore) {
     out.push(
       html(
         `<${box} class="callout" data-color="${callout.color}"${callout.fold === '+' ? ' open' : ''}>` +
-          `<${head} class="callout-title">${svg(callout.icon, 'callout-icon')}<span class="callout-name">`,
+          `<${head} class="callout-title">${svg(callout.icon, 'callout-icon')}<span class="callout-name"${inline.map ? ` data-src="${inline.map[0] + 1}-${inline.map[0] + 1}"` : ''}>`,
       ),
       title,
       html(`</span>${callout.fold ? svg(ICONS.chevron, 'callout-fold') : ''}</${head}>`),
@@ -132,6 +132,7 @@ function calloutRule(state: StateCore) {
     if (!empty) out.push(html('<div class="callout-body">\n'));
     if (body.trim()) {
       inline.content = body;
+      if (inline.map) inline.map = tokens[i + 1].map = [inline.map[0] + 1, inline.map[1]];
       out.push(tokens[i + 1], inline, tokens[i + 3]);
     }
     open.push(`${empty ? '' : '</div>'}</${box}>\n`);

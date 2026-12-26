@@ -6,8 +6,8 @@ import markdownit from 'markdown-it';
 import { calloutPlugin, parseCallout } from '../client/src/vault/callouts.ts';
 
 const md = markdownit({ html: false, breaks: true }).use(calloutPlugin);
-/** The page without the icons, which only make failures hard to read. */
-const render = (...lines) => md.render(lines.join('\n')).replace(/<svg class="([a-z-]+)".*?<\/svg>/g, '<$1>').replace(/\n/g, '');
+/** The page without the icons and line numbers, which only make failures hard to read. */
+const render = (...lines) => md.render(lines.join('\n')).replace(/<svg class="([a-z-]+)".*?<\/svg>/g, '<$1>').replace(/ data-src="[^"]*"/g, '').replace(/\n/g, '');
 
 test('reads the first line: type, other names, fold and title', () => {
   const read = (line) => {

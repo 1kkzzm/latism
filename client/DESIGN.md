@@ -202,6 +202,7 @@ A near-monochrome paper-and-ink palette with a single proof-blue accent; colour 
 - **Warning** (`warning-text`, `warning-soft`): the sync-status note and search matches.
 - **Syntax**: four palettes in `editor/syntaxThemes.ts`, written to `--syn-*` variables, so both appearances re-tint without touching the highlighter; `styles.css` repeats the first one for the moment before the script runs. `syn-math` belongs to the landing sheet. Line numbers are `ink-3`.
 - **Presenting and finding**: the laser dot, the pen colours and the marks on found words in a PDF are drawn over someone's slides, not over the interface, so they are bright on purpose and are not tokens.
+- **Highlights** (`--highlight` in `vault.css`): `==text==` in a note, yellow as from a marker pen. It belongs to the note, not to the interface; text on it is ink.
 - **File-type chips** (`--file-tex`, `--file-bib`, `--file-img`, `--file-pdf`, `--file-sty`, `--file-other` in `styles.css`): small solid tags in the tree. Collaborator colours come from user data. These are identity colours.
 
 ### Named Rules
