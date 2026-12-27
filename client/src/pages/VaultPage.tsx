@@ -1185,7 +1185,8 @@ export function VaultPage({ projectId }: { projectId: string }) {
                 {mode === 'read' && <article ref={readingRef} className="note-reading" onClick={onReadingClick} />}
                 {editable && (
                   <HighlightButton
-                    key={active}
+                    // Not the same key as the title beside it: React then leaves old titles on the page.
+                    key={`highlight:${active}`}
                     scroller={scroller}
                     editor={editor}
                     article={readingRef}
